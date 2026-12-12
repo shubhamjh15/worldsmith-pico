@@ -12,3 +12,8 @@
 ## Done
 - Relay with director, village turn and asset routes, validation and tests
 - Engine-free simulation core with pathfinding, time, memory and events, with EditMode tests
+- Showcase worlds (3) and the offline village brain, so the app runs with no network
+- Ink-to-island creation timeline, app state machine, chronicle pagination, gesture meanings and whisper cards, all tested
+- Core tests run outside Unity with .NET in CI (C# 9, same as Unity)
+- Unity runtime: the atlas, island and villager views, PICO hands through XR Hands with a mouse fallback, weather, one-component scene setup
+- Laptop setup guide with the prompt that makes `unity/` a PICO OS 6 project (docs/SETUP.md)

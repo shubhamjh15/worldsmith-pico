@@ -20,3 +20,18 @@ This project is built with an AI coding agent (Claude Code) working alongside th
   villager views and the world director that falls back offline on any relay error.
 - Not yet compiled in Unity: this work happens in a cloud session with no Unity. First compile and the
   EditMode tests run on the Windows laptop with PICO's official Unity setup.
+
+## Dec 13, late night
+
+- Ran the Core tests outside Unity: a .NET 8 project (`tools/core-tests`) compiles Core with C# 9, the
+  same language version as Unity, and runs every EditMode test. Added it to CI (`core-ci`).
+- Fixed a mismatch the tests found: the relay cut seeds at 200 characters while the headset allows 140.
+  Both now accept 8 to 140 characters and collapse whitespace. Relay tests: 20 passing.
+- Added the ink-to-island timeline (writing, ink bleed, fold up, buildings, villagers, first wave), the
+  app state machine, chronicle pagination with day headings, and the gesture router that turns pinches,
+  palms, stretches and swipes into what they mean in the world. Core tests: 49 passing.
+- Added the Unity side of the experience: the atlas with its quill and seed cards, whisper cards,
+  procedural rain and sun, PICO hand tracking through XR Hands with a mouse fallback, and one component
+  (`WorldsmithBootstrap`) that builds the whole scene.
+- Compile-checked the Unity runtime against stand-in Unity types, with and without XR Hands and the Input
+  System. The first real Unity compile happens on the laptop (docs/SETUP.md).

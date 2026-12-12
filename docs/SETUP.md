@@ -1,0 +1,66 @@
+# Setting up Worldsmith on your laptop
+
+The parts of Worldsmith that don't need a headset (the relay, the simulation, the creation timeline,
+the chronicle, gesture meanings) are written and tested in CI. The Unity project settings, the PICO SDK
+packages and the APK can only be made on a Windows or macOS machine with Unity and the PICO Emulator,
+so this is the one stretch that happens on your laptop. It takes two prompts.
+
+## Step 1: the official PICO setup (about an hour, mostly downloads)
+
+1. Open Claude Code on your laptop.
+2. Paste the official setup prompt from the Devpost Resources page. It points the agent at
+   `https://picospaceprogram.com/setup/unity.md` (revision 2026-10-08).
+3. When it asks, choose a folder such as `D:\SpaceProgram` and **XR Mode** (the recommended option).
+4. Things only you can do, and the agent will stop and ask for each:
+   - sign in to Unity and accept the Unity, PICO and Android terms;
+   - allow camera access for the emulator's webcam hand tracking;
+   - hold your hands in front of the webcam when it asks.
+5. You're done when the sample Cup Toss game is running in the PICO Emulator and responds to your hands.
+
+What it installs: Unity 6.6 (6000.6.x) with Android Build Support, `pico-cli`, the Unity CLI, the
+PICO OS 6 Unity SDK (`com.bytedance.pico.xr`) and the standalone PICO Emulator.
+
+## Step 2: turn the repo into the Worldsmith app
+
+In the same Claude Code chat, paste the prompt below. It reuses everything Step 1 installed.
+
+```text
+Clone https://github.com/shubhamjh15/worldsmith-pico into the SpaceProgram folder you set up.
+
+Make unity/ inside that clone a Unity 6.6 project in XR Mode, the same way you made Cup Toss:
+use the official PICOXR template, the same PICO OS 6 SDK packages, XR Interaction Toolkit,
+Input System and XR Hands, passthrough on, hands only. Keep everything already in unity/Assets
+(Worldsmith/ and StreamingAssets/Showcase/) exactly as it is.
+
+Then:
+1. Fix any compile errors without changing behaviour, and run the EditMode tests in
+   unity/Assets/Worldsmith/Tests (they must all pass).
+2. Create Assets/Scenes/Worldsmith.unity: the XR Origin rig from the template with passthrough,
+   a directional light, and an empty object named Worldsmith with the WorldsmithBootstrap
+   component, placed about 0.75 m in front of the player at table height (about 0.8 m).
+   Assign the XR Origin to its xrOrigin field and the light to sun. Make it the only scene in
+   Build Settings.
+3. Build the APK, install it on the emulator with pico-cli, launch it and watch it for 60 seconds.
+   Pick the first Showcase card ("A fishing village on the slopes of a sleeping volcano") and check
+   the island rises from the book and the villagers walk.
+4. Commit ProjectSettings/, Packages/ (manifest and lock file) and the new scene with a clear
+   message, and push to main. Do not commit Library/, Temp/, Builds/ or the APK.
+5. Tell me what worked, what didn't, and paste any errors.
+```
+
+When that's pushed, the portal can verify the project ("Project started", +70 points).
+
+## Controls
+
+| Hands | Mouse fallback (Editor) | What happens |
+| --- | --- | --- |
+| Pinch a seed card | Click a card | That world rises from the book |
+| Pinch the quill | Click the quill | Write your own sentence (system keyboard) |
+| Pinch a villager | Click a villager | Three whisper cards appear above them |
+| Pinch and hold a villager | Hold click | They show what they're thinking |
+| Palm down over the island for about a second | Hold R | Rain over that spot; the villagers notice |
+| Palm up over the island | Hold Shift+R | Sunlight |
+| Pinch and hold on the ground | Hold click on the ground | Leave a gift there |
+| Both hands pinch and pull apart | Scroll up | Time moves forward |
+| Pinch the atlas | Click the book | Open or close the chronicle |
+| Swipe across the book | N | Turn the page: a new world (in the chronicle: earlier pages) |

@@ -12,9 +12,9 @@ The judge steps are filled in for real once the first APK release exists.
    pico-cli app install Worldsmith.apk
    pico-cli app launch
    ```
-4. On the title page, pick one of the three Showcase worlds. They are bundled in the APK and need
+4. The atlas opens on a blank page. Pinch one of the three Showcase cards. They are bundled in the APK and need
    no network and no API keys.
-5. Hand input uses the emulator's webcam hand simulation. Pinch a villager to read their thought.
+5. Hand input uses the emulator's webcam hand simulation. All controls are listed in [SETUP.md](SETUP.md#controls); a mouse works too.
 
 A live world from your own sentence needs the Worldsmith Relay, which holds the API keys.
 Showcase mode exercises every system except the network call.
@@ -25,7 +25,7 @@ Showcase mode exercises every system except the network call.
 | --- | --- | --- |
 | Relay (TypeScript) | `cd relay && npm test` (Node 22.18+, no dependencies) | `relay/test/` |
 | Showcase worlds | Validated by the same code that checks live AI output, with zero repairs allowed | `relay/test/showcase.test.ts` |
-| Core simulation (C#) | Unity Test Runner, EditMode | `unity/Assets/Worldsmith/Tests/EditMode/` |
+| Core (C#) | `dotnet test tools/core-tests` here and in CI, and the Unity Test Runner (EditMode) on the laptop | `unity/Assets/Worldsmith/Tests/EditMode/` |
 | Emulator | `pico-cli` install, launch, 60 second stability capture, screenshots, logcat, perf trace each milestone | your laptop |
 
 ### Manual checklist before each release
