@@ -10,6 +10,18 @@ namespace Worldsmith.Core.Flow
 {
     public enum CreationPhase { Writing, InkBleed, FoldUp, Buildings, Villagers, Done }
 
+    public enum CueKind { Write, Bleed, Fold, Pop, Stand, Wave }
+
+    /// <summary>A moment in the creation that should be heard: what it is, when, and which layer, building or villager.</summary>
+    public struct CreationCue
+    {
+        public CueKind Kind;
+        public float Time;
+        /// <summary>Layer index for Fold, structure id for Pop, villager index for Stand.</summary>
+        public int Index;
+        public string StructureId;
+    }
+
     public sealed class CreationSequence
     {
         /// <summary>Total letters are squeezed into this window so long seeds don't drag.</summary>
@@ -129,6 +141,40 @@ namespace Worldsmith.Core.Flow
             if (index < 0 || index >= _villagers) return 1f;
             var start = BuildingsEnd + VillagerStagger * index;
             return CubicBezier.EaseOut.Evaluate(Clamp01((t - start) / VillagerDuration));
+        }
+
+        /// <summary>Every cue in time order. The wave sounds at WaveAt, when the villagers wave.</summary>
+        public IReadOnlyList<CreationCue> Cues => _cues ?? (_cues = BuildCues());
+        private List<CreationCue> _cues;
+
+        /// <summary>Cues with from &lt; time &lt;= to, in order. Start with from below 0 to include the cues at 0.</summary>
+        public IEnumerable<CreationCue> CuesBetween(float from, float to)
+        {
+            if (to <= from) yield break;
+            foreach (var c in Cues)
+            {
+                if (c.Time <= from) continue;
+                if (c.Time > to) yield break;
+                yield return c;
+            }
+        }
+
+        private List<CreationCue> BuildCues()
+        {
+            var list = new List<CreationCue>();
+            if (_letters > 0) list.Add(new CreationCue { Kind = CueKind.Write, Time = 0f });
+            list.Add(new CreationCue { Kind = CueKind.Bleed, Time = WritingEnd });
+            for (int i = 0; i < LayerCount; i++)
+                list.Add(new CreationCue { Kind = CueKind.Fold, Time = InkBleedEnd + LayerStagger * i, Index = i });
+            for (int i = 0; i < _buildingOrder.Count; i++)
+                list.Add(new CreationCue { Kind = CueKind.Pop, Time = BuildingStart(_buildingOrder[i]).Value, Index = i, StructureId = _buildingOrder[i] });
+            for (int i = 0; i < _villagers; i++)
+                list.Add(new CreationCue { Kind = CueKind.Stand, Time = BuildingsEnd + VillagerStagger * i, Index = i });
+            if (_villagers > 0) list.Add(new CreationCue { Kind = CueKind.Wave, Time = WaveAt });
+            // Stable: equal times keep insertion order (write, bleed, folds, pops, stands, wave).
+            var ordered = new List<CreationCue>(list.Count);
+            foreach (var c in System.Linq.Enumerable.OrderBy(list, c => c.Time)) ordered.Add(c);
+            return ordered;
         }
 
         private static float Dist2(Cell c, float centre)

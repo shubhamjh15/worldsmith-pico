@@ -41,10 +41,12 @@ Every villager is an agent with a role, a personality, a goal, a home and a memo
 - **Worldsmith.Core:** an engine-free C# library with grid pathfinding, a time-stepped village simulation,
   villager memory and scheduled events, the ink-to-island timeline, the app's state machine, chronicle
   pagination and a gesture router that turns pinches, palms, stretches and swipes into what they mean in the world.
-  53 unit tests run in Unity and in CI with .NET.
+  67 unit tests run in Unity and in CI with .NET.
 - **The Worldsmith Relay:** a small serverless backend (Cloudflare Workers) that keeps every API key off the
   headset. It calls Claude with forced tool use so answers come back as structured data, validates and repairs
   every response, rate limits clients and limits seeds to 8 to 140 characters. 20 tests.
+- **Sound made from numbers:** every sound (quill scratch, paper folds, a pop from each building, rain on paper,
+  the closing chime) is synthesised at start-up and placed in 3D, timed by the same creation timeline as the visuals.
 - **The AI proposes, the simulation decides.** Claude says "Mira walks to the forge, proud"; the simulation
   checks the target exists, plans the path and runs the clock. A bad answer is repaired or ignored, never fatal.
 - **Showcase mode:** three hand-written worlds, checked by the same validator as live output with zero repairs

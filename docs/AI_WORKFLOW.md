@@ -45,3 +45,7 @@ This project is built with an AI coding agent (Claude Code) working alongside th
 - Wrote the judge quick start, the testing table, the relay deploy guide (Cloudflare Workers config included),
   a release script that refuses to change a published release, the Devpost write-up draft and the demo video
   script with a shot list.
+- Added spatial sound with no audio files. The creation timeline now lists its cues (scratch, bleed, three folds,
+  one pop per building, one per villager standing, the wave), tested to fire exactly once at any frame rate. A
+  small synthesiser makes each paper sound from numbers, tested for length, loudness, clean starts and ends and a
+  click-free rain loop. Core tests: 67 passing.

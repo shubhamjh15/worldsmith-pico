@@ -23,10 +23,10 @@ village brain. No network, account or API key is needed, and every take plays th
 | Step | Do this | You should see |
 | --- | --- | --- |
 | 1 | Look at the table in front of you | An open atlas with a blank page and three seed cards |
-| 2 | Pinch the first seed card, "A fishing village built on the slopes of a sleeping volcano" | The sentence writes itself in ink, the ink bleeds into a coastline, the island folds up in three layers, houses unfold one by one, villagers stand up and the first one waves at you |
+| 2 | Pinch the first seed card, "A fishing village built on the slopes of a sleeping volcano" | The sentence writes itself in ink, the ink bleeds into a coastline, the island folds up in three layers, houses unfold one by one, villagers stand up and the first one waves at you. With sound on, each house pops from where it stands and a chime plays at the wave |
 | 3 | Pinch a villager | Three whisper cards float above them. Pick one: they speak, act on it, and it goes into the chronicle |
 | 4 | Pinch and hold a villager, then pinch a building | The villager's current thought in italics; a card naming the building and who lives there |
-| 5 | Hold your palm face down over the island for about a second | Rain falls where your hand is; the villagers react. Palm up brings sunlight |
+| 5 | Hold your palm face down over the island for about a second | Rain falls where your hand is, with the sound of rain on paper; the villagers react. Palm up brings sunlight |
 | 6 | Pinch with both hands and pull them apart | Time jumps forward (up to a day), and the villagers carry on from the new hour |
 | 7 | Pinch the atlas | The chronicle opens on the newest page: the village's history by day, with your deeds in red ink. Swipe to turn pages, pinch again to close |
 | 8 | Swipe across the book | A new blank page. Pick another card for a completely different world |

@@ -21,6 +21,8 @@ namespace Worldsmith.App
         public BookView book;
         public GestureInput gestures;
         public WeatherView weather;
+        [Tooltip("Optional paper sounds; WorldsmithBootstrap adds one.")]
+        public FolioAudio sound;
         [Tooltip("Open the book straight away instead of waiting for a pinch on the cover.")]
         public bool openOnStart = true;
 
@@ -125,6 +127,7 @@ namespace Worldsmith.App
                     var view = _whisperFor != null ? director.FindVillager(_whisperFor) : null;
                     book.ClearCards();
                     if (view == null) return;
+                    if (sound != null) sound.Scratch(view.transform.position);
                     var target = new HandTarget { Kind = TargetKind.Villager, Id = view.State.Plan.id, Name = view.State.Plan.name };
                     var description = GestureRouter.DescribeWhisper(target, intent.Target.Id);
                     Tell(description, day);
@@ -151,11 +154,16 @@ namespace Worldsmith.App
                     break;
                 }
                 case IntentKind.Rain:
-                    weather?.Rain(director.island.transform.TransformPoint(director.island.CellToLocal(intent.Target.Cell)));
+                {
+                    var at = director.island.transform.TransformPoint(director.island.CellToLocal(intent.Target.Cell));
+                    weather?.Rain(at);
+                    if (sound != null) sound.Rain(at, weather != null ? weather.seconds : 6f);
                     Tell(intent.WorldDescription, day);
                     break;
+                }
                 case IntentKind.Sun:
                     weather?.Sun();
+                    if (sound != null) sound.Sun(director.island.transform.position);
                     Tell(intent.WorldDescription, day);
                     break;
                 case IntentKind.PlaceGift:

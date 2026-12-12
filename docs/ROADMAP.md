@@ -20,3 +20,4 @@
 - Building cards: pinch a building to see its name and who lives there (tested)
 - Judge docs: README quick start, step-by-step testing table, relay deploy guide, release script for the APK
 - Drafts: Devpost write-up (docs/SUBMISSION.md) and demo video script with shot list (docs/DEMO_VIDEO.md)
+- Spatial paper sound with no audio files: synthesised scratch, folds, pops, rain and chime, cued by the creation timeline (tested)

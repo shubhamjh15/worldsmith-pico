@@ -44,6 +44,7 @@ whole experience runs offline in the PICO Emulator with no keys.
 - **The AI proposes, the simulation decides.** Claude returns intents ("Mira walks to the forge, proud"); `Worldsmith.Core` checks targets, plans paths and runs time. Bad model output is repaired, never fatal.
 - **Keys never ship in the APK.** The relay holds them and validates every response.
 - **Showcase mode** bundles finished worlds so the app runs fully offline.
+- **Every sound is made in code.** Paper folds, a quill scratch, a soft pop from each building as it unfolds, rain on paper and a chime when the villagers wave, all synthesised at start-up and timed by the same creation timeline, so the APK ships no audio files.
 
 ## Repository layout
 

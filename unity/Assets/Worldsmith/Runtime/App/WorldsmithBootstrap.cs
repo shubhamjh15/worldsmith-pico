@@ -66,6 +66,13 @@ namespace Worldsmith.App
             weather.sun = sun;
             weatherGo.SetActive(true);
 
+            var soundGo = new GameObject("Sound");
+            soundGo.transform.SetParent(islandGo.transform, false);
+            soundGo.SetActive(false); // director set before OnEnable subscribes
+            var sound = soundGo.AddComponent<FolioAudio>();
+            sound.director = director;
+            soundGo.SetActive(true);
+
             var appGo = new GameObject("App");
             appGo.transform.SetParent(transform, false);
             App = appGo.AddComponent<WorldsmithApp>();
@@ -73,6 +80,7 @@ namespace Worldsmith.App
             App.book = book;
             App.gestures = gestures;
             App.weather = weather;
+            App.sound = sound;
         }
     }
 }
