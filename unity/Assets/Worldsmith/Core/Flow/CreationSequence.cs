@@ -1,0 +1,143 @@
+// The "ink to island" moment as a pure timeline: given the seed sentence and the world, when does each
+// letter appear, when does the ink bleed, when does each layer fold up, when does each building unfold
+// and when does each villager stand. Runtime views only sample it, so the whole sequence is testable
+// and plays identically in every take of the demo video.
+using System;
+using System.Collections.Generic;
+using Worldsmith.Core.Design;
+
+namespace Worldsmith.Core.Flow
+{
+    public enum CreationPhase { Writing, InkBleed, FoldUp, Buildings, Villagers, Done }
+
+    public sealed class CreationSequence
+    {
+        /// <summary>Total letters are squeezed into this window so long seeds don't drag.</summary>
+        public const float MaxWritingSeconds = 2.4f;
+        public const float InkBleedSeconds = 1.6f;
+        /// <summary>Rock, grass, paths: each layer starts this long after the previous one.</summary>
+        public const float LayerStagger = 0.22f;
+        public const float LayerDuration = 0.7f;
+        public const int LayerCount = 3;
+        public const float BuildingDuration = 0.5f;
+        public const float VillagerStagger = 0.15f;
+        public const float VillagerDuration = 0.45f;
+        /// <summary>The first villager waves at the player once everyone is standing.</summary>
+        public const float WaveDelay = 0.3f;
+
+        public float LetterStagger { get; }
+        public float WritingEnd { get; }
+        public float InkBleedEnd { get; }
+        public float FoldUpEnd { get; }
+        public float BuildingsEnd { get; }
+        public float VillagersEnd { get; }
+        public float WaveAt { get; }
+        public float Duration => WaveAt;
+
+        /// <summary>Structure ids in the order they unfold: closest to the island centre first.</summary>
+        public IReadOnlyList<string> BuildingOrder => _buildingOrder;
+
+        private readonly int _letters;
+        private readonly List<string> _buildingOrder = new List<string>();
+        private readonly Dictionary<string, int> _buildingIndex = new Dictionary<string, int>();
+        private readonly int _villagers;
+
+        public CreationSequence(string seed, WorldSpec world)
+        {
+            if (world == null) throw new ArgumentNullException(nameof(world));
+            _letters = string.IsNullOrEmpty(seed) ? 0 : seed.Trim().Length;
+            LetterStagger = _letters == 0 ? 0f : Math.Min(Motion.LetterStagger, MaxWritingSeconds / _letters);
+            WritingEnd = LetterStagger * _letters;
+            InkBleedEnd = WritingEnd + InkBleedSeconds;
+            FoldUpEnd = InkBleedEnd + LayerStagger * (LayerCount - 1) + LayerDuration;
+
+            var centre = (WorldLimits.Grid - 1) / 2f;
+            var sorted = new List<StructurePlan>(world.structures);
+            // Stable sort by distance to centre, ties by id, so the order never flickers between runs.
+            sorted.Sort((a, b) =>
+            {
+                var da = Dist2(a.cell, centre);
+                var db = Dist2(b.cell, centre);
+                var c = da.CompareTo(db);
+                return c != 0 ? c : string.CompareOrdinal(a.id, b.id);
+            });
+            foreach (var s in sorted)
+            {
+                _buildingIndex[s.id] = _buildingOrder.Count;
+                _buildingOrder.Add(s.id);
+            }
+            var buildingsStart = FoldUpEnd - LayerDuration * 0.5f; // first house overlaps the last layer settling
+            BuildingsEnd = _buildingOrder.Count == 0
+                ? FoldUpEnd
+                : Math.Max(FoldUpEnd, buildingsStart + Motion.StaggerDelay(_buildingOrder.Count - 1, Motion.BuildingStagger) + BuildingDuration);
+            _buildingsStart = buildingsStart;
+
+            _villagers = world.villagers.Count;
+            VillagersEnd = _villagers == 0 ? BuildingsEnd : BuildingsEnd + VillagerStagger * (_villagers - 1) + VillagerDuration;
+            WaveAt = VillagersEnd + (_villagers == 0 ? 0f : WaveDelay);
+        }
+
+        private readonly float _buildingsStart;
+
+        public CreationPhase PhaseAt(float t)
+        {
+            if (t < WritingEnd) return CreationPhase.Writing;
+            if (t < InkBleedEnd) return CreationPhase.InkBleed;
+            if (t < FoldUpEnd) return CreationPhase.FoldUp;
+            if (t < BuildingsEnd) return CreationPhase.Buildings;
+            if (t < WaveAt) return CreationPhase.Villagers;
+            return CreationPhase.Done;
+        }
+
+        /// <summary>How many letters of the seed are written at time t.</summary>
+        public int LettersVisible(float t)
+        {
+            if (_letters == 0 || t <= 0f) return 0;
+            if (t >= WritingEnd) return _letters;
+            return Math.Min(_letters, (int)(t / LetterStagger) + 1);
+        }
+
+        /// <summary>0..1 spread of the ink across the right page, eased.</summary>
+        public float InkBleed(float t) => CubicBezier.EaseOut.Evaluate(Clamp01((t - WritingEnd) / InkBleedSeconds));
+
+        /// <summary>0..1 fold progress of layer 0 (rock), 1 (grass) or 2 (paths).</summary>
+        public float Layer(int layer, float t)
+        {
+            if (layer < 0 || layer >= LayerCount) throw new ArgumentOutOfRangeException(nameof(layer));
+            var start = InkBleedEnd + LayerStagger * layer;
+            return CubicBezier.EaseOut.Evaluate(Clamp01((t - start) / LayerDuration));
+        }
+
+        /// <summary>When the given structure starts to unfold, or null if it isn't in the world.</summary>
+        public float? BuildingStart(string structureId)
+        {
+            if (structureId == null || !_buildingIndex.TryGetValue(structureId, out var i)) return null;
+            return _buildingsStart + Motion.StaggerDelay(i, Motion.BuildingStagger);
+        }
+
+        /// <summary>0..1 unfold of a building, eased. Unknown ids read as fully built.</summary>
+        public float Building(string structureId, float t)
+        {
+            var start = BuildingStart(structureId);
+            if (start == null) return 1f;
+            return CubicBezier.EaseOut.Evaluate(Clamp01((t - start.Value) / BuildingDuration));
+        }
+
+        /// <summary>0..1 stand-up of villager by index, eased.</summary>
+        public float Villager(int index, float t)
+        {
+            if (index < 0 || index >= _villagers) return 1f;
+            var start = BuildingsEnd + VillagerStagger * index;
+            return CubicBezier.EaseOut.Evaluate(Clamp01((t - start) / VillagerDuration));
+        }
+
+        private static float Dist2(Cell c, float centre)
+        {
+            var dx = c.x - centre;
+            var dy = c.y - centre;
+            return dx * dx + dy * dy;
+        }
+
+        private static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
+    }
+}
