@@ -2,6 +2,9 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using Worldsmith.Core;
+using Worldsmith.Core.Flow;
+using Worldsmith.Core.Interaction;
+using Worldsmith.Input;
 using CoreMotion = Worldsmith.Core.Design.Motion;
 using CubicBezier = Worldsmith.Core.Design.CubicBezier;
 
@@ -25,6 +28,7 @@ namespace Worldsmith.World
         public struct KindPrefab { public string kind; public GameObject prefab; }
 
         private readonly Dictionary<string, Transform> _structures = new Dictionary<string, Transform>();
+        private readonly List<Transform> _layers = new List<Transform>();
         private Transform _root;
 
         public float CellSize => islandSize / WorldLimits.Grid;
@@ -40,22 +44,41 @@ namespace Worldsmith.World
         public void Clear()
         {
             _structures.Clear();
+            _layers.Clear();
             if (_root != null) Destroy(_root.gameObject);
             _root = null;
         }
 
-        public IEnumerator Build(WorldSpec world)
+        /// <summary>
+        /// Builds the island. With a creation sequence everything starts folded flat and ApplyCreation
+        /// drives it; without one the island plays its own quick unfold (used when skipping the intro).
+        /// </summary>
+        public IEnumerator Build(WorldSpec world, CreationSequence sequence = null)
         {
             Clear();
             _root = new GameObject("Island").transform;
             _root.SetParent(transform, false);
 
-            var sheet = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            sheet.name = "Sheet";
-            Destroy(sheet.GetComponent<Collider>());
-            sheet.transform.SetParent(_root, false);
-            sheet.transform.localScale = new Vector3(islandSize, 0.004f, islandSize);
-            Tint(sheet, FolioPalette.FromWorld(world.palette, 0));
+            // Three paper layers fold up in turn: rock, grass, paths. Each is a little smaller and higher.
+            for (int i = 0; i < CreationSequence.LayerCount; i++)
+            {
+                var layer = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                layer.name = LayerNames[i];
+                layer.transform.SetParent(_root, false);
+                float inset = 1f - i * 0.06f;
+                layer.transform.localScale = new Vector3(islandSize * inset, 0.004f, islandSize * inset);
+                layer.transform.localPosition = new Vector3(0f, 0.002f + i * 0.004f, 0f);
+                Tint(layer, i == 0 ? FolioPalette.PaperShade : FolioPalette.FromWorld(world.palette, i - 1));
+                if (i == 0)
+                {
+                    var ground = layer.AddComponent<HandTargetable>();
+                    ground.kind = TargetKind.Ground;
+                    ground.displayName = "the village";
+                    ground.cellAt = p => LocalToCell(_root.InverseTransformPoint(p));
+                }
+                else Destroy(layer.GetComponent<Collider>());
+                _layers.Add(layer.transform);
+            }
 
             var pieces = new List<Transform>();
             var order = new List<StructurePlan>(world.structures);
@@ -67,13 +90,55 @@ namespace Worldsmith.World
                 var s = order[i];
                 var piece = MakeStructure(s, world, i);
                 piece.SetParent(_root, false);
-                piece.localPosition = CellToLocal(s.cell);
+                piece.localPosition = CellToLocal(s.cell) + Vector3.up * 0.012f;
                 piece.localScale = new Vector3(1f, 0f, 1f);
+                var target = piece.gameObject.AddComponent<HandTargetable>();
+                target.kind = TargetKind.Structure;
+                target.id = s.id;
+                target.displayName = string.IsNullOrEmpty(s.name) ? s.kind : s.name;
                 _structures[s.id] = piece;
                 pieces.Add(piece);
             }
 
+            if (sequence != null)
+            {
+                ApplyCreation(sequence, 0f);
+                yield break;
+            }
+            foreach (var l in _layers) l.localScale = new Vector3(l.localScale.x, 0.004f, l.localScale.z);
             yield return Unfold(pieces);
+        }
+
+        private static readonly string[] LayerNames = { "Rock", "Grass", "Paths" };
+
+        /// <summary>Samples the ink-to-island timeline at time t.</summary>
+        public void ApplyCreation(CreationSequence sequence, float t)
+        {
+            for (int i = 0; i < _layers.Count; i++)
+            {
+                var k = sequence.Layer(i, t);
+                var l = _layers[i];
+                // A layer lies flat on the page and lifts while it grows to full size.
+                float inset = 1f - i * 0.06f;
+                float size = islandSize * inset * Mathf.Lerp(0.85f, 1f, k);
+                l.localScale = new Vector3(size, Mathf.Lerp(0.0005f, 0.004f, k), size);
+                l.gameObject.SetActive(k > 0f);
+            }
+            foreach (var pair in _structures)
+            {
+                if (pair.Value == null) continue;
+                var k = sequence.Building(pair.Key, t);
+                pair.Value.localScale = new Vector3(1f, k, 1f);
+                pair.Value.gameObject.SetActive(k > 0f);
+            }
+        }
+
+        public Cell LocalToCell(Vector3 local)
+        {
+            float half = islandSize * 0.5f;
+            int x = Mathf.Clamp(Mathf.FloorToInt((local.x + half) / CellSize), 0, WorldLimits.Grid - 1);
+            int y = Mathf.Clamp(Mathf.FloorToInt((local.z + half) / CellSize), 0, WorldLimits.Grid - 1);
+            return new Cell(x, y);
         }
 
         private IEnumerator Unfold(List<Transform> pieces)
@@ -104,6 +169,13 @@ namespace Worldsmith.World
                 {
                     var go = Instantiate(k.prefab);
                     go.name = s.id;
+                    // Hands need something to hit; kit art doesn't always ship with colliders.
+                    if (go.GetComponentInChildren<Collider>() == null)
+                    {
+                        var box = go.AddComponent<BoxCollider>();
+                        box.size = new Vector3(CellSize * 0.8f, CellSize * HeightFor(s.kind), CellSize * 0.8f);
+                        box.center = new Vector3(0f, box.size.y * 0.5f, 0f);
+                    }
                     return go.transform;
                 }
             }

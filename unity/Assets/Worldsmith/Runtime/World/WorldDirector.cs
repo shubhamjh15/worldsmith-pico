@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using Worldsmith.Core;
+using Worldsmith.Core.Flow;
 using Worldsmith.Net;
 
 namespace Worldsmith.World
@@ -25,9 +26,20 @@ namespace Worldsmith.World
         public event Action<string> Status;
         public event Action<VillagerState> VillagerSpoke;
         public event Action<string> ChronicleLine;
+        /// <summary>Raised every frame of the ink-to-island moment with the timeline and its time.</summary>
+        public event Action<CreationSequence, float> CreationProgress;
+        public event Action CreationFinished;
+        /// <summary>The director failed and there was no fallback.</summary>
+        public event Action<string> WorldFailed;
 
         public VillageSimulation Simulation { get; private set; }
+        /// <summary>The world being created or lived in, available from the first creation frame.</summary>
+        public WorldSpec CurrentWorld { get; private set; }
         public bool UsingRelay { get; private set; }
+        public IReadOnlyList<VillagerView> Villagers => _villagers;
+        public VillagerView FindVillager(string id) => _villagers.Find(v => v != null && v.State.Plan.id == id);
+        /// <summary>Set false to freeze the clock, e.g. while the player reads the chronicle.</summary>
+        public bool Running { get; set; } = true;
 
         private readonly List<VillagerView> _villagers = new List<VillagerView>();
         private readonly OfflineVillageBrain _offline = new OfflineVillageBrain();
@@ -39,22 +51,41 @@ namespace Worldsmith.World
         private int _chronicleSeen;
         private WorldEvent _chronicledEvent;
 
-        private void Awake()
-        {
-            _relay = new RelayClient(relaySettings);
-        }
+        // Created on first use so settings assigned from code (see WorldsmithBootstrap) are picked up.
+        private RelayClient Relay => _relay ?? (_relay = new RelayClient(relaySettings));
 
         public void StartFromSeed(string seed, WorldSpec fallback)
         {
             StopAllCoroutines();
+            _tickInFlight = false;
             StartCoroutine(FromSeed(seed, fallback));
         }
 
         public void StartFromShowcase(WorldSpec world)
         {
             StopAllCoroutines();
+            _tickInFlight = false;
             UsingRelay = false;
-            StartCoroutine(Begin(world));
+            StartCoroutine(Begin(world, world != null ? world.seed : null));
+        }
+
+        /// <summary>Moves the village forward in time. Rewinding isn't supported, so negative values are ignored.</summary>
+        public void FastForward(float hours)
+        {
+            if (Simulation == null || hours <= 0f) return;
+            Simulation.Advance(Mathf.Min(hours, 24f));
+            _nextTick = Time.time;
+        }
+
+        public void Clear()
+        {
+            StopAllCoroutines();
+            _tickInFlight = false;
+            foreach (var v in _villagers) if (v != null) Destroy(v.gameObject);
+            _villagers.Clear();
+            island.Clear();
+            Simulation = null;
+            CurrentWorld = null;
         }
 
         /// <summary>A god-action from the player's hands, told to the villagers on the next turn.</summary>
@@ -66,20 +97,22 @@ namespace Worldsmith.World
 
         private IEnumerator FromSeed(string seed, WorldSpec fallback)
         {
-            if (!_relay.IsAvailable)
+            if (!Relay.IsAvailable)
             {
                 Status?.Invoke("Offline: opening a Showcase world.");
-                yield return Begin(fallback);
+                UsingRelay = false;
+                yield return Begin(fallback, seed);
                 yield break;
             }
 
             Status?.Invoke("Inking your world…");
             WorldSpec world = null;
             string error = null;
-            yield return _relay.CreateWorld(seed, w => world = w, e => error = e);
+            yield return Relay.CreateWorld(seed, w => world = w, e => error = e);
             if (world == null)
             {
                 Status?.Invoke(error ?? "The ink ran dry.");
+                if (fallback == null) { WorldFailed?.Invoke(error ?? "The ink ran dry."); yield break; }
                 world = fallback;
                 UsingRelay = false;
             }
@@ -87,31 +120,58 @@ namespace Worldsmith.World
             {
                 UsingRelay = true;
             }
-            yield return Begin(world);
+            yield return Begin(world, seed);
         }
 
-        private IEnumerator Begin(WorldSpec world)
+        private IEnumerator Begin(WorldSpec world, string seed)
         {
-            if (world == null) { Status?.Invoke("No world to open."); yield break; }
+            if (world == null) { Status?.Invoke("No world to open."); WorldFailed?.Invoke("No world to open."); yield break; }
             foreach (var v in _villagers) if (v != null) Destroy(v.gameObject);
             _villagers.Clear();
             _activeEvent = null;
             _chronicleSeen = 0;
+            Simulation = null; // the clock stays still until the world has risen
 
-            Simulation = new VillageSimulation(world);
-            Simulation.ScheduledEventStarted += OnEvent;
-            Simulation.VillagerSpoke += v => VillagerSpoke?.Invoke(v);
+            CurrentWorld = world;
+            var sim = new VillageSimulation(world);
+            sim.ScheduledEventStarted += OnEvent;
+            sim.VillagerSpoke += v =>
+            {
+                FindVillager(v.Plan.id)?.Speak(v.Say);
+                VillagerSpoke?.Invoke(v);
+            };
 
-            yield return island.Build(world);
+            var sequence = new CreationSequence(string.IsNullOrEmpty(seed) ? world.title : seed, world);
+            yield return island.Build(world, sequence);
 
-            for (int i = 0; i < Simulation.Villagers.Count; i++)
+            for (int i = 0; i < sim.Villagers.Count; i++)
             {
                 var colour = FolioPalette.FromWorld(world.palette, 1 + i);
-                _villagers.Add(VillagerView.Create(Simulation.Villagers[i], island, colour));
+                var view = VillagerView.Create(sim.Villagers[i], island, colour);
+                view.SetStandUp(0f);
+                _villagers.Add(view);
             }
 
+            // Ink to island: sample the timeline every frame so the moment plays the same in every take.
+            float t = 0f;
+            bool waved = false;
+            while (t <= sequence.Duration)
+            {
+                island.ApplyCreation(sequence, t);
+                for (int i = 0; i < _villagers.Count; i++) _villagers[i].SetStandUp(sequence.Villager(i, t));
+                if (!waved && t >= sequence.VillagersEnd && _villagers.Count > 0) { _villagers[0].Wave(); waved = true; }
+                CreationProgress?.Invoke(sequence, t);
+                yield return null;
+                t += Mathf.Min(Time.deltaTime, Worldsmith.Core.Design.Motion.MaxDeltaTime);
+            }
+            island.ApplyCreation(sequence, sequence.Duration);
+            foreach (var v in _villagers) v.SetStandUp(1f);
+            CreationProgress?.Invoke(sequence, sequence.Duration);
+
+            Simulation = sim;
             ChronicleLine?.Invoke(world.openingLine);
             WorldReady?.Invoke(world);
+            CreationFinished?.Invoke();
             _nextTick = Time.time;
         }
 
@@ -124,7 +184,7 @@ namespace Worldsmith.World
 
         private void Update()
         {
-            if (Simulation == null) return;
+            if (Simulation == null || !Running) return;
             Simulation.Advance(Mathf.Min(Time.deltaTime, 0.1f) * hoursPerSecond);
 
             if (_activeEvent != null && Time.time > _activeEventUntil) _activeEvent = null;
@@ -148,7 +208,7 @@ namespace Worldsmith.World
             if (UsingRelay)
             {
                 string error = null;
-                yield return _relay.Tick(Simulation, recent, r => response = r, e => error = e);
+                yield return Relay.Tick(Simulation, recent, r => response = r, e => error = e);
                 if (response == null) Debug.Log($"[Worldsmith] Village turn fell back offline: {error}");
             }
 
