@@ -1,5 +1,7 @@
 # Worldsmith design direction
 
+> The visual concept is **Folio**: worlds are written in ink in an open atlas on your table and rise from the page as paper pop-ups. See [UI-CONCEPT.md](UI-CONCEPT.md) for the full concept, tokens, motion and states. Where the two differ, UI-CONCEPT.md wins.
+
 The goal is a piece that feels hand-crafted and confident, like an award site turned into a place you can hold. Generic AI output is the enemy, so every system below exists to give the world one coherent voice.
 
 ## Pillars
@@ -7,15 +9,15 @@ The goal is a piece that feels hand-crafted and confident, like an award site tu
 1. **Tiny, alive, yours.** The island is the size of a dinner plate. Everything on it moves a little: smoke, water, flags, villagers. Nothing is ever static.
 2. **The player is a gentle giant.** Interactions are tactile and slow: pinch, cup, sprinkle, nudge. No laser pointers on the island itself.
 3. **One art direction, no exceptions.** Generated models are restyled to the world's palette before they appear, so AI assets never look pasted in.
-4. **Quiet UI.** Interface lives in the world: a brass orrery for time, carved seed cards, a leather chronicle. No flat floating panels except the onboarding title.
+4. **Quiet UI.** Interface lives in the world: a ribbon bookmark for time, seed cards tucked in the book, the chronicle written on its pages. No flat floating panels except the onboarding title.
 
 ## Look
 
 - **Shading:** stylized toon lighting with a soft rim light, two-band shadows and a warm key light that follows the in-world sun. Hand-painted gradient ramps per biome.
 - **Palette:** five colors from the director, mapped to roles (ground, structure, accent, water, glow). A palette remap shader quantizes generated textures to these roles.
-- **Island form:** a floating rock with a carved underside, wisps of cloud below it and a faint shadow on the real table, so it reads as an object in the room.
+- **Island form:** a paper pop-up rising from the open atlas, with a soft contact shadow on the real table, so it reads as an object in the room.
 - **Light and time:** full day cycle. Night brings windows that glow, fireflies and a starfield dome over the island only.
-- **Signature moment:** world creation. The seed card dissolves into gold sand that falls onto the table, pools, rises as rock and blooms upward into the village in about 8 seconds, with a rising musical swell.
+- **Signature moment:** "ink to island". Your sentence writes itself in ink, bleeds into coastlines and folds up off the page into a village in about 9 seconds.
 
 ## Motion
 
@@ -37,7 +39,7 @@ The goal is a piece that feels hand-crafted and confident, like an award site tu
 | Pinch and drag the island rim | Rotate the island on the table |
 | Open palm over the island, wiggle fingers | Rain |
 | Point up and hold | Sunshine, time speeds up |
-| Grab the orrery ring | Scrub time forward |
+| Pull the ribbon bookmark | Scrub time forward |
 | Tap a seed card | Start a new world |
 
 Every gesture has a ray and trigger fallback for the emulator and controllers.
