@@ -12,6 +12,10 @@ import { DIRECTOR_SYSTEM, TICK_SYSTEM, TICK_TOOL, WORLD_TOOL, tickUserMessage } 
 import type { TickRequest } from "./schema.ts";
 import { validateTick, validateWorldSpec } from "./validate.ts";
 
+/** Same limits as the headset (SeedText in Worldsmith.Core.Flow). */
+export const SEED_MIN = 8;
+export const SEED_MAX = 140;
+
 export interface Env {
   ANTHROPIC_API_KEY: string;
   TRIPO_API_KEY?: string;
@@ -93,8 +97,11 @@ export function createHandler(opts: { fetch?: Fetch; limiter?: RateLimiter } = {
     try {
       if (req.method === "POST" && url.pathname === "/v1/world") {
         const body = (await req.json().catch(() => ({}))) as { seed?: unknown };
-        const seed = typeof body.seed === "string" ? body.seed.trim().slice(0, 200) : "";
+        const seed = typeof body.seed === "string" ? body.seed.replace(/\s+/g, " ").trim() : "";
         if (!seed) return json({ error: "seed required" }, 400);
+        if (seed.length < SEED_MIN || seed.length > SEED_MAX) {
+          return json({ error: `seed must be ${SEED_MIN} to ${SEED_MAX} characters` }, 400);
+        }
         const raw = await callClaude(env, f, env.DIRECTOR_MODEL ?? "claude-sonnet-5-5", DIRECTOR_SYSTEM, WORLD_TOOL,
           `Seed from the player: "${seed}"`, 4000);
         const { value, issues } = validateWorldSpec(raw, seed);

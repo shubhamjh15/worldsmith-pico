@@ -46,6 +46,21 @@ test("world route requires a seed", async () => {
   assert.equal(res.status, 400);
 });
 
+test("world route rejects seeds outside the headset's limits", async () => {
+  const calls: Array<{ url: string; body: any }> = [];
+  const h = createHandler({ fetch: fakeClaude({}, calls) });
+  assert.equal((await h(req("/v1/world", { seed: "tiny" }), env)).status, 400);
+  assert.equal((await h(req("/v1/world", { seed: "a".repeat(141) }), env)).status, 400);
+  assert.equal(calls.length, 0, "no model call for a bad seed");
+});
+
+test("world route collapses whitespace in the seed", async () => {
+  const calls: Array<{ url: string; body: any }> = [];
+  const h = createHandler({ fetch: fakeClaude({ title: "Isle", biome: "meadow", structures: [], villagers: [] }, calls) });
+  await h(req("/v1/world", { seed: "  a   windmill\n on a  hill  " }), env);
+  assert.match(calls[0].body.messages[0].content, /"a windmill on a hill"/);
+});
+
 test("tick route fills missing intents", async () => {
   const h = createHandler({ fetch: fakeClaude({ intents: [] }) });
   const world = { title: "Isle", biome: "meadow", structures: [{ id: "well", kind: "well", name: "Well", cell: { x: 1, y: 1 } }],
@@ -58,7 +73,7 @@ test("tick route fills missing intents", async () => {
 
 test("upstream failure becomes 502, not a crash", async () => {
   const h = createHandler({ fetch: (async () => new Response("boom", { status: 500 })) as typeof fetch });
-  const res = await h(req("/v1/world", { seed: "x" }), env);
+  const res = await h(req("/v1/world", { seed: "a quiet fishing village" }), env);
   assert.equal(res.status, 502);
 });
 
