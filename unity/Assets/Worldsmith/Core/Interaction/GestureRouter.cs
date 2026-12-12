@@ -19,9 +19,9 @@ namespace Worldsmith.Core.Interaction
         PageSwipe,
     }
 
-    public enum TargetKind { None, Villager, Structure, Ground, Book, Quill }
+    public enum TargetKind { None, Villager, Structure, Ground, Book, Quill, Card }
 
-    public enum IntentKind { None, Whisper, Inspect, Rain, Sun, TimeScrub, NewWorld, OpenChronicle, StartWriting, PlaceGift }
+    public enum IntentKind { None, Whisper, Inspect, Rain, Sun, TimeScrub, NewWorld, OpenChronicle, StartWriting, PlaceGift, PickCard }
 
     public struct HandTarget
     {
@@ -79,6 +79,8 @@ namespace Worldsmith.Core.Interaction
                             return Intent(IntentKind.OpenChronicle, target, 0f, null);
                         case TargetKind.Quill:
                             return Intent(IntentKind.StartWriting, target, 0f, null);
+                        case TargetKind.Card:
+                            return Intent(IntentKind.PickCard, target, 0f, null); // Id carries the card's text
                         default:
                             return default;
                     }

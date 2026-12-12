@@ -70,5 +70,28 @@ namespace Worldsmith.Tests
             StringAssert.StartsWith("A voice from the sky whispered to Ada:", d);
             Assert.Less(d.Length, 200);
         }
-    }
+    
+        [Test]
+        public void TappingACardPicksIt()
+        {
+            var card = new HandTarget { Kind = TargetKind.Card, Id = "Forgive Bo." };
+            var intent = new GestureRouter().Route(Gesture.PinchTap, card, 0, 0);
+            Assert.AreEqual(IntentKind.PickCard, intent.Kind);
+            Assert.AreEqual("Forgive Bo.", intent.Target.Id);
+        }
+
+        [Test]
+        public void WhisperCardsAreStablePersonalAndThree()
+        {
+            var ada = new VillagerPlan { id = "a", name = "Ada", goal = "Grow the biggest pumpkin." };
+            var bo = new VillagerPlan { id = "b", name = "Bo" };
+            var all = new[] { ada, bo };
+            var day1 = WhisperCards.For(ada, all, 1);
+            Assert.AreEqual(3, day1.Count);
+            Assert.AreEqual("You can grow the biggest pumpkin today if Bo helps you.", day1[0]);
+            CollectionAssert.AreEqual(day1, WhisperCards.For(ada, all, 1), "same day, same cards");
+            CollectionAssert.AllItemsAreUnique(day1);
+            Assert.AreEqual(3, WhisperCards.For(new VillagerPlan { id = "solo" }, null, 2).Count);
+        }
+}
 }
