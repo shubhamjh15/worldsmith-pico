@@ -1,0 +1,27 @@
+{
+  "title": "Ember Cove",
+  "seed": "A fishing village built on the slopes of a sleeping volcano",
+  "biome": "volcanic",
+  "palette": ["#F2EBDD", "#1F1B24", "#E0472B", "#5C5466", "#FFC870"],
+  "structures": [
+    { "id": "hearth-well", "kind": "well", "name": "The Warm Well", "cell": { "x": 8, "y": 8 } },
+    { "id": "net-house", "kind": "house", "name": "Net-Mender's House", "cell": { "x": 5, "y": 10 } },
+    { "id": "salt-house", "kind": "house", "name": "Salt Cottage", "cell": { "x": 11, "y": 10 } },
+    { "id": "ash-farm", "kind": "farm", "name": "Ash Terraces", "cell": { "x": 6, "y": 5 } },
+    { "id": "pier", "kind": "dock", "name": "Long Pier", "cell": { "x": 8, "y": 14 } },
+    { "id": "smithy", "kind": "workshop", "name": "Obsidian Smithy", "cell": { "x": 10, "y": 6 } },
+    { "id": "watch", "kind": "tower", "name": "Ember Watch", "cell": { "x": 9, "y": 2 }, "heroPrompt": "a slender stone watchtower with a brass bell, papercraft style, warm red roof" }
+  ],
+  "villagers": [
+    { "id": "mara", "name": "Mara", "role": "fisher", "personality": "patient, dry humour", "goal": "Fill the smokehouse before the storm season", "home": "net-house" },
+    { "id": "tobin", "name": "Tobin", "role": "smith", "personality": "loud, generous", "goal": "Forge a bell loud enough to warn the whole cove", "home": "salt-house" },
+    { "id": "ilsa", "name": "Ilsa", "role": "farmer", "personality": "careful, superstitious", "goal": "Coax figs out of volcanic soil", "home": "net-house" },
+    { "id": "pell", "name": "Pell", "role": "lookout", "personality": "curious, restless", "goal": "Be the first to read the mountain's moods", "home": "salt-house" }
+  ],
+  "events": [
+    { "day": 2, "kind": "festival", "description": "The first catch of the season is shared at the Warm Well." },
+    { "day": 4, "kind": "eruption", "description": "The mountain coughs ash over the terraces." },
+    { "day": 6, "kind": "visitor", "description": "A trader's boat arrives with glass from the mainland." }
+  ],
+  "openingLine": "Smoke curls from the mountain, and the cove pretends not to notice."
+}

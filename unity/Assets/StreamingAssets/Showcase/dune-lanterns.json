@@ -1,0 +1,25 @@
+{
+  "title": "Lanterns of the Long Dune",
+  "seed": "A desert caravan town that only wakes at night",
+  "biome": "desert",
+  "palette": ["#F2EBDD", "#1F1B24", "#E0472B", "#FFC870", "#D9CDB4"],
+  "structures": [
+    { "id": "lantern-well", "kind": "well", "name": "Lantern Well", "cell": { "x": 8, "y": 8 } },
+    { "id": "caravan-market", "kind": "market", "name": "Caravan Square", "cell": { "x": 10, "y": 9 } },
+    { "id": "date-farm", "kind": "farm", "name": "Date Grove", "cell": { "x": 4, "y": 6 } },
+    { "id": "dune-house", "kind": "house", "name": "Dune House", "cell": { "x": 6, "y": 11 } },
+    { "id": "kiln", "kind": "workshop", "name": "Lantern Kiln", "cell": { "x": 12, "y": 5 } },
+    { "id": "star-stone", "kind": "monument", "name": "The Star Stone", "cell": { "x": 8, "y": 2 }, "heroPrompt": "a tall sandstone monolith carved with star maps, papercraft style, warm lantern glow" }
+  ],
+  "villagers": [
+    { "id": "nadi", "name": "Nadi", "role": "lantern maker", "personality": "bright, impatient", "goal": "Light the whole square before the caravan comes", "home": "dune-house" },
+    { "id": "kesh", "name": "Kesh", "role": "grove keeper", "personality": "quiet, stubborn", "goal": "Save water for the dry week", "home": "dune-house" },
+    { "id": "aru", "name": "Aru", "role": "star reader", "personality": "dreamy, honest", "goal": "Finish carving the year's map into the Star Stone", "home": "dune-house" }
+  ],
+  "events": [
+    { "day": 2, "kind": "drought", "description": "The well drops by a hand's width overnight." },
+    { "day": 4, "kind": "visitor", "description": "The great caravan appears on the horizon." },
+    { "day": 5, "kind": "festival", "description": "A thousand lanterns rise over Caravan Square." }
+  ],
+  "openingLine": "At sundown the sand cools, and the town opens its eyes."
+}

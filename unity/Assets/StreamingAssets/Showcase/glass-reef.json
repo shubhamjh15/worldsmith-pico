@@ -1,0 +1,26 @@
+{
+  "title": "The Glass Reef",
+  "seed": "Islands of singing crystal where people trade in echoes",
+  "biome": "crystal",
+  "palette": ["#F2EBDD", "#1F1B24", "#18202E", "#FFC870", "#4F7A4A"],
+  "structures": [
+    { "id": "echo-market", "kind": "market", "name": "Echo Market", "cell": { "x": 8, "y": 8 } },
+    { "id": "chime-temple", "kind": "temple", "name": "Temple of Chimes", "cell": { "x": 8, "y": 3 }, "heroPrompt": "a small temple carved from pale blue crystal with hanging chimes, papercraft style" },
+    { "id": "lens-shop", "kind": "workshop", "name": "Lens Grinder", "cell": { "x": 12, "y": 7 } },
+    { "id": "shard-house", "kind": "house", "name": "Shard House", "cell": { "x": 4, "y": 9 } },
+    { "id": "prism-house", "kind": "house", "name": "Prism House", "cell": { "x": 11, "y": 11 } },
+    { "id": "span", "kind": "bridge", "name": "Humming Span", "cell": { "x": 6, "y": 12 } },
+    { "id": "quiet-well", "kind": "well", "name": "Quiet Well", "cell": { "x": 3, "y": 5 } }
+  ],
+  "villagers": [
+    { "id": "oren", "name": "Oren", "role": "echo trader", "personality": "charming, a little vain", "goal": "Buy the oldest echo on the reef", "home": "prism-house" },
+    { "id": "sela", "name": "Sela", "role": "lens grinder", "personality": "precise, shy", "goal": "Grind a lens that can see sound", "home": "shard-house" },
+    { "id": "bram", "name": "Bram", "role": "keeper of chimes", "personality": "solemn, kind", "goal": "Keep every chime in tune through the cold", "home": "shard-house" }
+  ],
+  "events": [
+    { "day": 1, "kind": "discovery", "description": "A new crystal grows overnight beside the Quiet Well." },
+    { "day": 3, "kind": "storm", "description": "Wind makes every chime on the reef ring at once." },
+    { "day": 5, "kind": "festival", "description": "The Night of Held Notes, when nobody speaks until dawn." }
+  ],
+  "openingLine": "Every stone here remembers the last thing said near it."
+}
