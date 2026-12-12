@@ -1,0 +1,10 @@
+{
+  "name": "Worldsmith.Core",
+  "rootNamespace": "Worldsmith.Core",
+  "references": [],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "autoReferenced": true,
+  "noEngineReferences": true
+}

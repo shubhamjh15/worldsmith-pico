@@ -1,0 +1,50 @@
+# Worldsmith design direction
+
+The goal is a piece that feels hand-crafted and confident, like an award site turned into a place you can hold. Generic AI output is the enemy, so every system below exists to give the world one coherent voice.
+
+## Pillars
+
+1. **Tiny, alive, yours.** The island is the size of a dinner plate. Everything on it moves a little: smoke, water, flags, villagers. Nothing is ever static.
+2. **The player is a gentle giant.** Interactions are tactile and slow: pinch, cup, sprinkle, nudge. No laser pointers on the island itself.
+3. **One art direction, no exceptions.** Generated models are restyled to the world's palette before they appear, so AI assets never look pasted in.
+4. **Quiet UI.** Interface lives in the world: a brass orrery for time, carved seed cards, a leather chronicle. No flat floating panels except the onboarding title.
+
+## Look
+
+- **Shading:** stylized toon lighting with a soft rim light, two-band shadows and a warm key light that follows the in-world sun. Hand-painted gradient ramps per biome.
+- **Palette:** five colors from the director, mapped to roles (ground, structure, accent, water, glow). A palette remap shader quantizes generated textures to these roles.
+- **Island form:** a floating rock with a carved underside, wisps of cloud below it and a faint shadow on the real table, so it reads as an object in the room.
+- **Light and time:** full day cycle. Night brings windows that glow, fireflies and a starfield dome over the island only.
+- **Signature moment:** world creation. The seed card dissolves into gold sand that falls onto the table, pools, rises as rock and blooms upward into the village in about 8 seconds, with a rising musical swell.
+
+## Motion
+
+- Every appearance eases with overshoot (spring, not linear). Buildings pop up from the ground with a squash and settle.
+- Generated hero models arrive inside scaffolding: a wireframe lattice builds while Tripo works, then the model fades through the lattice.
+- Villager emotes are readable at arm's length: bounce for joy, shiver for fear, little sparks for anger.
+
+## Sound
+
+- Spatial ambience from the island only (waves, birds, forge hammer), so turning your head finds it.
+- A procedural music bed in the biome's mode that swells with events.
+- Tiny voices: villagers speak in a warm gibberish synth with pitch per personality, subtitles in bubbles.
+
+## Interactions (hands first, emulator safe)
+
+| Gesture | Effect |
+| --- | --- |
+| Pinch a villager | Lift them gently; their thought appears above them |
+| Pinch and drag the island rim | Rotate the island on the table |
+| Open palm over the island, wiggle fingers | Rain |
+| Point up and hold | Sunshine, time speeds up |
+| Grab the orrery ring | Scrub time forward |
+| Tap a seed card | Start a new world |
+
+Every gesture has a ray and trigger fallback for the emulator and controllers.
+
+## Onboarding
+
+1. A single seed card floats in front of you with the words "Hold out your hand."
+2. Placing a hand under it drops the first world onto the nearest surface.
+3. The island speaks its opening line, then the first villager waves and walks toward you.
+4. Three soft hints appear in the world, one at a time, as you try things.

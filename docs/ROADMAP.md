@@ -1,0 +1,14 @@
+# Roadmap
+
+| Dates (2026-27) | Milestone | Done when |
+| --- | --- | --- |
+| Dec 13 to 15 | Setup | Repo live, toolchain installed with the official setup prompt, sample running in the PICO Emulator |
+| Dec 16 to 22 | Vertical slice | Island placed on a table, pinch works, one villager walks and thinks through the relay |
+| Dec 23 to Jan 4 | AI systems | Director builds worlds, Tripo hero models stream in, 4 to 6 villagers with memory and events |
+| Jan 5 to 15 | Polish | Toon shading, creation sequence, VFX, spatial audio, onboarding, chronicle, time scrubbing |
+| Jan 16 to 24 | Hardening | Showcase mode, steady frame rate, 60 second stability runs, bug bash, APK release |
+| Jan 25 to 29 | Story | Demo video, judge testing guide, Devpost write-up |
+
+## Done
+- Relay with director, village turn and asset routes, validation and tests
+- Engine-free simulation core with pathfinding, time, memory and events, with EditMode tests

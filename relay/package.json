@@ -1,0 +1,12 @@
+{
+  "name": "worldsmith-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Serverless relay for Worldsmith: keeps keys off the headset and validates every model response.",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "license": "MIT"
+}
