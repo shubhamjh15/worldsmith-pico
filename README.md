@@ -2,16 +2,36 @@
 
 **A living world that grows in your hands.**
 
-Worldsmith is a mixed reality app for PICO. A small floating island appears on your real table. You give it a seed ("a fishing village on a volcano", "frog monks in a rain temple"), and a director AI designs the island, its buildings, its villagers and the trouble ahead. Then the island comes alive: every villager is an AI agent with a personality, a goal and a memory, and you are the giant they look up to. Pinch a villager to hear what they're thinking. Sprinkle rain over a dry farm. Raise a hill. Scrub time forward and watch the village grow, argue, celebrate and write its own history.
+Worldsmith is a mixed reality app for PICO. An old atlas lies open on your real table. Write one sentence on its
+blank page ("a fishing village on the slopes of a sleeping volcano") and the ink bleeds into a coastline, a paper
+island folds up off the page, houses unfold one by one and the villagers stand up like cut-outs. One of them turns
+and waves at you.
 
-Built for **Build with AI: PICO Space Program** (Unity track).
+Then the island lives. Every villager is an AI agent with a personality, a goal, a friend and a memory, and you
+are the giant they look up to:
+
+- **Pinch a villager** and three whisper cards appear above them. Pick one and they act on it, and talk about it later.
+- **Hold your palm over the island** to make it rain there. Turn your palm up for sunlight.
+- **Pinch and hold the ground** to leave a gift. **Pull your hands apart** to move time forward.
+- **Pinch the atlas** to read the chronicle: the village's own history, written day by day, with your deeds in red ink.
+- **Swipe across the book** to turn the page and grow a completely different world.
+
+Built for **Build with AI: PICO Space Program** (Unity track). Three finished worlds ship inside the APK, so the
+whole experience runs offline in the PICO Emulator with no keys.
 
 > Status: in active development. See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Try it in 2 minutes (judges)
+
+1. Install the PICO Emulator with PICO's official setup guide.
+2. Download `Worldsmith.apk` from the [latest release](https://github.com/shubhamjh15/worldsmith-pico/releases/latest).
+3. `pico-cli app install Worldsmith.apk` then `pico-cli app launch`.
+4. Pinch a seed card on the open page. Full steps and what to look for: [docs/TESTING.md](docs/TESTING.md).
 
 ## How it works
 
 ```
- Player (hands, voice, seed cards)
+ Player (hands, quill, seed cards)
         |
         v
  Unity app on PICO (XR Mode, URP)            Worldsmith Relay (serverless)
@@ -34,7 +54,7 @@ Built for **Build with AI: PICO Space Program** (Unity track).
 | `unity/Assets/Worldsmith/Runtime` | Unity views: the atlas, island, villagers, hands, weather, relay client |
 | `tools/core-tests` | Runs the Core tests with .NET outside Unity (also in CI) |
 | `relay/` | Serverless relay (Cloudflare Workers compatible), Node tests |
-| `docs/` | Design, architecture, roadmap, AI workflow log |
+| `docs/` | Setup, testing, design, UI concept, roadmap, AI workflow log, submission and demo video drafts |
 
 ## Build and run
 
@@ -43,7 +63,7 @@ Built for **Build with AI: PICO Space Program** (Unity track).
 cd relay
 npm test            # Node 22.18+, no dependencies
 ```
-Deploying needs `ANTHROPIC_API_KEY`, `CLIENT_KEY` and optionally `TRIPO_API_KEY` as secrets.
+Deploying needs `ANTHROPIC_API_KEY`, `CLIENT_KEY` and optionally `TRIPO_API_KEY` as secrets. See [docs/RELAY.md](docs/RELAY.md).
 
 ### Core simulation (no Unity needed)
 ```bash

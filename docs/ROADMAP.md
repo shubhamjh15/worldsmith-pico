@@ -17,3 +17,6 @@
 - Core tests run outside Unity with .NET in CI (C# 9, same as Unity)
 - Unity runtime: the atlas, island and villager views, PICO hands through XR Hands with a mouse fallback, weather, one-component scene setup
 - Laptop setup guide with the prompt that makes `unity/` a PICO OS 6 project (docs/SETUP.md)
+- Building cards: pinch a building to see its name and who lives there (tested)
+- Judge docs: README quick start, step-by-step testing table, relay deploy guide, release script for the APK
+- Drafts: Devpost write-up (docs/SUBMISSION.md) and demo video script with shot list (docs/DEMO_VIDEO.md)

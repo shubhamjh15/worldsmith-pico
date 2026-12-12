@@ -134,7 +134,20 @@ namespace Worldsmith.App
                 case IntentKind.Inspect:
                 {
                     var view = director.FindVillager(intent.Target.Id);
-                    if (view != null && !string.IsNullOrWhiteSpace(view.State.Thought)) view.Speak($"<i>{view.State.Thought}</i>");
+                    if (view != null)
+                    {
+                        if (!string.IsNullOrWhiteSpace(view.State.Thought)) view.Speak($"<i>{view.State.Thought}</i>");
+                        break;
+                    }
+                    var world = director.CurrentWorld;
+                    var plan = world?.structures?.Find(s => s.id == intent.Target.Id);
+                    var anchor = plan != null ? director.island.FindStructure(plan.id) : null;
+                    var text = StructureCard.For(plan, world?.villagers);
+                    if (anchor != null && text != null)
+                    {
+                        _whisperFor = null;
+                        book.ShowCards(new[] { text }, anchor, new Vector3(0f, director.island.CellSize * 3f, 0f), stack: true);
+                    }
                     break;
                 }
                 case IntentKind.Rain:

@@ -1,0 +1,11 @@
+# Cloudflare Workers config for the Worldsmith Relay. See docs/RELAY.md.
+name = "worldsmith-relay"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Optional: override the models without a code change.
+# DIRECTOR_MODEL = "claude-sonnet-5-5"
+# TICK_MODEL = "claude-haiku-5-5"
+
+# Secrets (never in this file): ANTHROPIC_API_KEY, CLIENT_KEY, TRIPO_API_KEY (optional)

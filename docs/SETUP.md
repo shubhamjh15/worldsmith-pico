@@ -50,6 +50,16 @@ Then:
 
 When that's pushed, the portal can verify the project ("Project started", +70 points).
 
+## Step 3: publish the judges' APK (when the app is ready)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/release.ps1 -Apk unity/Builds/Worldsmith.apk -Version v1.0.0
+```
+
+It tags the commit, uploads `Worldsmith.apk` as a GitHub release with install notes and the file's SHA-256, and
+refuses to overwrite an existing release (the rules say the submitted release must not change). Needs the GitHub
+CLI signed in to your account.
+
 ## Controls
 
 | Hands | Mouse fallback (Editor) | What happens |
@@ -57,7 +67,8 @@ When that's pushed, the portal can verify the project ("Project started", +70 po
 | Pinch a seed card | Click a card | That world rises from the book |
 | Pinch the quill | Click the quill | Write your own sentence (system keyboard) |
 | Pinch a villager | Click a villager | Three whisper cards appear above them |
-| Pinch and hold a villager | Hold click | They show what they're thinking |
+| Pinch and hold a villager | Hold click on a villager | They show what they're thinking |
+| Pinch a building | Click a building | A card with its name and who lives there |
 | Palm down over the island for about a second | Hold R | Rain over that spot; the villagers notice |
 | Palm up over the island | Hold Shift+R | Sunlight |
 | Pinch and hold on the ground | Hold click on the ground | Leave a gift there |

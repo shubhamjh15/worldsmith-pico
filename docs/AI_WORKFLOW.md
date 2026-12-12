@@ -35,3 +35,13 @@ This project is built with an AI coding agent (Claude Code) working alongside th
   (`WorldsmithBootstrap`) that builds the whole scene.
 - Compile-checked the Unity runtime against stand-in Unity types, with and without XR Hands and the Input
   System. The first real Unity compile happens on the laptop (docs/SETUP.md).
+
+## Dec 13, overnight
+
+- Checked every control in the docs against the code and fixed the ones that didn't match (the atlas opens on
+  start; stretching time moves the village's clock, not the sun).
+- Found that pinching a building did nothing: the inspect action only looked for villagers. Added a tested
+  building card (name, kind, who lives there). Core tests: 53 passing.
+- Wrote the judge quick start, the testing table, the relay deploy guide (Cloudflare Workers config included),
+  a release script that refuses to change a published release, the Devpost write-up draft and the demo video
+  script with a shot list.
