@@ -17,3 +17,5 @@ node_modules/
 # Secrets
 *.env
 .env*
+tools/core-tests/bin/
+tools/core-tests/obj/

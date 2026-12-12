@@ -1,0 +1,17 @@
+name: core-ci
+# Builds the engine-free Worldsmith.Core with the same C# version Unity uses and runs its EditMode
+# tests under NUnit, so mistakes show up on every push without needing a Unity licence in CI.
+on:
+  push:
+    paths: ["unity/Assets/Worldsmith/Core/**", "unity/Assets/Worldsmith/Tests/**", "tools/core-tests/**", ".github/workflows/core-ci.yml"]
+  pull_request:
+    paths: ["unity/Assets/Worldsmith/Core/**", "unity/Assets/Worldsmith/Tests/**", "tools/core-tests/**"]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - run: dotnet test tools/core-tests --nologo
