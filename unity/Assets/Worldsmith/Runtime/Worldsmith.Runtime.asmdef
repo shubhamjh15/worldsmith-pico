@@ -5,7 +5,8 @@
     "Worldsmith.Core",
     "Unity.TextMeshPro",
     "Unity.InputSystem",
-    "Unity.XR.Hands"
+    "Unity.XR.Hands",
+    "ByteDance.PICO.XR"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],
@@ -14,6 +15,7 @@
   "noEngineReferences": false,
   "versionDefines": [
     { "name": "com.unity.inputsystem", "expression": "1.0.0", "define": "WS_INPUT_SYSTEM" },
-    { "name": "com.unity.xr.hands", "expression": "1.3.0", "define": "WS_XR_HANDS" }
+    { "name": "com.unity.xr.hands", "expression": "1.3.0", "define": "WS_XR_HANDS" },
+    { "name": "com.bytedance.pico.xr", "expression": "6.0.0", "define": "WS_PICO_XR" }
   ]
 }
