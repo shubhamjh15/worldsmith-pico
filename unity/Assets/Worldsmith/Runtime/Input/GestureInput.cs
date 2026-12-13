@@ -24,7 +24,7 @@ namespace Worldsmith.Input
         private void OnEnable()
         {
             _sources.Clear();
-            var candidates = sources.Count > 0 ? sources : new List<MonoBehaviour>(FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None));
+            var candidates = sources.Count > 0 ? sources : new List<MonoBehaviour>(FindObjectsByType<MonoBehaviour>());
             foreach (var c in candidates)
             {
                 if (c is IHandSource s && !_sources.Contains(s))
