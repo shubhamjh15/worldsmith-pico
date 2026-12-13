@@ -276,7 +276,7 @@ namespace Worldsmith.World
                 if (response == null) Debug.Log($"[Worldsmith] Village turn fell back offline: {error}");
             }
 
-            if (response == null) response = _offline.Decide(Simulation, _activeEvent);
+            if (response == null) response = _offline.Decide(Simulation, _activeEvent, recent);
             if (_activeEvent != null && response.chronicle == _activeEvent.description)
             {
                 // Write each event into the chronicle once, not on every turn while it lasts.
