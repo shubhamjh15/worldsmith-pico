@@ -54,6 +54,8 @@ namespace Worldsmith.Book
 
             _cover = MakeSlab("Cover", spine, Vector3.zero, new Vector3(pageWidth, 0.012f, pageDepth), FolioPalette.Ink);
             _cover.GetComponent<Collider>().enabled = true;
+            // A little larger than the pages, so the binding frames them when the book lies open.
+            _cover.localScale = new Vector3(pageWidth * 1.04f, 0.012f, pageDepth * 1.05f);
             _cover.gameObject.AddComponent<HandTargetable>().kind = TargetKind.Book;
 
             var quill = MakeSlab("Quill", spine, new Vector3(-pageWidth * 0.92f, 0.03f, -pageDepth * 0.35f), new Vector3(0.012f, 0.012f, 0.16f), FolioPalette.Accent);
@@ -104,7 +106,8 @@ namespace Worldsmith.Book
                 : error;
             _left.color = string.IsNullOrEmpty(error) ? FolioPalette.InkDim : FolioPalette.Accent;
             _leftFooter.text = "";
-            ShowCards(seedCards, IslandAnchor, new Vector3(0f, 0.06f, 0f), stack: true);
+            // Seed cards stand side by side above the right page, each its own card to read and pinch.
+            ShowCards(seedCards, IslandAnchor, new Vector3(0f, 0.07f, -0.02f), stack: false);
         }
 
         public void ShowThinking(string seed)
@@ -203,8 +206,10 @@ namespace Worldsmith.Book
             float dt = Mathf.Min(Time.deltaTime, Motion.MaxDeltaTime);
             _open = Motion.Damp(_open, _openTarget, 7f, dt);
             // The cover swings from lying on the right page (closed) to lying flat on the left (open).
+            // Open, it ends up beneath the left page block, as in a real book, so the page and its text
+            // stay visible and the cover shows only as a thin dark binding around the pages.
             _cover.localRotation = Quaternion.Euler(0f, 0f, 180f * _open);
-            var pivot = new Vector3(0f, 0.022f, 0f);
+            var pivot = new Vector3(0f, Mathf.Lerp(0.022f, -0.007f, _open), 0f);
             _cover.localPosition = pivot + _cover.localRotation * new Vector3(pageWidth * 0.5f, 0f, 0f);
 
             if (_isThinking)
