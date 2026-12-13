@@ -25,6 +25,11 @@ namespace Worldsmith.App
         public FolioAudio sound;
         [Tooltip("Optional eye input: villagers notice the player's gaze.")]
         public GazeInput gaze;
+        [Tooltip("Optional onboarding slip at the front of the book.")]
+        public CoachView coachView;
+
+        private const string LearnedKey = "worldsmith.coach.learned";
+        private Coach _coach;
         [Tooltip("Open the book straight away instead of waiting for a pinch on the cover.")]
         public bool openOnStart = true;
 
@@ -48,6 +53,9 @@ namespace Worldsmith.App
             Flow.Changed += OnFlowChanged;
             gestures.Intent += OnIntent;
             if (gaze != null) gaze.Moment += OnGaze;
+
+            _coach = new Coach(LoadLearned());
+            _coach.HintChanged += hint => { if (coachView != null) coachView.Show(hint); };
             director.CreationProgress += (seq, t) => book.ShowCreation(seq, t);
             director.CreationFinished += () => Flow.CreationFinished();
             director.WorldFailed += message => { DropFirstFrameHandler(); Flow.WorldFailed(message); };
@@ -89,6 +97,7 @@ namespace Worldsmith.App
 
         private void OnIntent(PlayerIntent intent)
         {
+            Learn(intent.Kind);
             switch (Flow.State)
             {
                 case ExperienceState.Closed:
@@ -210,6 +219,7 @@ namespace Worldsmith.App
             {
                 case GazeMoment.Noticed:
                     view.SetWatched(true);
+                    Learn(IntentKind.Watch);
                     break;
                 case GazeMoment.Stared:
                     Tell($"The giant looked at {view.State.Plan.name} for a long time.", day);
@@ -276,8 +286,33 @@ namespace Worldsmith.App
             _keyboard = TouchScreenKeyboard.Open("", TouchScreenKeyboardType.Default, false, false, false, false, "One sentence: what world should rise?", SeedText.MaxLength);
         }
 
+        /// <summary>The player did something the coach teaches: stop teaching it, and remember across sessions.</summary>
+        private void Learn(IntentKind kind)
+        {
+            if (_coach == null) return;
+            var before = _coach.Learned.Count;
+            _coach.Observe(kind);
+            if (_coach.Learned.Count == before) return;
+            try
+            {
+                PlayerPrefs.SetString(LearnedKey, string.Join(",", _coach.Learned));
+                PlayerPrefs.Save();
+            }
+            catch (System.Exception e) { Debug.LogWarning($"[Worldsmith] Could not save onboarding progress: {e.Message}"); }
+        }
+
+        private static List<CoachStep> LoadLearned()
+        {
+            var learned = new List<CoachStep>();
+            var saved = PlayerPrefs.GetString(LearnedKey, "");
+            foreach (var part in saved.Split(','))
+                if (System.Enum.TryParse(part, out CoachStep step)) learned.Add(step);
+            return learned;
+        }
+
         private void Update()
         {
+            _coach?.Update(Time.deltaTime, Coach.Teachable(_coach.Step, Flow.State));
             if (_keyboard == null) return;
             if (_keyboard.status == TouchScreenKeyboard.Status.Done)
             {

@@ -51,6 +51,9 @@ Shader "Worldsmith/Paper"
                 half _Glow;
             CBUFFER_END
 
+            // Set once per frame by DayCycleView: 0 by day, 1 at night. Only lanterns (_Glow > 0) light up.
+            float _WorldsmithNight;
+
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -123,7 +126,7 @@ Shader "Worldsmith/Paper"
 
                 // Light from behind shows through thin paper; lanterns glow from within at night.
                 half back = saturate(-ndl) * _Translucency;
-                paper += _BaseColor.rgb * light.color * back * 0.5h + _GlowColor.rgb * _Glow;
+                paper += _BaseColor.rgb * light.color * back * 0.5h + _GlowColor.rgb * (_Glow * _WorldsmithNight);
 
                 half4 col = half4(paper, 1.0h);
                 col.rgb = MixFog(col.rgb, i.fogFactor);

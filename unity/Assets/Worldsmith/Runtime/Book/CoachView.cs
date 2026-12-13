@@ -1,0 +1,82 @@
+using TMPro;
+using UnityEngine;
+using Worldsmith.World;
+using CoreMotion = Worldsmith.Core.Design.Motion;
+
+namespace Worldsmith.Book
+{
+    /// <summary>
+    /// The onboarding hint: a narrow paper slip tucked under the front edge of the book, tilted toward
+    /// the player, with the hint in italic ink. It slides out and fades in when there is a hint and
+    /// tucks itself away when the player acts. Text sits on paper, never floating on nothing.
+    /// </summary>
+    public sealed class CoachView : MonoBehaviour
+    {
+        public Material paperMaterial;
+        [Tooltip("Where the slip rests, relative to this transform (the Worldsmith anchor at the book).")]
+        public Vector3 restPosition = new Vector3(0f, 0.004f, -0.24f);
+
+        private Transform _slip;
+        private TextMeshPro _text;
+        private float _shown;
+        private float _target;
+        private string _next;
+
+        public void Show(string hint)
+        {
+            if (string.IsNullOrEmpty(hint)) { _target = 0f; return; }
+            if (_shown > 0.01f && _text.text != hint) { _next = hint; _target = 0f; return; }
+            _text.text = hint;
+            _target = 1f;
+        }
+
+        private void Awake()
+        {
+            _slip = new GameObject("Hint slip").transform;
+            _slip.SetParent(transform, false);
+            _slip.localRotation = Quaternion.Euler(60f, 0f, 0f); // leans up toward the player's eyes
+
+            var paper = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var col = paper.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            paper.name = "Slip";
+            paper.transform.SetParent(_slip, false);
+            paper.transform.localScale = new Vector3(0.3f, 0.055f, 0.0015f);
+            var r = paper.GetComponent<Renderer>();
+            r.sharedMaterial = paperMaterial != null ? paperMaterial : FolioMaterials.Paper;
+
+            _text = new GameObject("Hint").AddComponent<TextMeshPro>();
+            _text.transform.SetParent(_slip, false);
+            _text.transform.localPosition = new Vector3(0f, 0f, -0.0012f);
+            _text.rectTransform.sizeDelta = new Vector2(0.28f, 0.05f);
+            _text.fontSize = 0.13f;
+            _text.alignment = TextAlignmentOptions.Center;
+            _text.color = FolioPalette.Ink;
+            _text.fontStyle = FontStyles.Italic;
+            _text.textWrappingMode = TextWrappingModes.Normal;
+            _text.Voice();
+            Apply(0f);
+        }
+
+        private void Update()
+        {
+            var dt = Mathf.Min(Time.deltaTime, CoreMotion.MaxDeltaTime);
+            _shown = CoreMotion.Damp(_shown, _target, _target > _shown ? 7f : 11f, dt); // exits are quicker
+            if (_next != null && _shown < 0.02f)
+            {
+                _text.text = _next;
+                _next = null;
+                _target = 1f;
+            }
+            Apply(_shown);
+        }
+
+        private void Apply(float k)
+        {
+            // Slides out from under the book's front edge and fades in.
+            _slip.localPosition = restPosition + new Vector3(0f, 0f, 0.06f * (1f - k));
+            _slip.gameObject.SetActive(k > 0.01f);
+            if (_text != null) _text.alpha = k;
+        }
+    }
+}

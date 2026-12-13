@@ -23,8 +23,31 @@ namespace Worldsmith.App
         public Material inkMaterial;
         public Material particleMaterial;
         public Light sun;
+        [Tooltip("Move the book in front of the player once head tracking starts, so it is in view at launch.")]
+        public bool placeInView = true;
+        [Tooltip("Metres in front of the head, along the floor.")]
+        public float viewDistance = 0.6f;
+        [Tooltip("Metres below eye level: about 30 degrees down, where a book on a table naturally sits.")]
+        public float viewDrop = 0.36f;
 
         public WorldsmithApp App { get; private set; }
+
+        private System.Collections.IEnumerator Start()
+        {
+            if (!placeInView) yield break;
+            // Wait for real head tracking (the camera rises off the floor), at most two seconds.
+            var cam = xrOrigin != null ? xrOrigin.GetComponentInChildren<Camera>(true) : Camera.main;
+            for (var t = 0f; t < 2f && (cam == null || cam.transform.localPosition.y < 0.3f); t += Time.unscaledDeltaTime)
+                yield return null;
+            if (cam == null) yield break;
+
+            var head = cam.transform;
+            var forward = Vector3.ProjectOnPlane(head.forward, Vector3.up);
+            if (forward.sqrMagnitude < 1e-4f) forward = Vector3.ProjectOnPlane(head.up, Vector3.up); // looking straight down
+            forward.Normalize();
+            transform.SetPositionAndRotation(head.position + forward * viewDistance + Vector3.down * viewDrop,
+                                             Quaternion.LookRotation(forward, Vector3.up));
+        }
 
         private void Awake()
         {
@@ -83,6 +106,11 @@ namespace Worldsmith.App
             weather.sun = sun;
             weatherGo.SetActive(true);
 
+            var day = weatherGo.AddComponent<DayCycleView>();
+            day.director = director;
+            day.sun = sun;
+            day.weather = weather;
+
             var soundGo = new GameObject("Sound");
             soundGo.transform.SetParent(islandGo.transform, false);
             soundGo.SetActive(false); // director set before OnEnable subscribes
@@ -97,6 +125,14 @@ namespace Worldsmith.App
             App.book = book;
             App.gestures = gestures;
             App.gaze = gaze;
+
+            var coachGo = new GameObject("Coach");
+            coachGo.transform.SetParent(transform, false);
+            coachGo.SetActive(false); // material set before Awake builds the slip
+            var coach = coachGo.AddComponent<CoachView>();
+            coach.paperMaterial = paperMaterial;
+            coachGo.SetActive(true);
+            App.coachView = coach;
             App.weather = weather;
             App.sound = sound;
         }

@@ -34,6 +34,9 @@ namespace Worldsmith.World
 
         public void Sun() => _sunUntil = Time.time + seconds;
 
+        /// <summary>The time of day's sun strength; the player's sunshine brightens it from here.</summary>
+        public void SetDaylight(float intensity) => _baseIntensity = Mathf.Max(0f, intensity);
+
         private void Update()
         {
             if (sun == null) return;

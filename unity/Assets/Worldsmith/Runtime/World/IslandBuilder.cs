@@ -194,6 +194,7 @@ namespace Worldsmith.World
             body.transform.localScale = new Vector3(w, h, w);
             body.transform.localPosition = new Vector3(0f, h * 0.5f, 0f);
             Tint(body, FolioPalette.Paper);
+            Lantern(body, LanternFor(s.kind)); // lived-in buildings glow through their paper walls at night
 
             // A folded paper gable with a slight overhang, like a pop-up book roof.
             var roof = new GameObject("Roof");
@@ -221,6 +222,31 @@ namespace Worldsmith.World
                 case "dock": return 0.25f;
                 default: return 1.1f;
             }
+        }
+
+        private static float LanternFor(string kind)
+        {
+            switch (kind)
+            {
+                case "farm":
+                case "dock":
+                case "bridge":
+                case "well": return 0f;
+                case "temple":
+                case "tower": return 0.9f;
+                default: return 0.6f;
+            }
+        }
+
+        /// <summary>How brightly a building glows at night (the paper shader multiplies by darkness).</summary>
+        private static void Lantern(GameObject go, float glow)
+        {
+            var r = go.GetComponent<Renderer>();
+            if (r == null || glow <= 0f) return;
+            var block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(block);
+            block.SetFloat("_Glow", glow);
+            r.SetPropertyBlock(block);
         }
 
         private void Tint(GameObject go, Color c)
