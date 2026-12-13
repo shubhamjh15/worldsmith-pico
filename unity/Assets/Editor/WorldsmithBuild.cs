@@ -17,8 +17,9 @@ public static class WorldsmithBuild
 {
     public static void BuildAndroid()
     {
-        // The Unity CLI forwards `unity build -o <path>` as -buildOutput; -outputPath is for direct Editor runs.
-        var output = Arg("-buildOutput") ?? Arg("-outputPath") ?? Path.Combine("Builds", "Worldsmith.apk");
+        // The Unity CLI forwards `unity build -o <path>` as -buildOutput; -outputPath is for direct Editor runs;
+        // GameCI's unity-builder (the GitHub Actions APK workflow) passes -customBuildPath.
+        var output = Arg("-buildOutput") ?? Arg("-outputPath") ?? Arg("-customBuildPath") ?? Path.Combine("Builds", "Worldsmith.apk");
         var dir = Path.GetDirectoryName(Path.GetFullPath(output));
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 

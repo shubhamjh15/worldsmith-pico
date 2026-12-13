@@ -75,3 +75,14 @@ CLI signed in to your account.
 | Both hands pinch and pull apart | Scroll up | Time moves forward |
 | Pinch the atlas | Click the book | Open or close the chronicle |
 | Swipe across the book | N | Turn the page: a new world (in the chronicle: earlier pages) |
+
+## Building the APKs in the cloud (no laptop)
+
+`.github/workflows/apk.yml` builds `Worldsmith.apk` and Pocket Orbit's `PocketOrbit.apk` on GitHub Actions
+with GameCI's Unity builder (Unity 6000.6.12f1, Android), using each app's own build script, so both APKs
+carry arm64 for the headset and x86_64 for the PICO Emulator. The APKs appear as downloads on the run's page.
+
+It needs a Unity Personal licence as three repository secrets (Settings > Secrets and variables > Actions):
+`UNITY_LICENSE` (the whole text of `C:\ProgramData\Unity\Unity_lic.ulf` from a PC signed in to Unity Hub),
+`UNITY_EMAIL` and `UNITY_PASSWORD`. Until they exist, pushes skip the build. Run it by hand from the Actions
+tab, and fill in a new tag such as `v0.1.0` to also publish `Worldsmith.apk` as a GitHub release.

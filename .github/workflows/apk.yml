@@ -1,0 +1,155 @@
+# Builds the PICO APKs in the cloud, so no laptop is needed:
+#   - Worldsmith (this repo)
+#   - Pocket Orbit (github.com/shubhamjh15/pocket-orbit-pico, the second PICO Space Program app)
+# Each APK holds arm64 for the PICO headset and x86_64 for the PICO Emulator.
+#
+# Needs three repository secrets (Settings > Secrets and variables > Actions), from a Unity Personal licence:
+#   UNITY_LICENSE   the whole text of C:\ProgramData\Unity\Unity_lic.ulf on a PC where Unity Hub is signed in
+#   UNITY_EMAIL     the Unity account's email
+#   UNITY_PASSWORD  the Unity account's password
+#
+# Run it from the Actions tab (Build PICO APKs > Run workflow). Fill in "release" with a new tag such as
+# v0.1.0 to also publish Worldsmith.apk as a GitHub release; a tag that already exists is never changed.
+name: Build PICO APKs
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Publish Worldsmith.apk as a GitHub release with this new tag (for example v0.1.0). Leave empty to only build.'
+        required: false
+        default: ''
+  push:
+    branches: [main]
+    paths: ['unity/**', '.github/workflows/apk.yml']
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.app }} APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: Worldsmith
+            project: unity
+            method: WorldsmithBuild.BuildAndroid
+          - app: PocketOrbit
+            project: pocket-orbit/unity
+            method: PocketOrbitBuild.BuildAndroid
+    steps:
+      - name: Check the Unity licence secrets
+        id: secrets
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$UNITY_LICENSE" ] && missing="$missing UNITY_LICENSE"
+          [ -z "$UNITY_EMAIL" ] && missing="$missing UNITY_EMAIL"
+          [ -z "$UNITY_PASSWORD" ] && missing="$missing UNITY_PASSWORD"
+          if [ -z "$missing" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "ok=false" >> "$GITHUB_OUTPUT"
+          # A push before the secrets exist is skipped quietly; a manual run says what is missing.
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "::notice::Skipping the APK build: add the repository secrets$missing (see the top of .github/workflows/apk.yml)"
+            exit 0
+          fi
+          echo "::error::Add these repository secrets first:$missing (see the top of .github/workflows/apk.yml)"
+          exit 1
+
+      - name: Free disk space for the Unity image
+        if: steps.secrets.outputs.ok == 'true'
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: false
+
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ok == 'true'
+
+      - name: Check out Pocket Orbit
+        if: steps.secrets.outputs.ok == 'true' && matrix.app == 'PocketOrbit'
+        uses: actions/checkout@v4
+        with:
+          repository: shubhamjh15/pocket-orbit-pico
+          path: pocket-orbit
+
+      - name: Cache the Unity Library folder
+        if: steps.secrets.outputs.ok == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.project }}/Library
+          key: library-${{ matrix.app }}-${{ hashFiles(format('{0}/Packages/packages-lock.json', matrix.project), format('{0}/ProjectSettings/ProjectVersion.txt', matrix.project)) }}
+          restore-keys: library-${{ matrix.app }}-
+
+      - name: Build ${{ matrix.app }}.apk
+        if: steps.secrets.outputs.ok == 'true'
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          targetPlatform: Android
+          unityVersion: 6000.6.12f1
+          projectPath: ${{ matrix.project }}
+          buildMethod: ${{ matrix.method }}
+          buildName: ${{ matrix.app }}
+          androidExportType: androidPackage
+          versioning: None
+          allowDirtyBuild: true
+
+      - name: Find the APK
+        if: steps.secrets.outputs.ok == 'true'
+        id: apk
+        run: |
+          apk=$(find build -name '*.apk' | head -n 1)
+          if [ -z "$apk" ]; then echo "::error::No APK was produced"; find build -maxdepth 3 || true; exit 1; fi
+          sudo cp "$apk" "${{ matrix.app }}.apk"
+          sudo chown "$(id -u)" "${{ matrix.app }}.apk"
+          ls -l "${{ matrix.app }}.apk"
+          sha256sum "${{ matrix.app }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.secrets.outputs.ok == 'true'
+        with:
+          name: ${{ matrix.app }}-apk
+          path: ${{ matrix.app }}.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish Worldsmith release
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.release != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Worldsmith-apk
+      - name: Create the release (never overwrites a tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::The tag should look like v0.1.0"; exit 1; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "::error::Release $TAG already exists; use a new tag."; exit 1; fi
+          size=$(stat -c %s Worldsmith.apk)
+          if [ "$size" -lt 1048576 ]; then echo "::error::Worldsmith.apk is under 1 MB; check the build."; exit 1; fi
+          sha=$(sha256sum Worldsmith.apk | cut -d' ' -f1)
+          commit=$(git rev-parse --short HEAD)
+          sed -e "s/{{VERSION}}/$TAG/g" -e "s/{{COMMIT}}/$commit/g" -e "s/{{SHA256}}/$sha/g" docs/RELEASE_NOTES.md > notes.md
+          gh release create "$TAG" Worldsmith.apk --target "$GITHUB_SHA" --title "Worldsmith $TAG" --notes-file notes.md
