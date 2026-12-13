@@ -43,12 +43,21 @@ namespace Worldsmith.World
                 Debug.LogWarning($"[Worldsmith] Font {path} is missing; using the default font.");
                 return null;
             }
-            // Dynamic atlas: glyphs are rendered as they are first needed, so the full character set of
-            // any AI-written chronicle still renders.
-            var asset = TMP_FontAsset.CreateFontAsset(font, 90, 9, UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA, 1024, 1024,
-                                                      AtlasPopulationMode.Dynamic, enableMultiAtlasSupport: true);
-            if (asset != null) asset.name = font.name;
-            return asset;
+            try
+            {
+                // Dynamic atlas: glyphs are rendered as they are first needed, so the full character set of
+                // any AI-written chronicle still renders.
+                var asset = TMP_FontAsset.CreateFontAsset(font, 90, 9, UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA, 1024, 1024,
+                                                          AtlasPopulationMode.Dynamic, enableMultiAtlasSupport: true);
+                if (asset != null) asset.name = font.name;
+                return asset;
+            }
+            catch (System.Exception e)
+            {
+                // A font problem must never take the book down: fall back to the default font.
+                Debug.LogWarning($"[Worldsmith] Could not build font {path}: {e.Message}");
+                return null;
+            }
         }
     }
 }
