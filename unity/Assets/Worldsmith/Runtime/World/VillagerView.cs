@@ -38,13 +38,18 @@ namespace Worldsmith.World
             target.id = state.Plan.id;
             target.displayName = state.Plan.name;
 
-            var body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            body.name = "Body";
+            // A stand-up paper cut-out (2 units tall, centred), not a capsule: it matches the island and
+            // reads as a figure from any angle once it turns to face the player.
+            var body = new GameObject("Body");
             body.transform.SetParent(root.transform, false);
             float s = island.CellSize * 0.45f;
-            body.transform.localScale = new Vector3(s, s, s);
+            body.transform.localScale = new Vector3(s, s, s * 1.4f);
             body.transform.localPosition = new Vector3(0f, s, 0f);
-            var r = body.GetComponent<Renderer>();
+            body.AddComponent<MeshFilter>().sharedMesh = PaperMeshes.Figure;
+            var r = body.AddComponent<MeshRenderer>();
+            r.sharedMaterial = island.paperMaterial != null ? island.paperMaterial : FolioMaterials.Paper;
+            var hit = body.AddComponent<BoxCollider>();
+            hit.size = new Vector3(1.1f, 2f, 1.2f); // a little generous: fingertips and eyes are not precise
             if (r != null)
             {
                 var block = new MaterialPropertyBlock();
@@ -61,8 +66,9 @@ namespace Worldsmith.World
             caption.alignment = TextAlignmentOptions.Bottom;
             caption.color = FolioPalette.Ink;
             caption.rectTransform.sizeDelta = new Vector2(0.22f, 0.08f);
-            caption.enableWordWrapping = true;
+            caption.textWrappingMode = TextWrappingModes.Normal;
             caption.text = "";
+            caption.Voice();
             view._caption = caption;
 
             root.transform.localPosition = island.CellToLocal(state.Cell) + Vector3.up * 0.012f;
@@ -82,6 +88,13 @@ namespace Worldsmith.World
         /// <summary>A small hop and turn toward the player, used once when the world finishes rising.</summary>
         public void Wave() => _waveUntil = Time.time + 1.2f;
 
+        /// <summary>The player is looking at this villager: they turn and look up at the giant.</summary>
+        public void SetWatched(bool watched) => _watched = watched;
+        public bool IsWatched => _watched;
+
+        private bool _watched;
+        private float _lookUp;
+
         private void Update()
         {
             if (State == null || _island == null) return;
@@ -95,7 +108,7 @@ namespace Worldsmith.World
             var flat = new Vector3(target.x - p.x, 0f, target.z - p.z);
             bool moving = flat.sqrMagnitude > 1e-6f;
             var cam = Camera.main;
-            if (Time.time < _waveUntil && cam != null)
+            if ((_watched || Time.time < _waveUntil) && cam != null)
             {
                 var toCam = transform.parent.InverseTransformPoint(cam.transform.position) - p;
                 toCam.y = 0f;
@@ -109,10 +122,13 @@ namespace Worldsmith.World
 
             _bob = moving ? _bob + dt * 14f : 0f;
             float hop = Time.time < _waveUntil ? Mathf.Abs(Mathf.Sin((_waveUntil - Time.time) * 8f)) * 0.35f : 0f;
+            _lookUp = CoreMotion.Damp(_lookUp, _watched ? 1f : 0f, 6f, dt);
             if (_body != null)
             {
                 float s = _island.CellSize * 0.45f;
                 _body.localPosition = new Vector3(0f, s + (Mathf.Abs(Mathf.Sin(_bob)) * 0.25f + hop) * s, 0f);
+                // Leaning back to look up at the giant reads clearly even at this size.
+                _body.localRotation = Quaternion.Euler(-22f * _lookUp, 0f, 0f);
             }
             transform.localScale = new Vector3(1f, Mathf.Max(0.001f, _stand), 1f);
 

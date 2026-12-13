@@ -55,6 +55,7 @@ namespace Worldsmith.Book
             label.fontSizeMin = 0.05f;
             label.fontSizeMax = 0.16f;
             label.rectTransform.sizeDelta = new Vector2(Size.x * 0.9f, Size.y * 0.85f);
+            label.Voice();
             view._label = label;
             return view;
         }

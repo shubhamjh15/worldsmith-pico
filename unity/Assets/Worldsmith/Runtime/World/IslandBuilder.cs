@@ -195,13 +195,14 @@ namespace Worldsmith.World
             body.transform.localPosition = new Vector3(0f, h * 0.5f, 0f);
             Tint(body, FolioPalette.Paper);
 
-            var roof = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            roof.name = "Roof";
-            Destroy(roof.GetComponent<Collider>());
+            // A folded paper gable with a slight overhang, like a pop-up book roof.
+            var roof = new GameObject("Roof");
             roof.transform.SetParent(holder, false);
-            roof.transform.localScale = new Vector3(w * 0.72f, w * 0.72f, w * 1.02f);
+            roof.AddComponent<MeshFilter>().sharedMesh = PaperMeshes.GableRoof;
+            roof.AddComponent<MeshRenderer>();
+            roof.transform.localScale = new Vector3(w * 1.25f, w * 0.9f, w * 1.12f);
             roof.transform.localPosition = new Vector3(0f, h, 0f);
-            roof.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
+            roof.transform.localRotation = Quaternion.Euler(0f, (index % 2) * 90f, 0f); // ridges vary, like a real village
             Tint(roof, FolioPalette.FromWorld(world.palette, 2 + index));
 
             return holder;

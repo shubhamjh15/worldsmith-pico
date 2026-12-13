@@ -251,6 +251,7 @@ namespace Worldsmith.Book
             t.color = FolioPalette.Ink;
             t.alignment = TextAlignmentOptions.TopLeft;
             t.richText = true;
+            t.Voice();
             return t;
         }
 
