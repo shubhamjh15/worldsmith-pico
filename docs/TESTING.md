@@ -27,9 +27,15 @@ village brain. No network, account or API key is needed, and every take plays th
 | 3 | Pinch a villager | Three whisper cards float above them. Pick one: they speak, act on it, and it goes into the chronicle |
 | 4 | Pinch and hold a villager, then pinch a building | The villager's current thought in italics; a card naming the building and who lives there |
 | 5 | Hold your palm face down over the island for about a second | Rain falls where your hand is, with the sound of rain on paper; the villagers react. Palm up brings sunlight |
-| 6 | Pinch with both hands and pull them apart | Time jumps forward (up to a day), and the villagers carry on from the new hour |
-| 7 | Pinch the atlas | The chronicle opens on the newest page: the village's history by day, with your deeds in red ink. Swipe to turn pages, pinch again to close |
-| 8 | Swipe across the book | A new blank page. Pick another card for a completely different world |
+| 6 | Look straight at one villager and keep looking | After a moment they stop, turn and lean back to look up at you. Keep looking for about 4 seconds and the village notices the giant's stare; look away and they go back to work |
+| 7 | Pinch with both hands and pull them apart, a few times | Time jumps forward. From day 2 the village leaves the book: a paper bridge grows to a new plateau with a tiny porter walking it, then a rope lowers to the real floor, and each new outpost unfolds with a red pennant and its name |
+| 8 | Do the same deed three times (for example rain) | The village writes a belief about you into the chronicle: "It is written: the giant's lowered hand brings rain." |
+| 9 | Pinch the atlas | The chronicle opens on the newest page: the village's history by day, with your deeds in red ink. Swipe to turn pages, pinch again to close |
+| 10 | Swipe across the book | A new blank page. Pick another card for a completely different world |
+
+**Your real room:** on a headset with a room captured in PICO room setup, the village grows onto your real tables,
+sofa and floor instead of the paper plateaus. In the emulator, or without a room scan, it uses paper plateaus that
+rise beside the book, so the moment always plays.
 
 Mouse fallback (Editor or emulator without a webcam): click = pinch, hold click = pinch and hold, hold R = rain
 (Shift+R = sun), scroll = pull hands apart, N = swipe.
