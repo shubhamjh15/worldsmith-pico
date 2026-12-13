@@ -24,6 +24,15 @@ namespace Worldsmith.Tests
         };
 
         [Test]
+        public void VillageEventsReachTheNextTurnLabelledAsTheVillages()
+        {
+            var sim = new VillageSimulation(SampleWorld());
+            sim.RecordVillageEvent("  They founded the Lowlands. ");
+            sim.RecordVillageEvent(" ");
+            CollectionAssert.AreEqual(new[] { "Village: They founded the Lowlands." }, sim.DrainRecentEvents());
+        }
+
+        [Test]
         public void VillagersStartBesideTheirHome()
         {
             var sim = new VillageSimulation(SampleWorld());

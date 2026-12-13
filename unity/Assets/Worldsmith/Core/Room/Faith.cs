@@ -1,0 +1,81 @@
+// What the village comes to believe about the giant (the player). Every deed done with the hands
+// is counted; repeated deeds become tenets written into the chronicle, and the village's stance
+// toward the giant drifts with them. The relay sends Stance and Tenets to the village mind so the
+// villagers talk about you the way their own history says they should.
+using System;
+using System.Collections.Generic;
+using Worldsmith.Core.Interaction;
+
+namespace Worldsmith.Core.Room
+{
+    public enum Stance { Wary, Curious, Devoted }
+
+    public sealed class Faith
+    {
+        /// <summary>A deed becomes a tenet the third time the giant does it.</summary>
+        public const int TenetAfter = 3;
+
+        public IReadOnlyList<string> Tenets => _tenets;
+        public int Devotion { get; private set; }
+
+        public Stance Stance =>
+            Devotion >= 6 ? Stance.Devoted : Devotion >= 2 ? Stance.Curious : Stance.Wary;
+
+        private readonly Dictionary<IntentKind, int> _counts = new Dictionary<IntentKind, int>();
+        private readonly List<string> _tenets = new List<string>();
+
+        public int Count(IntentKind deed) => _counts.TryGetValue(deed, out var n) ? n : 0;
+
+        /// <summary>
+        /// Record a deed done by the player's hands. Returns a chronicle line ("Day 3. It is written: ...")
+        /// when this deed just became a tenet, or null. Deeds that are not acts of the giant
+        /// (opening the book, picking a card) are ignored.
+        /// </summary>
+        public string Record(IntentKind deed, int day)
+        {
+            if (!Weight(deed, out var weight)) return null;
+            Devotion = Math.Max(-10, Math.Min(20, Devotion + weight));
+            var n = Count(deed) + 1;
+            _counts[deed] = n;
+            if (n != TenetAfter) return null;
+            var tenet = TenetFor(deed);
+            _tenets.Add(tenet);
+            return $"Day {day}. It is written: {tenet}";
+        }
+
+        /// <summary>One line for the village mind's prompt, e.g. "The village is devoted to the giant. They hold that: ...".</summary>
+        public string Summary()
+        {
+            var stance = Stance == Stance.Devoted ? "devoted to" : Stance == Stance.Curious ? "curious about" : "wary of";
+            return _tenets.Count == 0
+                ? $"The village is {stance} the giant."
+                : $"The village is {stance} the giant. They hold that: {string.Join(" ", _tenets)}";
+        }
+
+        private static bool Weight(IntentKind deed, out int weight)
+        {
+            switch (deed)
+            {
+                case IntentKind.Rain: weight = 1; return true;
+                case IntentKind.Sun: weight = 1; return true;
+                case IntentKind.PlaceGift: weight = 2; return true;
+                case IntentKind.Whisper: weight = 1; return true;
+                case IntentKind.TimeScrub: weight = -1; return true; // time torn forward unsettles them
+                default: weight = 0; return false;
+            }
+        }
+
+        private static string TenetFor(IntentKind deed)
+        {
+            switch (deed)
+            {
+                case IntentKind.Rain: return "the giant's lowered hand brings rain.";
+                case IntentKind.Sun: return "the giant's open palm parts the clouds.";
+                case IntentKind.PlaceGift: return "gifts fall where the giant pinches the earth.";
+                case IntentKind.Whisper: return "the giant speaks to those who listen.";
+                case IntentKind.TimeScrub: return "when the giant pulls the sky apart, days are lost.";
+                default: return "the giant is.";
+            }
+        }
+    }
+}

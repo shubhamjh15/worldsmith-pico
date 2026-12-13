@@ -96,6 +96,13 @@ namespace Worldsmith.Core
             Remember($"Player: {description.Trim()}");
         }
 
+        /// <summary>Something the village itself did, e.g. founding an outpost; told to the village mind.</summary>
+        public void RecordVillageEvent(string description)
+        {
+            if (string.IsNullOrWhiteSpace(description)) return;
+            Remember($"Village: {description.Trim()}");
+        }
+
         public void ApplyTick(TickResponse response)
         {
             if (response == null) return;
