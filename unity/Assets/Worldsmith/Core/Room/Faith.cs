@@ -61,6 +61,7 @@ namespace Worldsmith.Core.Room
                 case IntentKind.PlaceGift: weight = 2; return true;
                 case IntentKind.Whisper: weight = 1; return true;
                 case IntentKind.TimeScrub: weight = -1; return true; // time torn forward unsettles them
+                case IntentKind.Watch: weight = 1; return true;      // a long look from the giant
                 default: weight = 0; return false;
             }
         }
@@ -74,6 +75,7 @@ namespace Worldsmith.Core.Room
                 case IntentKind.PlaceGift: return "gifts fall where the giant pinches the earth.";
                 case IntentKind.Whisper: return "the giant speaks to those who listen.";
                 case IntentKind.TimeScrub: return "when the giant pulls the sky apart, days are lost.";
+                case IntentKind.Watch: return "the giant's eye rests on those who work well.";
                 default: return "the giant is.";
             }
         }

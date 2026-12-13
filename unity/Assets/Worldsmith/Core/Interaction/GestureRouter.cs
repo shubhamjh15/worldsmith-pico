@@ -21,7 +21,7 @@ namespace Worldsmith.Core.Interaction
 
     public enum TargetKind { None, Villager, Structure, Ground, Book, Quill, Card }
 
-    public enum IntentKind { None, Whisper, Inspect, Rain, Sun, TimeScrub, NewWorld, OpenChronicle, StartWriting, PlaceGift, PickCard }
+    public enum IntentKind { None, Whisper, Inspect, Rain, Sun, TimeScrub, NewWorld, OpenChronicle, StartWriting, PlaceGift, PickCard, Watch }
 
     public struct HandTarget
     {
