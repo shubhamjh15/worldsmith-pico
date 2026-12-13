@@ -29,6 +29,8 @@ namespace Worldsmith.App
         private void Awake()
         {
             if (relaySettings == null) relaySettings = Resources.Load<RelaySettings>("RelaySettings");
+            // Everything is paper: one Folio material, tinted per object.
+            if (paperMaterial == null) paperMaterial = FolioMaterials.Paper;
 
             // Hands first, so GestureInput finds them when it is enabled.
             var hands = new GameObject("Hands");
@@ -39,6 +41,7 @@ namespace Worldsmith.App
 #endif
             hands.AddComponent<PointerHandSource>();
             var gestures = hands.AddComponent<GestureInput>();
+            var gaze = hands.AddComponent<GazeInput>();
 
             var bookGo = new GameObject("Atlas");
             bookGo.transform.SetParent(transform, false);
@@ -56,6 +59,20 @@ namespace Worldsmith.App
             var director = islandGo.AddComponent<WorldDirector>();
             director.island = island;
             director.relaySettings = relaySettings;
+
+            // The room the village grows into. Room space is the XR Origin (floor at y = 0); scene
+            // anchors arrive in tracking space, which is the camera's parent (the Camera Offset).
+            var roomGo = new GameObject("Room");
+            roomGo.transform.SetParent(transform, false);
+            var roomSense = roomGo.AddComponent<RoomSense>();
+            roomSense.roomSpace = xrOrigin;
+            var xrCamera = xrOrigin != null ? xrOrigin.GetComponentInChildren<Camera>(true) : Camera.main;
+            roomSense.trackingSpace = xrCamera != null ? xrCamera.transform.parent : null;
+            var expansionView = roomGo.AddComponent<ExpansionView>();
+            expansionView.room = roomSense;
+            expansionView.paperMaterial = paperMaterial;
+            director.room = roomSense;
+            director.expansion = expansionView;
 
             var weatherGo = new GameObject("Weather");
             weatherGo.transform.SetParent(islandGo.transform, false);
@@ -79,6 +96,7 @@ namespace Worldsmith.App
             App.director = director;
             App.book = book;
             App.gestures = gestures;
+            App.gaze = gaze;
             App.weather = weather;
             App.sound = sound;
         }

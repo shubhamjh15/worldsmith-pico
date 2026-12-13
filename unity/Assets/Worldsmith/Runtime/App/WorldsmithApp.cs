@@ -23,6 +23,8 @@ namespace Worldsmith.App
         public WeatherView weather;
         [Tooltip("Optional paper sounds; WorldsmithBootstrap adds one.")]
         public FolioAudio sound;
+        [Tooltip("Optional eye input: villagers notice the player's gaze.")]
+        public GazeInput gaze;
         [Tooltip("Open the book straight away instead of waiting for a pinch on the cover.")]
         public bool openOnStart = true;
 
@@ -45,6 +47,7 @@ namespace Worldsmith.App
 
             Flow.Changed += OnFlowChanged;
             gestures.Intent += OnIntent;
+            if (gaze != null) gaze.Moment += OnGaze;
             director.CreationProgress += (seq, t) => book.ShowCreation(seq, t);
             director.CreationFinished += () => Flow.CreationFinished();
             director.WorldFailed += message => { DropFirstFrameHandler(); Flow.WorldFailed(message); };
@@ -131,6 +134,7 @@ namespace Worldsmith.App
                     var target = new HandTarget { Kind = TargetKind.Villager, Id = view.State.Plan.id, Name = view.State.Plan.name };
                     var description = GestureRouter.DescribeWhisper(target, intent.Target.Id);
                     Tell(description, day);
+                    Believe(IntentKind.Whisper, day);
                     _whisperFor = null;
                     break;
                 }
@@ -159,18 +163,22 @@ namespace Worldsmith.App
                     weather?.Rain(at);
                     if (sound != null) sound.Rain(at, weather != null ? weather.seconds : 6f);
                     Tell(intent.WorldDescription, day);
+                    Believe(IntentKind.Rain, day);
                     break;
                 }
                 case IntentKind.Sun:
                     weather?.Sun();
                     if (sound != null) sound.Sun(director.island.transform.position);
                     Tell(intent.WorldDescription, day);
+                    Believe(IntentKind.Sun, day);
                     break;
                 case IntentKind.PlaceGift:
                     Tell(intent.WorldDescription, day);
+                    Believe(IntentKind.PlaceGift, day);
                     break;
                 case IntentKind.TimeScrub:
                     director.FastForward(intent.Amount);
+                    Believe(IntentKind.TimeScrub, day);
                     break;
                 case IntentKind.OpenChronicle:
                     Flow.OpenChronicle();
@@ -189,6 +197,35 @@ namespace Worldsmith.App
             if (string.IsNullOrWhiteSpace(description)) return;
             director.PlayerAction(description);
             Chronicle.Add(day, description, byPlayer: true);
+        }
+
+        /// <summary>The player's gaze: a villager notices, is stared at, or is let go.</summary>
+        private void OnGaze(GazeEvent e)
+        {
+            if (Flow.State != ExperienceState.Living || director.Simulation == null) return;
+            var view = director.FindVillager(e.Id);
+            if (view == null) return;
+            var day = director.Simulation.Day;
+            switch (e.Moment)
+            {
+                case GazeMoment.Noticed:
+                    view.SetWatched(true);
+                    break;
+                case GazeMoment.Stared:
+                    Tell($"The giant looked at {view.State.Plan.name} for a long time.", day);
+                    Believe(IntentKind.Watch, day);
+                    break;
+                case GazeMoment.LookedAway:
+                    view.SetWatched(false);
+                    break;
+            }
+        }
+
+        /// <summary>Count a deed toward the village's faith; a new tenet goes into the chronicle and the village mind.</summary>
+        private void Believe(IntentKind deed, int day)
+        {
+            var tenet = director.Faith.Record(deed, day);
+            if (tenet != null) director.VillageDid(tenet);
         }
 
         private void Submit(string seed)
