@@ -71,3 +71,28 @@ This project is built with an AI coding agent (Claude Code) working alongside th
   folded gable roofs, and the Fraunces and Hanken Grotesk typefaces as runtime TextMeshPro fonts.
 - Worked around a pico-cli 1.0.0 bug found on the way: the 6.3.1 emulator bundle labels itself 6.3.0 in one file
   and 6.3.1 in another, so `pico-cli emulator start` cannot match it. Reported in the setup notes.
+
+## Dec 14, cloud build and the production audit (Claude Code, cloud session)
+
+- Set up the cloud build with GameCI on GitHub Actions, using the Unity licence the human added as repository
+  secrets. The first run failed: the builder asked for a Docker image tag (`android-3`) that GameCI never made for
+  Unity 6.6. Pinned the `android-4` image series instead, and both APKs (Worldsmith and Pocket Orbit) built from
+  a clean checkout.
+- Read the full build log. Unity 6.6 has removed the x86_64 Android target and warns on every build that asks for
+  it, so both projects now build arm64 only, and the docs say so.
+- Audited Worldsmith against the judging criteria for performance and polish, and fixed what it found:
+  - Every paper piece is tinted with a property block, which turns the SRP Batcher off for it and, because the
+    tint wasn't an instanced property, also stops GPU instancing: one draw call per piece. Moved the tint and the
+    lantern glow into a per-instance buffer in the paper shader and removed an unused `_Color` override.
+  - The shadow distance was the URP default of 50 m for a 0.6 m island. Now 2.5 m with a 2048 map on the headset.
+  - MSAA was off and render scale was 0.8 on the headset. Now 4× MSAA at full scale for clean paper edges and text.
+  - The hand tracking source allocated a list every frame while hands were not running. Now cached and searched
+    twice a second.
+- Polished the island so it reads as a crafted pop-up rather than stacked boxes: a hand-cut coastline per world
+  seed for each paper layer, an ink plinth, stepping-stone paths to the heart of the village, clumps of folded
+  pines and rocks, doors and lit windows cut into houses, furrows on farms, all unfolding on the creation timeline.
+- Wrote an in-engine capture: a PlayMode test that loads the real scene, plays the real demo and writes every
+  frame at a locked 30 fps from a slow camera move, run in CI under a virtual display, with ffmpeg cutting a
+  1080p and a vertical version. This footage has no passthrough, and is labelled that way wherever it is used.
+- Rewrote the Devpost text in depth from the code and tests as they are, and removed a claim that the app had
+  already been tested in the PICO Emulator, which hasn't happened yet because of the pico-cli bug above.

@@ -17,7 +17,7 @@ are the giant they look up to:
 - **Swipe across the book** to turn the page and grow a completely different world.
 
 Built for **Build with AI: PICO Space Program** (Unity track). Three finished worlds ship inside the APK, so the
-whole experience runs offline in the PICO Emulator with no keys.
+whole experience is built to run offline, in the PICO Emulator or on a headset, with no keys.
 
 > Status: in active development. See [docs/ROADMAP.md](docs/ROADMAP.md).
 

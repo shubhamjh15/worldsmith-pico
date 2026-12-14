@@ -64,7 +64,7 @@ namespace Worldsmith.Tests
             _anchor = boot.transform;
 
             // The headset camera would render passthrough; switch it off and film with our own.
-            foreach (var c in UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None)) c.enabled = false;
+            foreach (var c in UnityEngine.Object.FindObjectsByType<Camera>()) c.enabled = false;
             BuildSet();
 
             // 1. The open atlas with its seed cards, the camera drifting in.

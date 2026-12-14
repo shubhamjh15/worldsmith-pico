@@ -46,25 +46,29 @@ jobs:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: |
-          mkdir -p capture "$RUNNER_TEMP/lic"
-          printf '%s' "$UNITY_LICENSE" > "$RUNNER_TEMP/lic/Unity_lic.ulf"
+          mkdir -p capture
+          # A personal licence is activated the way GameCI does it: the serial is inside the licence file
+          # (DeveloperData, base64, after a 4-byte header) and is used with the account's email and password.
+          UNITY_SERIAL=$(printf '%s' "$UNITY_LICENSE" | python3 -c 'import sys,re,base64; m=re.search(r"<DeveloperData Value=\"([^\"]+)\"",sys.stdin.read()); print(base64.b64decode(m.group(1))[4:].decode())')
+          echo "::add-mask::$UNITY_SERIAL"
+          export UNITY_SERIAL
           docker run --rm --cpus=4 \
-            -e UNITY_EMAIL -e UNITY_PASSWORD \
-            -v "$GITHUB_WORKSPACE:/ws" -v "$RUNNER_TEMP/lic:/lic:ro" -w /ws \
+            -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
+            -v "$GITHUB_WORKSPACE:/ws" -w /ws \
             "$IMAGE" bash -c '
-              set -e
               apt-get update -qq && apt-get install -y -qq --no-install-recommends xvfb libgl1-mesa-dri libglu1-mesa >/dev/null
-              mkdir -p /root/.local/share/unity3d/Unity
-              cp /lic/Unity_lic.ulf /root/.local/share/unity3d/Unity/Unity_lic.ulf
-              UNITY=$(dirname "$(readlink -f "$(command -v unity-editor 2>/dev/null || echo /opt/unity/Editor/Unity)")")
-              [ -x "$UNITY/Unity" ] || UNITY=/opt/unity/Editor
-              echo "Editor: $UNITY/Unity"
-              "$UNITY/Unity" -batchmode -nographics -quit -logFile - -manualLicenseFile /lic/Unity_lic.ulf || true
-              set +e
-              xvfb-run -a -s "-screen 0 1920x1080x24" "$UNITY/Unity" -batchmode -force-glcore -logFile /ws/capture/editor.log \
+              UNITY=/opt/unity/Editor/Unity
+              "$UNITY" -batchmode -nographics -quit -logFile /ws/capture/activate.log \
+                -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD"
+              echo "Activation exit: $?"
+              grep -E "Licens|entitlement" /ws/capture/activate.log | grep -v -i -E "serial|password" | tail -n 15
+              rm -f /ws/capture/activate.log
+              xvfb-run -a -s "-screen 0 1920x1080x24" "$UNITY" -batchmode -force-glcore -logFile /ws/capture/editor.log \
                 -projectPath /ws/unity -runTests -testPlatform PlayMode -testCategory Capture \
                 -testResults /ws/capture/results.xml
               code=$?
+              # Give the seat back, as GameCI does after every run.
+              "$UNITY" -batchmode -nographics -quit -logFile /dev/null -returnlicense -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" || true
               chmod -R a+rwX /ws/capture /ws/unity/Library || true
               exit $code
             '
