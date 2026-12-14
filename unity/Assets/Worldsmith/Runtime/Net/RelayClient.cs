@@ -46,14 +46,27 @@ namespace Worldsmith.Net
         /// <summary>Worth calling now: configured and not resting after repeated failures.</summary>
         public bool IsAvailable => IsConfigured && !IsResting;
 
+        private const string WorldPath = "/v1/world";
+        private const string TickPath = "/v1/tick";
+
         /// <summary>Aborts and releases every request still waiting, e.g. when the world is cleared or the app closes.</summary>
-        public void Cancel()
+        public void Cancel() => CancelWhere(null);
+
+        /// <summary>
+        /// Aborts and releases only village turns still waiting (e.g. when the app pauses). A world being written
+        /// is left alone: dropping it would quietly open a Showcase world instead of the one the player wrote.
+        /// </summary>
+        public void CancelTicks() => CancelWhere(TickPath);
+
+        private void CancelWhere(string pathSuffix)
         {
+            if (_inFlight.Count == 0) return;
             // Copy first: disposing never re-enters this list, but a coroutine resuming later must find its request gone.
             var pending = _inFlight.ToArray();
-            _inFlight.Clear();
             foreach (var req in pending)
             {
+                if (pathSuffix != null && (req.url == null || !req.url.EndsWith(pathSuffix, StringComparison.Ordinal))) continue;
+                _inFlight.Remove(req);
                 try { req.Abort(); req.Dispose(); }
                 catch (Exception e) { Debug.LogWarning($"[Worldsmith] Could not cancel a relay request: {e.Message}"); }
             }
@@ -65,7 +78,7 @@ namespace Worldsmith.Net
             var body = JsonUtility.ToJson(new WorldRequest { seed = seed });
             string text = null;
             string error = null;
-            yield return Post("/v1/world", body, _settings.worldTimeoutSeconds, t => text = t, e => error = e);
+            yield return Post(WorldPath, body, _settings.worldTimeoutSeconds, t => text = t, e => error = e);
             if (error != null) { onError?.Invoke(error); yield break; }
 
             WorldResponse parsed = null;
@@ -87,7 +100,7 @@ namespace Worldsmith.Net
             var body = TickRequestJson.Build(sim, recentEvents);
             string text = null;
             string error = null;
-            yield return Post("/v1/tick", body, Mathf.Min(_settings.tickTimeoutSeconds, TickTimeoutSeconds), t => text = t, e => error = e);
+            yield return Post(TickPath, body, Mathf.Min(_settings.tickTimeoutSeconds, TickTimeoutSeconds), t => text = t, e => error = e);
             if (error != null) { onError?.Invoke(error); yield break; }
 
             TickEnvelope parsed = null;
@@ -136,7 +149,10 @@ namespace Worldsmith.Net
             }
             finally
             {
-                // Runs when the request finishes or its coroutine is disposed; a cancelled one is gone already.
+                // Runs when this iterator finishes, including on every yield break above. Unity does NOT run it when
+                // the coroutine is stopped (StopAllCoroutines never disposes the iterator), so a stopped request is
+                // released by Cancel() instead, which WorldDirector.StopWork calls; such a request is gone from
+                // the list already, so it is never disposed twice.
                 if (_inFlight.Remove(req)) req.Dispose();
             }
         }

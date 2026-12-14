@@ -173,6 +173,16 @@ export function validateTick(raw: unknown, knownVillagers: string[]): Validated<
 // Unlike model output, a bad request is rejected outright (400) rather than repaired: the client
 // is ours, so anything malformed or oversized is a bug or abuse, and the model never sees it.
 
+/**
+ * A villager on a tick with the live story state the offline brain keeps: what the giant asked them to do this
+ * turn (agenda, plain text) and how far along their goal they are (progress, 0..1). Both are optional, and
+ * kept here rather than in schema.ts so older clients that never send them stay valid.
+ */
+export interface TickVillagerLive extends TickVillager {
+  agenda?: string;
+  progress?: number;
+}
+
 export const TICK_LIMITS = {
   villagers: MAX_VILLAGERS,
   structures: MAX_STRUCTURES,
@@ -251,7 +261,7 @@ export function validateTickRequest(raw: unknown): Checked<TickRequest> {
     });
 
     const ids = new Set<string>();
-    const villagers: TickVillager[] = list(w.villagers, "world.villagers", MAX_VILLAGERS).map((v, i) => {
+    const villagers: TickVillagerLive[] = list(w.villagers, "world.villagers", MAX_VILLAGERS).map((v, i) => {
       const p = `world.villagers[${i}]`;
       if (!isObject(v)) fail(`${p} must be an object`);
       const vid = id(v.id, `${p}.id`);
@@ -261,6 +271,11 @@ export function validateTickRequest(raw: unknown): Checked<TickRequest> {
       if (home) id(home, `${p}.home`);
       const at = v.cell ?? v.position;
       const thought = text(v.thought, `${p}.thought`, true);
+      const agenda = text(v.agenda, `${p}.agenda`, true);
+      const progress = v.progress;
+      if (progress !== undefined && (typeof progress !== "number" || !Number.isFinite(progress) || progress < 0 || progress > 1)) {
+        fail(`${p}.progress must be a number from 0 to 1`);
+      }
       return {
         id: vid,
         name: text(v.name, `${p}.name`),
@@ -270,6 +285,8 @@ export function validateTickRequest(raw: unknown): Checked<TickRequest> {
         home,
         ...(at !== undefined && at !== null ? { cell: cell(at, `${p}.${v.cell != null ? "cell" : "position"}`) } : {}),
         ...(thought ? { thought } : {}),
+        ...(agenda ? { agenda } : {}),
+        ...(typeof progress === "number" ? { progress } : {}),
       };
     });
 

@@ -23,9 +23,24 @@ namespace Worldsmith.Core.Room
             Devotion >= 6 ? Stance.Devoted : Devotion >= 2 ? Stance.Curious : Stance.Wary;
 
         private readonly Dictionary<IntentKind, int> _counts = new Dictionary<IntentKind, int>();
+        private readonly Dictionary<IntentKind, string> _notes = new Dictionary<IntentKind, string>();
         private readonly List<string> _tenets = new List<string>();
 
         public int Count(IntentKind deed) => _counts.TryGetValue(deed, out var n) ? n : 0;
+
+        /// <summary>
+        /// Notes where a deed happened or what came of it ("the Ash Terraces", "Ilsa climbed the Ember Watch"), so the
+        /// tenet it becomes names the place and the deed. VillageSimulation notes the giant's deeds as it hears them;
+        /// the newest note wins.
+        /// </summary>
+        public void Note(IntentKind deed, string what)
+        {
+            if (string.IsNullOrWhiteSpace(what)) return;
+            _notes[deed] = VillageText.Clean(what);
+        }
+
+        /// <summary>The newest note for a deed, or null.</summary>
+        public string NoteFor(IntentKind deed) => _notes.TryGetValue(deed, out var n) ? n : null;
 
         /// <summary>
         /// Record a deed done by the player's hands. Returns a chronicle line ("Day 3. It is written: ...")
@@ -39,7 +54,7 @@ namespace Worldsmith.Core.Room
             var n = Count(deed) + 1;
             _counts[deed] = n;
             if (n != TenetAfter) return null;
-            var tenet = TenetFor(deed);
+            var tenet = TenetFor(deed, NoteFor(deed));
             _tenets.Add(tenet);
             return $"Day {day}. It is written: {tenet}";
         }
@@ -67,8 +82,19 @@ namespace Worldsmith.Core.Room
             }
         }
 
-        private static string TenetFor(IntentKind deed)
+        private static string TenetFor(IntentKind deed, string note)
         {
+            if (note != null)
+            {
+                switch (deed)
+                {
+                    case IntentKind.Rain: return $"the giant's lowered hand brought rain to {note}.";
+                    case IntentKind.Sun: return $"the giant's open palm parted the clouds over {note}.";
+                    case IntentKind.PlaceGift: return $"gifts fall where the giant pinches the earth, as one fell by {note}.";
+                    case IntentKind.Whisper: return $"the giant speaks to those who listen, and {note}.";
+                    case IntentKind.Watch: return $"the giant's eye rests on those who work well, as it rested on {note}.";
+                }
+            }
             switch (deed)
             {
                 case IntentKind.Rain: return "the giant's lowered hand brings rain.";

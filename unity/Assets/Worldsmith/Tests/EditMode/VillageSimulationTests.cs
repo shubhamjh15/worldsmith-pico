@@ -83,7 +83,10 @@ namespace Worldsmith.Tests
                 var target = i % 2 == 0 ? "forge" : "dock";
                 sim.ApplyTick(new TickResponse { intents = new List<VillagerIntent> { new VillagerIntent { villagerId = "tobi", action = "rest", target = target } } });
             }
-            Assert.AreEqual(VillageSimulation.MaxMemories, sim.Find("tobi").Memory.Count);
+            // Routine days fold into one line each, so twenty turns of the same two things are two memories.
+            var memory = sim.Find("tobi").Memory;
+            Assert.LessOrEqual(memory.Count, VillageSimulation.MaxMemories);
+            CollectionAssert.AreEqual(new[] { "Day 1: rested by the Old Forge (x10).", "Day 1: rested at home (x10)." }, memory);
         }
 
         [Test]

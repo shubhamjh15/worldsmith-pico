@@ -50,6 +50,33 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void ACreationThatNeverFinishesGoesBackToTheBlankPage()
+        {
+            var f = new ExperienceFlow();
+            f.OpenBook();
+            f.SubmitSeed("a lighthouse that grows apples");
+            f.WorldArrived(new WorldSpec { title = "Orchard Light" });
+            Assert.AreEqual(ExperienceState.Creating, f.State);
+            Assert.IsTrue(f.WorldFailed("This world wouldn't open."));
+            Assert.AreEqual(ExperienceState.Open, f.State);
+            Assert.IsNull(f.World);
+            Assert.AreEqual("This world wouldn't open.", f.LastError);
+            Assert.IsFalse(f.CreationFinished(), "a late finish is refused");
+        }
+
+        [Test]
+        public void ALivingWorldCannotFail()
+        {
+            var f = new ExperienceFlow();
+            f.OpenBook();
+            f.SubmitSeed("a lighthouse that grows apples");
+            f.WorldArrived(new WorldSpec());
+            f.CreationFinished();
+            Assert.IsFalse(f.WorldFailed("late"));
+            Assert.AreEqual(ExperienceState.Living, f.State);
+        }
+
+        [Test]
         public void OutOfOrderCallsAreRefusedNotApplied()
         {
             var f = new ExperienceFlow();

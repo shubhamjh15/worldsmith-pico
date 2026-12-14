@@ -2,13 +2,17 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using Worldsmith.Core.Interaction;
+using Worldsmith.World;
 
 namespace Worldsmith.Input
 {
     /// <summary>
     /// Listens to every hand source in the scene, finds what each gesture landed on, and asks the
     /// GestureRouter what it means. The app only ever sees PlayerIntents. It also lights up whatever the
-    /// active pointer rests on, and adds a controller fallback that takes over when no hands are tracked.
+    /// active pointer rests on, draws the pointer reticle, and adds a controller fallback that takes over
+    /// when no hands are tracked.
+    /// Villagers are tiny, so a tap that only finds the ground or the page looks again with a fat ray, and
+    /// then trusts the eyes: a pinch close to the villager the player is looking at goes to that villager.
     /// </summary>
     public sealed class GestureInput : MonoBehaviour
     {
@@ -20,6 +24,12 @@ namespace Worldsmith.Input
         public bool controllerFallback = true;
         [Tooltip("Highlight what the pointer rests on.")]
         public bool hover = true;
+        [Tooltip("Optional: the gaze, so a pinch near the villager being looked at lands on them. Found on this object when empty.")]
+        public GazeInput gaze;
+        [Tooltip("Radius (m) of the second, fat ray a tap uses when the thin one finds only the ground or the page.")]
+        public float assistRadius = 0.015f;
+        [Tooltip("Degrees between the tap and the looked-at villager within which the tap goes to that villager.")]
+        public float gazeAssistDegrees = 6f;
 
         public event Action<PlayerIntent> Intent;
         public GestureRouter Router { get; } = new GestureRouter();
@@ -35,13 +45,57 @@ namespace Worldsmith.Input
             }
         }
 
+        /// <summary>True while controllers, not hands, are what the player is using.</summary>
+        public bool UsingControllers
+        {
+            get
+            {
+                if (HandsTracked()) return false;
+                for (var i = 0; i < _sources.Count; i++)
+                    if (_sources[i] is ControllerHandSource c && IsAlive(c) && c.IsTracking) return true;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Page swipes are measured along this transform's right axis: set it to the book, so only a sweep
+        /// across the book (left to right or back) turns a page.
+        /// </summary>
+        public Transform SwipeReference
+        {
+            get => _swipeReference;
+            set
+            {
+                _swipeReference = value;
+#if WS_XR_HANDS
+                for (var i = 0; i < _sources.Count; i++)
+                    if (_sources[i] is XRHandsSource xr && IsAlive(xr)) xr.swipeReference = value;
+#endif
+            }
+        }
+
         /// <summary>What the pointer rests on now, or null.</summary>
         public HandTargetable Hovered => _hovered;
 
         private readonly List<IHandSource> _sources = new List<IHandSource>();
+        private readonly RaycastHit[] _assistHits = new RaycastHit[16];
         private HandTargetable _hovered;
         private Collider _hoverCollider;
         private HandTargetable _hoverCollidersTarget;
+        private Transform _swipeReference;
+        private PointerReticle _reticle;
+        private static int _syncedFrame = -1;
+
+        /// <summary>
+        /// Physics runs in script mode (nothing here is simulated), so moved colliders are only seen by ray
+        /// casts after a sync. Every caster calls this first; the sync itself runs once a frame.
+        /// </summary>
+        public static void SyncPhysicsOnce()
+        {
+            if (_syncedFrame == Time.frameCount) return;
+            _syncedFrame = Time.frameCount;
+            Physics.SyncTransforms();
+        }
 
         private void OnEnable()
         {
@@ -60,6 +114,8 @@ namespace Worldsmith.Input
                 if (!_sources.Contains(controller)) Add(controller);
             }
             if (controller != null) controller.HandsTracking = HandsTracked;
+            if (gaze == null) gaze = GetComponent<GazeInput>();
+            if (_swipeReference != null) SwipeReference = _swipeReference;
         }
 
         private void Add(IHandSource s)
@@ -73,6 +129,7 @@ namespace Worldsmith.Input
             foreach (var s in _sources) if (IsAlive(s)) s.Performed -= OnGesture;
             _sources.Clear();
             SetHovered(null);
+            if (_reticle != null) _reticle.Hide();
         }
 
         /// <summary>Lets tests and the Showcase autopilot inject gestures directly.</summary>
@@ -80,25 +137,123 @@ namespace Worldsmith.Input
 
         private void OnGesture(RawGesture g)
         {
+            SyncPhysicsOnce();
             var target = HandTarget.Nothing;
             HandTargetable pressed = null;
-            if (Physics.Raycast(g.Ray, out var hit, maxDistance, layers, QueryTriggerInteraction.Collide))
+            var hitSomething = Physics.Raycast(g.Ray, out var hit, maxDistance, layers, QueryTriggerInteraction.Collide);
+            if (hitSomething)
             {
                 pressed = hit.collider.GetComponentInParent<HandTargetable>();
                 if (pressed != null) target = pressed.ToTarget(hit.point);
             }
 
+            // A swipe across the book often passes over the island, which lies on the page: look through it.
+            if (g.Gesture == Gesture.PageSwipe && target.Kind != TargetKind.Book)
+            {
+                var book = BookUnder(g.Ray, out var bookPoint);
+                if (book != null) { pressed = book; target = book.ToTarget(bookPoint); }
+            }
+
+            if (g.Gesture == Gesture.PinchTap && NeedsAssist(pressed))
+            {
+                var assisted = Assist(g.Ray, out var assistPoint);
+                if (assisted != null)
+                {
+                    pressed = assisted;
+                    target = assisted.ToTarget(assistPoint);
+                }
+            }
+
             var intent = Router.Route(g.Gesture, target, g.Magnitude, Time.time, g.PalmUp, g.Moved);
-            if (intent.IsNone) return;
+            if (intent.IsNone)
+            {
+                // A pinch on bare ground does nothing: say where it landed, so a miss is not a mystery.
+                if (g.Gesture == Gesture.PinchTap && hitSomething && Reticle() != null) _reticle.Ping(hit.point);
+                return;
+            }
             // Feedback first: the card may be dismissed by whatever the intent does next.
-            if (intent.Kind == IntentKind.PickCard && pressed != null) pressed.Pressed();
+            if (pressed != null && IsPress(intent.Kind)) pressed.Pressed();
             Intent?.Invoke(intent);
+        }
+
+        /// <summary>The nearest part of the book anywhere along a ray, behind whatever else it passes through.</summary>
+        private HandTargetable BookUnder(Ray ray, out Vector3 point)
+        {
+            point = default;
+            HandTargetable best = null;
+            var bestAt = float.MaxValue;
+            var n = Physics.RaycastNonAlloc(ray, _assistHits, maxDistance, layers, QueryTriggerInteraction.Collide);
+            for (var i = 0; i < n; i++)
+            {
+                var c = _assistHits[i].collider;
+                if (c == null || _assistHits[i].distance >= bestAt) continue;
+                var t = c.GetComponentInParent<HandTargetable>();
+                if (t == null || t.kind != TargetKind.Book) continue;
+                best = t;
+                bestAt = _assistHits[i].distance;
+                point = _assistHits[i].point;
+            }
+            return best;
+        }
+
+        private static bool IsPress(IntentKind kind) =>
+            kind == IntentKind.PickCard || kind == IntentKind.Whisper || kind == IntentKind.Inspect || kind == IntentKind.StartWriting;
+
+        /// <summary>
+        /// A tap that found nothing, the ground or the page of the book may have been meant for a villager or
+        /// a building beside it. Cards, the quill, ribbons and anything already aimed at are left alone.
+        /// </summary>
+        private static bool NeedsAssist(HandTargetable pressed)
+        {
+            if (pressed == null) return true;
+            if (pressed.kind == TargetKind.Ground || pressed.kind == TargetKind.None) return true;
+            return pressed.kind == TargetKind.Book && pressed.id == Worldsmith.Book.BookView.AtlasId;
+        }
+
+        /// <summary>
+        /// The villager or building a near-miss tap was meant for: a villager under a fat ray, then the
+        /// villager the player is looking at if the tap points within a few degrees of them, then a building
+        /// under the fat ray. Null when nothing is close.
+        /// </summary>
+        private HandTargetable Assist(Ray ray, out Vector3 point)
+        {
+            point = default;
+            HandTargetable villager = null, structure = null;
+            float villagerAt = float.MaxValue, structureAt = float.MaxValue;
+            Vector3 villagerPoint = default, structurePoint = default;
+            var n = Physics.SphereCastNonAlloc(ray, assistRadius, _assistHits, maxDistance, layers, QueryTriggerInteraction.Collide);
+            for (var i = 0; i < n; i++)
+            {
+                var c = _assistHits[i].collider;
+                if (c == null) continue;
+                var t = c.GetComponentInParent<HandTargetable>();
+                if (t == null) continue;
+                // A cast that starts inside a collider reports distance 0 and no point; aim at the collider then.
+                var at = _assistHits[i].distance;
+                var p = at > 0f ? _assistHits[i].point : c.bounds.center;
+                if (t.kind == TargetKind.Villager && at < villagerAt) { villager = t; villagerAt = at; villagerPoint = p; }
+                else if (t.kind == TargetKind.Structure && at < structureAt) { structure = t; structureAt = at; structurePoint = p; }
+            }
+            if (villager != null) { point = villagerPoint; return villager; }
+
+            if (gaze != null && gaze.RestingOn != null)
+            {
+                var toLooked = gaze.RestingPoint - ray.origin;
+                if (toLooked.sqrMagnitude > 1e-6f && Vector3.Angle(ray.direction, toLooked) < gazeAssistDegrees)
+                {
+                    point = gaze.RestingPoint;
+                    return gaze.RestingOn;
+                }
+            }
+
+            if (structure != null) { point = structurePoint; return structure; }
+            return null;
         }
 
         private void Update()
         {
-            if (!hover) { SetHovered(null); return; }
-            var ray = ActivePointer();
+            SyncPhysicsOnce();
+            var ray = hover ? ActivePointer() : null;
             HandTargetable next = null;
             if (ray.HasValue && Physics.Raycast(ray.Value, out var hit, maxDistance, layers, QueryTriggerInteraction.Collide))
             {
@@ -109,13 +264,24 @@ namespace Worldsmith.Input
                     _hoverCollidersTarget = hit.collider.GetComponentInParent<HandTargetable>();
                 }
                 next = _hoverCollidersTarget;
+                if (Reticle() != null) _reticle.Show(hit.point, hit.normal, ActivePressing());
             }
             else
             {
                 _hoverCollider = null;
                 _hoverCollidersTarget = null;
+                if (_reticle != null) _reticle.Hide();
             }
             SetHovered(next);
+        }
+
+        /// <summary>The pointer reticle, found in the scene or made on first use.</summary>
+        private PointerReticle Reticle()
+        {
+            if (_reticle != null) return _reticle;
+            _reticle = FindAnyObjectByType<PointerReticle>();
+            if (_reticle == null) _reticle = new GameObject("Pointer Reticle").AddComponent<PointerReticle>();
+            return _reticle;
         }
 
         private void SetHovered(HandTargetable next)
@@ -127,18 +293,25 @@ namespace Worldsmith.Input
         }
 
         /// <summary>Tracked hands first, then controllers, then the editor mouse.</summary>
-        private Ray? ActivePointer()
+        private Ray? ActivePointer() => ActiveSource()?.Pointer;
+
+        private bool ActivePressing()
         {
-            Ray? controller = null, mouse = null;
+            var s = ActiveSource();
+            return s != null && s.Pressing;
+        }
+
+        /// <summary>The source whose pointer is shown: tracked hands first, then controllers, then the editor mouse.</summary>
+        private IHandSource ActiveSource()
+        {
+            IHandSource controller = null, mouse = null;
             for (var i = 0; i < _sources.Count; i++)
             {
                 var s = _sources[i];
-                if (!IsAlive(s) || !s.IsTracking) continue;
-                var p = s.Pointer;
-                if (!p.HasValue) continue;
-                if (s is PointerHandSource) mouse = mouse ?? p;
-                else if (s is ControllerHandSource) controller = controller ?? p;
-                else return p;
+                if (!IsAlive(s) || !s.IsTracking || !s.Pointer.HasValue) continue;
+                if (s is PointerHandSource) mouse = mouse ?? s;
+                else if (s is ControllerHandSource) controller = controller ?? s;
+                else return s;
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
             // On the headset there is no mouse; its stale position would point from a screen corner at stray things.

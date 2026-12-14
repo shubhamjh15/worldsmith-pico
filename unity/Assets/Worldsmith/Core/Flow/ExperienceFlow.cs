@@ -37,13 +37,17 @@ namespace Worldsmith.Core.Flow
             return Go(ExperienceState.Thinking, ExperienceState.Creating);
         }
 
-        /// <summary>The director failed. Back to the blank page so the player can try again or pick a card.</summary>
+        /// <summary>
+        /// The director failed, or the creation moment never finished (the app's watchdog). Back to the blank
+        /// page so the player can try again or pick a card.
+        /// </summary>
         public bool WorldFailed(string message)
         {
-            if (State != ExperienceState.Thinking) return false;
+            if (State != ExperienceState.Thinking && State != ExperienceState.Creating) return false;
             LastError = string.IsNullOrWhiteSpace(message) ? "The ink ran dry. Try again." : message;
             Seed = null;
-            return Go(ExperienceState.Thinking, ExperienceState.Open, keepError: true);
+            World = null;
+            return Go(State, ExperienceState.Open, keepError: true);
         }
 
         public bool CreationFinished() => Go(ExperienceState.Creating, ExperienceState.Living);

@@ -6,12 +6,9 @@ using Worldsmith.Core;
 using Worldsmith.Core.Chronicle;
 using Worldsmith.Core.Flow;
 using Worldsmith.Core.Interaction;
+using Worldsmith.Core.Text;
 using Worldsmith.Input;
-using Worldsmith.Net;
 using Worldsmith.World;
-#if WS_PICO_XR && WS_PXR_EXTRAS && UNITY_ANDROID && !UNITY_EDITOR
-using ByteDance.PICO.XR;
-#endif
 
 namespace Worldsmith.App
 {
@@ -32,14 +29,16 @@ namespace Worldsmith.App
         [Tooltip("Optional onboarding slip at the front of the book.")]
         public CoachView coachView;
 
-        private const string LearnedKey = "worldsmith.coach.learned";
         private Coach _coach;
+        private CoachingMemory _memory;
         [Tooltip("Open the book straight away instead of waiting for a pinch on the cover.")]
         public bool openOnStart = true;
         [Tooltip("Remember across launches which interactions the player already knows. Off: every launch (every judge) is coached from the start.")]
         public bool rememberCoaching = false;
-        [Tooltip("Seconds with no hands or controllers seen before the book asks the player to hold their hands up.")]
+        [Tooltip("Seconds with no hands or controllers seen before the book asks the player to hold their hands up (again, whenever they vanish).")]
         public float handsHintAfter = 4f;
+        [Tooltip("Seconds the creation moment may take before the app gives up on it and returns to the blank page.")]
+        public float creationWatchdogSeconds = 20f;
         [Tooltip("Camera clip planes for a tabletop world: close enough for hands, far enough for the room.")]
         public float nearClip = 0.05f;
         public float farClip = 20f;
@@ -48,16 +47,21 @@ namespace Worldsmith.App
         public ChronicleBook Chronicle { get; } = new ChronicleBook(charsPerLine: 20, linesPerPage: 9); // fits the 0.29 body text
 
         private readonly List<WorldSpec> _showcase = new List<WorldSpec>();
-        private TouchScreenKeyboard _keyboard;
+        private readonly QuillKeyboard _quill = new QuillKeyboard();
+        // Turning to a new page throws the living world away, so it takes two presses within 3 s.
+        private readonly ConfirmGate _newPage = new ConfirmGate(3f);
         private string _whisperFor;
-        private float _noHandsFor;
-        private bool _handsSeen;
+        private readonly HandsWatch _hands = new HandsWatch();
+        private float _creatingFor = -1f;
+        private bool _toldTimeRunsForward;
         private int _shownDay;
 
         private void Awake()
         {
-            ConfigureCamera();
-            EnsurePassthrough();
+            HeadsetSetup.ConfigureCamera(nearClip, farClip);
+            HeadsetSetup.EnsurePassthrough();
+            if (!TryGetComponent(out AppPause pause)) pause = gameObject.AddComponent<AppPause>();
+            pause.app = this;
         }
 
         private IEnumerator Start()
@@ -72,7 +76,7 @@ namespace Worldsmith.App
             }
 
             yield return ShowcaseLibrary.LoadAll(worlds => _showcase.AddRange(worlds));
-            ConfigureCamera(); // again, in case the XR camera came up after Awake
+            HeadsetSetup.ConfigureCamera(nearClip, farClip); // again, in case the XR camera came up after Awake
 
             if (book != null && director != null && director.island != null && book.IslandAnchor != null)
             {
@@ -82,10 +86,11 @@ namespace Worldsmith.App
 
             Flow.Changed += OnFlowChanged;
             gestures.Intent += OnIntent;
+            gestures.SwipeReference = book.transform; // a page swipe is a sweep across the book, left to right or back
             if (gaze != null) gaze.Moment += OnGaze;
 
-            if (!rememberCoaching) ForgetLearned();
-            _coach = new Coach(rememberCoaching ? LoadLearned() : null);
+            _memory = new CoachingMemory(rememberCoaching);
+            _coach = new Coach(_memory.Load());
             _coach.HintChanged += OnHint;
             director.CreationProgress += OnCreationProgress;
             director.CreationFinished += OnCreationFinished;
@@ -137,52 +142,19 @@ namespace Worldsmith.App
             if (book != null) book.ShowNote(ModelText.Safe(text));
         }
 
-        // ---- headset ------------------------------------------------------------------------------
-
-        /// <summary>
-        /// Clip planes for a world on a table, and in a headset a transparent black clear so passthrough
-        /// shows behind the paper (the scene builder sets the same; this keeps a hand-made scene right too).
-        /// The editor's flat camera keeps its own background.
-        /// </summary>
-        private void ConfigureCamera()
+        /// <summary>The app came back from a pause (AppPause calls this): passthrough and the camera are set again.</summary>
+        public void Resumed()
         {
-            var cam = Camera.main;
-            if (cam == null) return;
-            cam.nearClipPlane = nearClip;
-            cam.farClipPlane = Mathf.Max(nearClip + 0.1f, farClip);
-            if (UnityEngine.XR.XRSettings.isDeviceActive)
-            {
-                cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
-            }
+            HeadsetSetup.EnsurePassthrough();
+            HeadsetSetup.ConfigureCamera(nearClip, farClip);
         }
 
-        /// <summary>
-        /// Video see-through. The project setting turns it on at launch; PICO's guidance is to turn it on
-        /// again when the app resumes. PXR_Manager.EnableVideoSeeThrough could not be checked against the SDK
-        /// sources here, so the call compiles only when the project defines WS_PXR_EXTRAS.
-        /// </summary>
-        private static void EnsurePassthrough()
-        {
-#if WS_PICO_XR && WS_PXR_EXTRAS && UNITY_ANDROID && !UNITY_EDITOR
-            try { PXR_Manager.EnableVideoSeeThrough = true; }
-            catch (System.Exception e) { Debug.LogWarning($"[Worldsmith] Could not turn on passthrough: {e.Message}"); }
-#endif
-        }
-
-        private void OnApplicationPause(bool paused)
-        {
-            // Headset off or the system menu up: the village holds still and asks the relay nothing.
-            if (director != null) director.Paused = paused;
-            if (!paused)
-            {
-                EnsurePassthrough();
-                ConfigureCamera();
-            }
-        }
+        private List<string> _whisperCards;
 
         private void OnFlowChanged(ExperienceState from, ExperienceState to)
         {
+            book.SetLiving(to == ExperienceState.Living);
+            _creatingFor = to == ExperienceState.Creating ? 0f : -1f;
             switch (to)
             {
                 case ExperienceState.Open:
@@ -213,23 +185,22 @@ namespace Worldsmith.App
 
         private void OnIntent(PlayerIntent intent)
         {
-            Learn(intent.Kind);
+            // The chronicle and a new page are learned only when they really happen (a pinch on the atlas
+            // or a first swipe does neither), and a backwards stretch moves no time.
+            if (intent.Kind != IntentKind.OpenChronicle && intent.Kind != IntentKind.NewWorld
+                && !(intent.Kind == IntentKind.TimeScrub && intent.Amount < 0f))
+                Learn(intent.Kind);
+            // A new page needs two presses in a row; anything else in between starts it over.
+            if (!WantsNewPage(intent)) _newPage.Disarm();
+
             switch (Flow.State)
             {
                 case ExperienceState.Closed:
-                    if (intent.Kind == IntentKind.OpenChronicle)
-                    {
-                        Flow.OpenBook(); // a pinch on the cover opens the book
-                        PageSound();
-                    }
+                    if (intent.Kind == IntentKind.OpenChronicle) { Flow.OpenBook(); PageSound(); } // a pinch on the cover opens the book
                     break;
 
                 case ExperienceState.Open:
-                    if (intent.Kind == IntentKind.PickCard)
-                    {
-                        if (sound != null) sound.Tick(book.transform.position);
-                        Submit(intent.Target.Id);
-                    }
+                    if (intent.Kind == IntentKind.PickCard) { if (sound != null) sound.Tick(book.transform.position); Submit(intent.Target.Id); }
                     else if (intent.Kind == IntentKind.StartWriting) OpenKeyboard();
                     break;
 
@@ -239,9 +210,40 @@ namespace Worldsmith.App
 
                 case ExperienceState.Reading:
                     if (intent.Kind == IntentKind.NewWorld) { book.NextChroniclePage(-1); PageSound(); } // swipe turns back through history
-                    else if (intent.Kind == IntentKind.OpenChronicle) { Flow.CloseChronicle(); PageSound(); } // pinch the atlas again to close
+                    else if (intent.Kind == IntentKind.OpenChronicle && intent.Target.Id == BookView.NewPageId) RequestNewPage();
+                    else if (intent.Kind == IntentKind.OpenChronicle) { Flow.CloseChronicle(); PageSound(); } // pinch the ribbon or the page to close
                     break;
             }
+        }
+
+        /// <summary>Whether this intent asks for a new page in the current state.</summary>
+        private bool WantsNewPage(PlayerIntent intent)
+        {
+            var ribbon = intent.Kind == IntentKind.OpenChronicle && intent.Target.Id == BookView.NewPageId;
+            if (Flow.State == ExperienceState.Living) return ribbon || intent.Kind == IntentKind.NewWorld;
+            if (Flow.State == ExperienceState.Reading) return ribbon;
+            return false;
+        }
+
+        /// <summary>
+        /// A swipe, a pinch on the "New page" ribbon or B/Y. The first only arms it and says how to go on;
+        /// a second within 3 s turns the page and clears the world.
+        /// </summary>
+        private void RequestNewPage()
+        {
+            if (!_newPage.Press(Time.unscaledTime))
+            {
+                book.ShowNote(gestures.UsingControllers ? AppNotes.NewPageControllers : AppNotes.NewPage);
+                if (sound != null) sound.Tick(book.transform.position);
+                return;
+            }
+            var day = director.Simulation != null ? director.Simulation.Day : 1;
+            PageSound();
+            director.Clear();
+            Chronicle.Add(day, "The page turned.", byPlayer: true);
+            Flow.NewWorld();
+            _coach?.Observe(CoachStep.NewPage);
+            SaveLearned();
         }
 
         private void OnLivingIntent(PlayerIntent intent)
@@ -259,6 +261,7 @@ namespace Worldsmith.App
                     // walks off with them is hard to pinch.
                     var island = director.island.transform;
                     var above = island.InverseTransformPoint(view.transform.position) + new Vector3(0f, director.island.CellSize * 4f, 0f);
+                    _whisperCards = cards;
                     book.ShowCards(cards, island, above, stack: true);
                     break;
                 }
@@ -270,6 +273,10 @@ namespace Worldsmith.App
                     if (sound != null) sound.Scratch(view.transform.position);
                     var target = new HandTarget { Kind = TargetKind.Villager, Id = view.State.Plan.id, Name = view.State.Plan.name };
                     var description = GestureRouter.DescribeWhisper(target, intent.Target.Id);
+                    // The card's place in the stack is its intent (help, mischief, wonder): the villager acts on it.
+                    var index = _whisperCards != null ? _whisperCards.IndexOf(intent.Target.Id) : -1;
+                    if (index >= 0) director.Simulation?.RecordWhisper(view.State.Plan.id, intent.Target.Id, WhisperCards.IntentAt(index));
+                    _whisperCards = null;
                     Tell(description, day);
                     Believe(IntentKind.Whisper, day);
                     _whisperFor = null;
@@ -296,38 +303,46 @@ namespace Worldsmith.App
                 }
                 case IntentKind.Rain:
                 {
-                    var at = director.island.transform.TransformPoint(director.island.CellToLocal(intent.Target.Cell));
+                    var at = director.island.CellToWorld(intent.Target.Cell); // the island stands on struts above the page
                     weather?.Rain(at);
                     if (sound != null) sound.Rain(at, weather != null ? weather.seconds : 6f);
-                    Tell(intent.WorldDescription, day);
+                    Tell(intent.WorldDescription, day, intent.Target.Cell);
                     Believe(IntentKind.Rain, day);
                     break;
                 }
                 case IntentKind.Sun:
                     weather?.Sun();
                     if (sound != null) sound.Sun(director.island.transform.position);
-                    Tell(intent.WorldDescription, day);
+                    Tell(intent.WorldDescription, day, intent.Target.Cell);
                     Believe(IntentKind.Sun, day);
                     break;
                 case IntentKind.PlaceGift:
-                    Tell(intent.WorldDescription, day);
+                    Tell(intent.WorldDescription, day, intent.Target.Cell);
                     Believe(IntentKind.PlaceGift, day);
                     break;
                 case IntentKind.TimeScrub:
+                    if (intent.Amount < 0f)
+                    {
+                        // Hands pushed together: nothing happens, so say why, once.
+                        if (!_toldTimeRunsForward) { _toldTimeRunsForward = true; book.ShowNote(AppNotes.TimeForward); }
+                        break;
+                    }
                     director.FastForward(intent.Amount);
                     Believe(IntentKind.TimeScrub, day);
                     break;
-                case IntentKind.OpenChronicle when intent.Target.Id != BookView.NewPageId:
+                case IntentKind.OpenChronicle when intent.Target.Id == BookView.ChronicleId:
+                    // Only the Chronicle ribbon opens it: a pinch on the page around the island is not a request.
                     Flow.OpenChronicle();
                     PageSound();
+                    _coach?.Observe(CoachStep.Chronicle);
+                    SaveLearned();
                     break;
-                case IntentKind.OpenChronicle: // a pinch on the "New page" ribbon
+                case IntentKind.OpenChronicle when intent.Target.Id == BookView.NewPageId:
                 case IntentKind.NewWorld:
-                    PageSound();
-                    director.Clear();
-                    Chronicle.Add(day, "The page turned.", byPlayer: true);
-                    Flow.NewWorld();
+                    RequestNewPage();
                     break;
+                case IntentKind.OpenChronicle:
+                    break; // the atlas page itself: nothing to do
             }
         }
 
@@ -337,10 +352,11 @@ namespace Worldsmith.App
         }
 
         /// <summary>Something the player did that the villagers should notice and the chronicle should keep.</summary>
-        private void Tell(string description, int day)
+        private void Tell(string description, int day, Cell? at = null)
         {
             if (string.IsNullOrWhiteSpace(description)) return;
-            director.PlayerAction(description);
+            if (at.HasValue) director.PlayerAction(description, at.Value);
+            else director.PlayerAction(description);
             Chronicle.Add(day, ModelText.Plain(description), byPlayer: true); // may carry villager names the model wrote
         }
 
@@ -379,7 +395,9 @@ namespace Worldsmith.App
         private void Believe(IntentKind deed, int day)
         {
             var tenet = director.Faith.Record(deed, day);
-            if (tenet != null) director.VillageDid(tenet);
+            if (tenet == null) return;
+            director.VillageDid(tenet);
+            _coach?.NoteBelief(); // the village wrote about the player: time to show them the chronicle
         }
 
         private void Submit(string seed)
@@ -426,8 +444,14 @@ namespace Worldsmith.App
 
         private void OpenKeyboard()
         {
-            if (!TouchScreenKeyboard.isSupported) return;
-            _keyboard = TouchScreenKeyboard.Open("", TouchScreenKeyboardType.Default, false, false, false, false, "One sentence: what world should rise?", SeedText.MaxLength);
+            if (!QuillKeyboard.Supported)
+            {
+                book.ShowNote(AppNotes.NoKeyboard);
+                return;
+            }
+            // Without the relay a typed sentence cannot grow its own world; say so before the player writes one.
+            if (!director.RelayAvailable) book.ShowNote(AppNotes.OfflineQuill);
+            _quill.Open();
         }
 
         /// <summary>The player did something the coach teaches: stop teaching it (and remember it, if rememberCoaching).</summary>
@@ -436,44 +460,29 @@ namespace Worldsmith.App
             if (_coach == null) return;
             var before = _coach.Learned.Count;
             _coach.Observe(kind);
-            if (_coach.Learned.Count == before || !rememberCoaching) return;
-            try
-            {
-                PlayerPrefs.SetString(LearnedKey, string.Join(",", _coach.Learned));
-                PlayerPrefs.Save();
-            }
-            catch (System.Exception e) { Debug.LogWarning($"[Worldsmith] Could not save onboarding progress: {e.Message}"); }
+            if (_coach.Learned.Count != before) SaveLearned();
         }
 
-        /// <summary>Drops progress an earlier build saved, so a fresh launch really starts fresh.</summary>
-        private static void ForgetLearned()
+        private void SaveLearned()
         {
-            try { if (PlayerPrefs.HasKey(LearnedKey)) { PlayerPrefs.DeleteKey(LearnedKey); PlayerPrefs.Save(); } }
-            catch (System.Exception e) { Debug.LogWarning($"[Worldsmith] Could not reset onboarding progress: {e.Message}"); }
+            if (_coach != null && _memory != null) _memory.Save(_coach.Learned);
         }
 
-        private static List<CoachStep> LoadLearned()
+        /// <summary>
+        /// If the creation moment has not finished well after it began (a build that threw, a lost coroutine),
+        /// give up on it: back to the blank page with a word, rather than a book that never opens.
+        /// </summary>
+        private void WatchCreation()
         {
-            var learned = new List<CoachStep>();
-            var saved = PlayerPrefs.GetString(LearnedKey, "");
-            foreach (var part in saved.Split(','))
-                if (System.Enum.TryParse(part, out CoachStep step)) learned.Add(step);
-            return learned;
-        }
-
-        /// <summary>Until the first hand or controller is seen, ask for hands after a few seconds of nothing.</summary>
-        private void WatchForHands()
-        {
-            if (_handsSeen || gestures == null) return;
-            if (gestures.AnyHandsTracked)
-            {
-                _handsSeen = true;
-                _coach?.SetHandsMissing(false);
-                return;
-            }
-            if (!UnityEngine.XR.XRSettings.isDeviceActive) return; // the editor's mouse needs no hands
-            _noHandsFor += Mathf.Min(Time.unscaledDeltaTime, 0.1f);
-            if (_noHandsFor >= handsHintAfter) _coach?.SetHandsMissing(true);
+            if (Flow.State != ExperienceState.Creating || _creatingFor < 0f || director.Paused) return;
+            _creatingFor += Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+            if (_creatingFor < creationWatchdogSeconds) return;
+            _creatingFor = -1f;
+            Debug.LogWarning($"[Worldsmith] The creation moment did not finish within {creationWatchdogSeconds:0} s; returning to the blank page.");
+            DropFirstFrameHandler();
+            director.Clear();
+            Flow.WorldFailed(AppNotes.CreationStuck);
+            book.ShowNote(AppNotes.CreationStuck);
         }
 
         /// <summary>Tells the book the village's day when it changes.</summary>
@@ -488,20 +497,11 @@ namespace Worldsmith.App
 
         private void Update()
         {
-            WatchForHands();
+            _hands.Update(gestures, _coach, Flow.State, handsHintAfter);
+            WatchCreation();
             ShowDay();
             _coach?.Update(Time.deltaTime, Coach.Teachable(_coach.Step, Flow.State));
-            if (_keyboard == null) return;
-            if (_keyboard.status == TouchScreenKeyboard.Status.Done)
-            {
-                var text = _keyboard.text;
-                _keyboard = null;
-                if (Flow.State == ExperienceState.Open) Submit(text);
-            }
-            else if (_keyboard.status == TouchScreenKeyboard.Status.Canceled || _keyboard.status == TouchScreenKeyboard.Status.LostFocus)
-            {
-                _keyboard = null;
-            }
+            if (_quill.TryTake(out var text) && Flow.State == ExperienceState.Open) Submit(text);
         }
     }
 }

@@ -1,20 +1,33 @@
 // Decides villager intents without any network, so Showcase mode and a dropped connection
-// still give a living village. Deterministic for a given world, day, hour and seed, so it is testable
-// and the demo plays the same way every take.
+// still give a living village. Deterministic for a given world, simulation state and seed, so it is
+// testable and the demo plays the same way every take.
 //
-// This is what a judge reads in the offline build, so every line is written in the villager's own voice:
-// first-person thoughts, several phrasings per situation picked by a seeded RNG, coloured by the villager's
-// temper (from their personality) and the world's tone (from its biome), and kept true to how the world
-// lives (WorldBehaviour: night towns sleep by day, silent festivals stay silent). Moods and actions only
-// ever come from VillageVocabulary, the same closed sets the relay enforces.
+// This is what a judge reads in the offline build, so it is written to read like a storybook:
+// - every villager picks WHERE they are going first and then thinks about that actual place, so a
+//   thought never names somewhere they are not;
+// - a whisper becomes an Agenda in the simulation and is acted on here: a mischief visit with words
+//   said and answered, help that sends them back to their goal, wonder that sends them to the landmark;
+// - goals grow toward completion and are celebrated, the giant's rain lands on a named place and can
+//   break a drought, sun after rain makes a rainbow, gifts are found by whoever is nearest;
+// - every situation has a dozen or more lines (OfflineVillageBrain.Lines.cs), coloured by the villager's
+//   temper and the world's tone, and a villager does not reuse a line it used in its last turns
+//   (VillagerState.RecentLines).
+// Moods and actions only ever come from VillageVocabulary, the same closed sets the relay enforces.
 using System;
 using System.Collections.Generic;
+using Worldsmith.Core.Interaction;
 using V = Worldsmith.Core.VillageVocabulary;
 
 namespace Worldsmith.Core
 {
-    public sealed class OfflineVillageBrain
+    public sealed partial class OfflineVillageBrain
     {
+        /// <summary>Longest thought and spoken line the offline village writes (the relay allows 160 and 60).</summary>
+        public const int MaxThought = 120;
+        public const int MaxSay = 60;
+        /// <summary>A villager never reuses one of its last this-many lines while another is available.</summary>
+        public const int AvoidRecent = 6;
+
         private readonly int _seed;
 
         public OfflineVillageBrain(int seed = 7)
@@ -23,21 +36,20 @@ namespace Worldsmith.Core
         }
 
         /// <summary>
-        /// Activity that fits the time of day and any event that is running. When <paramref name="recent"/>
-        /// holds something the giant or the village just did, one villager reacts to the newest of it in
-        /// words, so the offline village visibly notices the player.
+        /// Activity that fits the time of day, any event that is running, and what the simulation says is
+        /// pending (whispers, answers owed, goals reached, gifts). When <paramref name="recent"/> holds something
+        /// the giant or the village just did, one villager reacts to the newest of it in words.
         /// </summary>
         public TickResponse Decide(VillageSimulation sim, WorldEvent activeEvent = null, IList<string> recent = null)
         {
             var response = new TickResponse();
-            var behaviour = sim.Behaviour;
-            var reacting = React(sim, behaviour, recent, out var reaction);
+            if (activeEvent != null && sim.IsResolved(activeEvent)) activeEvent = null; // the giant already ended it
+            var reacting = React(sim, recent, out var reaction);
             for (int i = 0; i < sim.Villagers.Count; i++)
             {
                 if (i == reacting) { response.intents.Add(reaction); continue; }
-                var rng = new Random(Hash(_seed, sim.Day, (int)(sim.Hour * 4f), i));
-                var who = new Who(sim, behaviour, sim.Villagers[i], rng);
-                response.intents.Add(DecideOne(who, sim.Hour, activeEvent));
+                var who = new Who(sim, sim.Villagers[i], new Random(Hash(_seed, sim.Day, (int)(sim.Hour * 4f), i)));
+                response.intents.Add(DecideOne(who, activeEvent));
             }
             if (WorldBehaviour.IsSilent(activeEvent))
                 foreach (var intent in response.intents) intent.say = null;
@@ -46,35 +58,65 @@ namespace Worldsmith.Core
             return response;
         }
 
+        // ---------- Who a line is for ----------
+
         /// <summary>Everything a line needs about the villager it is written for.</summary>
         private sealed class Who
         {
+            public readonly VillageSimulation Sim;
             public readonly VillagerState State;
             public readonly WorldSpec World;
             public readonly WorldBehaviour B;
             public readonly WorldTone Tone;
             public readonly Random Rng;
             public readonly Temper Temper;
-            public readonly string Goal;
             public readonly List<VillagerPlan> Others = new List<VillagerPlan>();
 
-            public Who(VillageSimulation sim, WorldBehaviour b, VillagerState state, Random rng)
+            public Who(VillageSimulation sim, VillagerState state, Random rng)
             {
+                Sim = sim;
                 State = state;
                 World = sim.World;
-                B = b;
-                Tone = b.Tone;
+                B = sim.Behaviour;
+                Tone = B.Tone;
                 Rng = rng;
                 Temper = VillageText.TemperOf(state.Plan.personality);
-                Goal = VillageText.GoalFragment(state.Plan.goal);
                 foreach (var p in World.villagers) if (p != null && p.id != state.Plan.id) Others.Add(p);
             }
 
             public string Id => State.Plan.id;
+            public string Name => State.Plan.name;
+            /// <summary>The current goal, ready to sit inside a sentence: "forge a bell loud enough to warn the whole cove".</summary>
+            public string Goal => VillageText.GoalFragment(State.Goal ?? State.Plan.goal);
+            public StructurePlan GoalPlan => World.FindStructure(State.GoalPlace);
+            /// <summary>The goal's place mid-sentence: "the Obsidian Smithy".</summary>
+            public string Gp => VillageText.Place(GoalPlan, "home");
+            public string GpCap => VillageText.Capital(Gp);
+            public string Prop => VillagePlaces.Prop(State.Plan);
+            public string PropCap => VillageText.Capital(Prop);
+            public string Ground => Tone.Ground;
+            public string Waking => B.Waking;
+            public StructurePlan Near => VillagePlaces.Nearest(World, State.Cell);
+            public string Landmark => VillageText.Place(World.FindStructure(VillagePlaces.Landmark(World)));
+            public float Progress => State.Progress;
+
+            /// <summary>"this morning", "this afternoon", "this evening", "tonight", "past midnight".</summary>
+            public string Part
+            {
+                get
+                {
+                    var h = Sim.Hour;
+                    if (B.Nocturnal) return h >= 0f && h < 5f ? "past midnight" : "tonight";
+                    return h < 12f ? "this morning" : h < 17f ? "this afternoon" : "this evening";
+                }
+            }
+
             public string Pick(params string[] options) => options[Rng.Next(options.Length)];
             public bool Chance(int oneIn) => Rng.Next(oneIn) == 0;
-            public VillagerPlan Friend() => Others.Count > 0 ? Others[Rng.Next(Others.Count)] : null;
-            public string FriendName() => Friend()?.name ?? "my neighbour";
+            private VillagerPlan _friend;
+            /// <summary>One other villager, the same one for the whole of this turn's line.</summary>
+            public VillagerPlan Friend => _friend ?? (_friend = Others.Count > 0 ? Others[Rng.Next(Others.Count)] : null);
+            public string FriendName => Friend?.name ?? "my neighbour";
 
             /// <summary>One line per temper, in Temper order: Steady, Bold, Gentle, Wry, Dreamy.</summary>
             public string ByTemper(string steady, string bold, string gentle, string wry, string dreamy)
@@ -88,155 +130,99 @@ namespace Worldsmith.Core
                     default: return steady;
                 }
             }
+
+            /// <summary>Two spoken lines per temper, one picked: (steady, steady, bold, bold, ...).</summary>
+            public string SayByTemper(params string[] pairs)
+            {
+                var t = (int)Temper * 2;
+                if (pairs.Length < 10) return pairs[Math.Min(pairs.Length - 1, (int)Temper)];
+                var pick = pairs[t + Rng.Next(2)];
+                return pick == State.Say ? pairs[t + (pick == pairs[t] ? 1 : 0)] : pick;
+            }
         }
 
-        private static VillagerIntent DecideOne(Who w, float hour, WorldEvent ev)
+        // ---------- One villager's turn ----------
+
+        private static VillagerIntent DecideOne(Who w, WorldEvent ev)
         {
+            var s = w.State;
+            var sim = w.Sim;
+            var storm = ev != null && (ev.kind == "storm" || ev.kind == "eruption");
+            if (storm) return Shelter(w, ev);
+            if (s.CompletedTurn == sim.Turn && s.CompletedGoal != null) return Celebrate(w);
+            if (s.AnswerTo != null && sim.Turn >= s.AnswerTurn) return AnswerVisit(w);
+            if (s.Agenda != null) return FollowAgenda(w);
+            var gift = sim.Gift;
+            if (gift != null && gift.FinderId == s.Plan.id)
+            {
+                if (gift.FoundTurn == sim.Turn) return ShowGift(w);
+                if (gift.FoundTurn < 0 && gift.Turn < sim.Turn) return SeekGift(w);
+            }
+            var phase = w.B.PhaseAt(sim.Hour);
+            if (sim.DroughtBrokenTurn == sim.Turn && phase != DayPhase.Asleep) return DroughtOver(w, null);
             if (ev != null)
             {
                 var happening = DuringEvent(w, ev);
                 if (happening != null) return happening;
             }
-
-            switch (w.B.PhaseAt(hour))
+            switch (phase)
             {
                 case DayPhase.Asleep: return Sleep(w);
-                case DayPhase.Social: return Unwind(w, hour);
+                case DayPhase.Social: return Unwind(w);
                 default: return Work(w);
             }
-        }
-
-        private static VillagerIntent DuringEvent(Who w, WorldEvent ev)
-        {
-            var world = w.World;
-            var friend = w.FriendName();
-            var at = EventPlace(world, ev);
-            switch (ev.kind)
-            {
-                case "festival":
-                {
-                    var place = at ?? Gathering(world);
-                    if (WorldBehaviour.IsSilent(ev))
-                    {
-                        return Intent(w, V.Celebrate, place, w.Pick(V.Calm, V.Joyful), w.Pick(
-                            $"No one speaks {w.B.Now}, so I am listening to {w.Tone.Sound} instead.",
-                            "I am holding my words like a held note. They will keep until it ends.",
-                            $"It is hard to stay quiet when I want to tell {friend} everything.",
-                            "Not a word. My hands and my face will have to do the talking."), null);
-                    }
-                    return Intent(w, V.Celebrate, place, V.Joyful, w.Pick(
-                        "I have waited all year for this, and I am not wasting a minute of it.",
-                        $"Everyone is out at {VillageText.Place(world.FindStructure(place))}. Even {friend} came.",
-                        $"One {w.B.Waking} off from trying to {w.Goal}. Just one.",
-                        $"If I dance badly enough, maybe {friend} will join in."),
-                        w.Chance(2) ? w.ByTemper($"A good {w.B.Waking} for it.", "Come on, everyone, dance!", "Isn't it lovely?", "Mind my feet, please.", "It feels like a dream.") : null);
-                }
-                case "storm":
-                case "eruption":
-                {
-                    var threat = ev.kind == "eruption" ? "the mountain" : "the storm";
-                    var home = VillageText.Capital(HomePlace(w));
-                    return Intent(w, V.Flee, w.State.Plan.home, w.ByTemper(V.Worried, V.Worried, V.Afraid, V.Worried, V.Afraid), w.Pick(
-                        $"Not out here, not with {threat} like this. Home.",
-                        $"{home} has stood through worse. It has to stand through this.",
-                        $"I can feel {threat} in my teeth. Inside, now.",
-                        $"If {friend} isn't indoors yet, I will drag them in myself."),
-                        w.Chance(2) ? w.ByTemper("Shutters down. Inside.", "Everyone inside, now!", "Please, get inside!", "Lovely weather. Inside!", "Can you hear it coming?") : null);
-                }
-                case "drought":
-                {
-                    var wellId = Find(world, "well") ?? at ?? Gathering(world);
-                    var well = VillageText.Capital(VillageText.Place(world.FindStructure(wellId), "the well"));
-                    return Intent(w, V.Gather, wellId, V.Worried, w.Pick(
-                        "I am counting every drop, and the count keeps getting smaller.",
-                        $"{well} is lower than it was {w.B.Prev}. Everyone has noticed.",
-                        $"Nobody says it out loud, but everyone is watching {VillageText.Place(world.FindStructure(wellId), "the well")}.",
-                        "Thirst makes every task take twice as long."),
-                        w.Chance(3) ? w.ByTemper("Small cups, everyone.", "Take only what you need!", "Is there enough for us?", "Thirsty work, this.", "Maybe the rain will come.") : null);
-                }
-                case "visitor":
-                {
-                    var place = Find(world, "market") ?? Find(world, "dock") ?? at ?? Gathering(world);
-                    return Intent(w, V.Trade, place, V.Curious, w.Pick(
-                        "A stranger! I want to know what they carried all this way.",
-                        "Strangers bring stories. I will trade for a good one.",
-                        $"Maybe the stranger knows how to {w.Goal}.",
-                        $"{VillageText.Capital(friend)} is already at the front of the crowd. Of course."),
-                        w.Chance(2) ? w.ByTemper("Welcome. Come and rest.", "Welcome! What have you brought?", "Hello... where are you from?", "Lost, are we?", "Did you come from very far?") : null);
-                }
-                case "discovery":
-                {
-                    var place = at ?? Gathering(world);
-                    return Intent(w, V.Walk, place, V.Curious, w.Pick(
-                        "Something new has been found, and I want to see it with my own eyes.",
-                        $"Everyone is heading to {VillageText.Place(world.FindStructure(place))}. So am I.",
-                        $"If it is real, maybe it will help me {w.Goal}.",
-                        $"{VillageText.Capital(friend)} saw it first. I will never hear the end of it."),
-                        w.Chance(3) ? w.ByTemper("Careful, let me look.", "Let me see!", "What is it?", "Probably just a rock.", "I knew something was there.") : null);
-                }
-            }
-            return null;
-        }
-
-        private static VillagerIntent Sleep(Who w)
-        {
-            var thought = w.B.Nocturnal
-                ? w.Pick(
-                    $"Sleeping through the glare. The {w.B.Waking} is when we live.",
-                    $"Asleep. In my dreams I get to {w.Goal}, and it is easy.",
-                    $"{VillageText.Capital(w.B.Next)}, I will {w.Goal}. For now, sleep.",
-                    "Fast asleep with the shutters closed against the sun.")
-                : w.Pick(
-                    $"Asleep. In my dreams I get to {w.Goal}, and it is easy.",
-                    $"{VillageText.Capital(w.B.Next)}, I will {w.Goal}. For now, sleep.",
-                    "Fast asleep. Somewhere in the dream, the work is already done.",
-                    $"Asleep while {w.Tone.Dark}.");
-            return Intent(w, V.Rest, w.State.Plan.home, V.Calm, thought, null);
-        }
-
-        private static VillagerIntent Unwind(Who w, float hour)
-        {
-            var friend = w.Friend();
-            if (friend != null && w.Rng.Next(5) < 3)
-            {
-                var f = friend.name;
-                var theirGoal = VillageText.GoalFragment(friend.goal, "get some rest");
-                return Intent(w, V.Talk, friend.id, w.Pick(V.Calm, V.Joyful), w.Pick(
-                        $"I want to ask {f} how the {w.B.Waking} went.",
-                        $"{f} looks tired. Maybe I can help them {theirGoal}.",
-                        $"Time to swap stories with {f}.",
-                        $"{f} will have opinions about how I should {w.Goal}. Let's hear them."),
-                    w.Chance(2) ? w.ByTemper($"How did it go, {f}?", $"{f}! Sit, tell me everything.", $"Long {w.B.Waking}, {f}?", $"Still standing, {f}?", $"Did you see the sky, {f}?") : null);
-            }
-
-            var predawn = w.B.Nocturnal && hour < 12f;
-            var thought = predawn
-                ? w.Pick(
-                    "The sky is paling. Soon the town will close its eyes.",
-                    $"One last look before sleep, while {w.Tone.Dark}.",
-                    $"The {w.B.Waking} is nearly spent. Soon I will {w.Goal}.")
-                : w.Pick(
-                    $"Sitting a while to watch {w.Tone.Dusk}.",
-                    $"The work can wait. I want to see {w.Tone.Dusk}.",
-                    $"Listening to {w.Tone.Sound} and thinking about how to {w.Goal}.");
-            return Intent(w, V.Rest, Gathering(w.World), V.Calm, thought, null);
         }
 
         private static VillagerIntent Work(Who w)
         {
             var world = w.World;
-            var workplace = Workplace(world, w.State.Plan);
-            string target;
-            if (workplace != null && w.Rng.Next(10) < 7) target = workplace;
-            else
-            {
-                var workKinds = new[] { "workshop", "farm", "dock", "market", "tower", "temple" };
-                target = Find(world, workKinds[w.Rng.Next(workKinds.Length)]) ?? workplace ?? Gathering(world);
-            }
-            var structure = world.FindStructure(target);
-            var place = VillageText.Place(structure);
-            var action = w.Chance(4) ? V.Walk : ActionAt(structure);
+            var s = w.State;
+            var goalPlace = s.GoalPlace;
+            var rolePlace = VillagePlaces.RolePlace(world, s.Plan);
+            if (rolePlace == goalPlace) rolePlace = null;
+            var roll = w.Rng.Next(100);
 
+            // A drought pulls everyone to the water now and then until the giant breaks it.
+            if (w.Sim.Drought != null && roll < 25)
+            {
+                var well = VillagePlaces.Find(world, "well") ?? VillagePlaces.Gathering(world);
+                return Intent(w, V.Gather, well, V.Worried, Choose(w, DroughtLines(w, world.FindStructure(well))), null);
+            }
+
+            if (goalPlace != null && (roll < 62 || (rolePlace == null && roll < 82)))
+            {
+                var place = world.FindStructure(goalPlace);
+                if (w.Chance(7)) return Intent(w, V.Walk, goalPlace, WorkMood(w), Choose(w, WalkLines(w, place)), null);
+                return Intent(w, WorkAction(w, place), goalPlace, WorkMood(w), Choose(w, GoalWorkLines(w)), null);
+            }
+            if (rolePlace != null && roll < 84)
+            {
+                var place = world.FindStructure(rolePlace);
+                return Intent(w, ActionAt(place), rolePlace, WorkMood(w), Choose(w, RoleWorkLines(w, place)), null);
+            }
+
+            var errand = Errand(w);
+            if (errand == null) return Intent(w, V.Rest, s.Plan.home, V.Calm, Choose(w, RestLines(w, world.FindStructure(s.Plan.home))), null);
+            var action = w.Chance(3) ? V.Walk : ActionAt(errand);
+            var lines = action == V.Walk ? WalkLines(w, errand) : ErrandLines(w, errand);
+            return Intent(w, action, errand.id, WorkMood(w), Choose(w, lines), null);
+        }
+
+        /// <summary>Somewhere else worth an errand: not their goal's place, and not a house unless a neighbour lives there.</summary>
+        private static StructurePlan Errand(Who w)
+        {
+            var options = new List<StructurePlan>();
+            foreach (var st in w.World.structures)
+            {
+                if (st.id == w.State.GoalPlace || st.id == w.State.Plan.home) continue;
+                if (st.kind == "house" && !w.World.villagers.Exists(v => v.home == st.id)) continue;
+                options.Add(st);
+            }
+            return options.Count == 0 ? null : options[w.Rng.Next(options.Count)];
+        }
+
+        private static string WorkMood(Who w)
+        {
             var moods = new List<string>();
             switch (w.Temper)
             {
@@ -245,43 +231,173 @@ namespace Worldsmith.Core
                 case Temper.Dreamy: moods.AddRange(new[] { V.Curious, V.Calm, V.Joyful }); break;
                 default: moods.AddRange(new[] { V.Calm, V.Proud, V.Calm }); break;
             }
-            var goal = w.State.Plan.goal ?? "";
-            if (goal.IndexOf("before", StringComparison.OrdinalIgnoreCase) >= 0) moods.Add(V.Worried);
-            var mood = moods[w.Rng.Next(moods.Count)];
-
-            var options = new List<string>
-            {
-                $"If I can {w.Goal}, nobody here will ever forget it.",
-                $"{VillageText.GoalSentence(goal)} That is the whole plan, and I am sticking to it.",
-                w.ByTemper(
-                    $"One task, then the next. That is how you {w.Goal}.",
-                    $"Faster, faster. I will {w.Goal}, and they will all see it.",
-                    $"Quietly, carefully. I can {w.Goal} if I don't rush it.",
-                    $"They said I couldn't {w.Goal}. They also said the {w.Tone.Ground} was soft.",
-                    $"I wonder what it will feel like to finally {w.Goal}."),
-            };
-            // Lines that name the place only when the goal doesn't already, so nothing is said twice.
-            if (structure != null && goal.IndexOf(structure.name ?? "", StringComparison.OrdinalIgnoreCase) < 0 &&
-                goal.IndexOf(place, StringComparison.OrdinalIgnoreCase) < 0)
-            {
-                options.Add($"Back to {place}. Somebody has to {w.Goal}, and it is going to be me.");
-                options.Add($"Every {w.B.Waking} at {place} gets me a little closer. I will {w.Goal}.");
-            }
-            else options.Add($"Head down, hands busy. Every {w.B.Waking} like this counts.");
-            var whisper = LastWhisper(w.State);
-            if (whisper != null && w.Chance(3))
-                options = new List<string> { $"The giant told me, \"{whisper}\" I keep turning it over." };
-            var thought = options[w.Rng.Next(options.Count)];
-
-            // Working hours stay quiet, so a speech bubble always means something happened.
-            return Intent(w, action, target, mood, thought, null);
+            if ((w.State.Goal ?? "").IndexOf("before", StringComparison.OrdinalIgnoreCase) >= 0 && w.Progress < 0.5f) moods.Add(V.Worried);
+            if (w.Progress >= 0.75f) moods.Add(V.Proud);
+            if (w.Sim.Drought != null) moods.Add(V.Worried);
+            return moods[w.Rng.Next(moods.Count)];
         }
+
+        /// <summary>What working at a place looks like for this villager: a lantern maker builds even in the square.</summary>
+        private static string WorkAction(Who w, StructurePlan place)
+        {
+            switch (VillagePlaces.RoleKind(w.State.Plan))
+            {
+                case "workshop": return V.Build;
+                case "farm":
+                case "dock":
+                case "well": return V.Gather;
+                case "market": return V.Trade;
+                case "temple": return V.Pray;
+            }
+            return ActionAt(place);
+        }
+
+        private static VillagerIntent Sleep(Who w) =>
+            Intent(w, V.Rest, w.State.Plan.home, V.Calm, Choose(w, SleepLines(w)), null);
+
+        private static VillagerIntent Unwind(Who w)
+        {
+            var friend = w.Friend;
+            if (friend != null && w.Rng.Next(5) < 3)
+            {
+                var say = w.Chance(2) ? TalkSay(w, friend.name) : null;
+                return Intent(w, V.Talk, friend.id, w.Pick(V.Calm, V.Joyful), Choose(w, TalkLines(w, friend)), say);
+            }
+            var gather = w.World.FindStructure(VillagePlaces.Gathering(w.World));
+            return Intent(w, V.Rest, gather?.id, V.Calm, Choose(w, RestLines(w, gather)), null);
+        }
+
+        private static VillagerIntent Shelter(Who w, WorldEvent ev)
+        {
+            var mood = w.ByTemper(V.Worried, V.Worried, V.Afraid, V.Worried, V.Afraid);
+            var say = w.Chance(2) ? w.SayByTemper("Shutters down. Inside.", "Everyone in, now.", "Everyone inside, now!", "Move, move, inside!",
+                "Please, get inside!", "Hurry, please!", "Lovely weather. Inside!", "Bracing. Inside!", "Can you hear it coming?", "It's talking. Listen!") : null;
+            return Intent(w, V.Flee, w.State.Plan.home, mood, Choose(w, ShelterLines(w, ev)), say);
+        }
+
+        private static VillagerIntent DuringEvent(Who w, WorldEvent ev)
+        {
+            var world = w.World;
+            var at = EventPlace(world, ev);
+            switch (ev.kind)
+            {
+                case "festival":
+                {
+                    var place = world.FindStructure(at ?? VillagePlaces.Gathering(world));
+                    if (WorldBehaviour.IsSilent(ev))
+                        return Intent(w, V.Celebrate, place?.id, w.Pick(V.Calm, V.Joyful), Choose(w, SilentFestivalLines(w, place)), null);
+                    var say = w.Chance(2) ? w.SayByTemper($"A good {w.Waking} for it.", "Save some for later.", "Come on, everyone, dance!", "Louder! Again!",
+                        "Isn't it lovely?", "Come and sit with us.", "Mind my feet, please.", "Who taught you to dance?", "It feels like a dream.", "Look at all the lights!") : null;
+                    return Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, FestivalLines(w, place)), say);
+                }
+                case "drought":
+                {
+                    var well = world.FindStructure(VillagePlaces.Find(world, "well") ?? at ?? VillagePlaces.Gathering(world));
+                    var say = w.Chance(3) ? w.ByTemper("Small cups, everyone.", "Take only what you need!", "Is there enough for us?", "Thirsty work, this.", "Maybe the giant will send rain.") : null;
+                    return Intent(w, V.Gather, well?.id, V.Worried, Choose(w, DroughtLines(w, well)), say);
+                }
+                case "visitor":
+                {
+                    var place = world.FindStructure(VillagePlaces.Find(world, "market") ?? VillagePlaces.Find(world, "dock") ?? at ?? VillagePlaces.Gathering(world));
+                    var say = w.Chance(2) ? w.ByTemper("Welcome. Come and rest.", "Welcome! What have you brought?", "Hello... where are you from?", "Lost, are we?", "Did you come from very far?") : null;
+                    return Intent(w, V.Trade, place?.id, V.Curious, Choose(w, VisitorLines(w, place)), say);
+                }
+                case "discovery":
+                {
+                    var place = world.FindStructure(at ?? VillagePlaces.Gathering(world));
+                    var say = w.Chance(3) ? w.ByTemper("Careful, let me look.", "Let me see!", "What is it?", "Probably just a rock.", "I knew something was there.") : null;
+                    return Intent(w, V.Walk, place?.id, V.Curious, Choose(w, DiscoveryLines(w, place)), say);
+                }
+            }
+            return null;
+        }
+
+        // ---------- Whispers, answers, goals and gifts ----------
+
+        private static VillagerIntent FollowAgenda(Who w)
+        {
+            var a = w.State.Agenda;
+            var q = QuoteOf(a.Words);
+            if (a.TargetIsVillager)
+            {
+                var other = w.Sim.Find(a.Target);
+                var o = other?.Plan.name ?? "them";
+                if (a.Stage == AgendaStage.Aftermath)
+                    return Intent(w, V.Rest, null, w.Pick(V.Curious, V.Calm), Choose(w, VisitAftermathLines(w, o)), null);
+                if (a.Turns == 0)
+                {
+                    var say = a.Flavour == "share" ? w.ByTemper("All right, giant.", "On my way!", "I will, I will.", "Fine. Going.", "The sky said so!") : HeardSay(w);
+                    return Intent(w, V.Walk, a.Target, a.Flavour == "share" ? V.Joyful : V.Curious, Choose(w, HeardVisitLines(w, q, o, a.Flavour)), say);
+                }
+                var mood = a.Flavour == "share" ? V.Joyful : a.Flavour == "suspect" ? V.Angry : a.Flavour == "boast" ? V.Proud : V.Curious;
+                return Intent(w, V.Talk, a.Target, mood, Choose(w, VisitLines(w, o, a.Flavour)), VisitSay(w, o, a.Flavour));
+            }
+            var place = w.World.FindStructure(a.Target);
+            if (a.Intent == WhisperIntent.Help)
+            {
+                if (a.Turns == 0)
+                    return Intent(w, WorkAction(w, place), a.Target, V.Joyful, Choose(w, HeardHelpLines(w, q)),
+                        w.SayByTemper("Thank you. I know the way now.", "Thank you, giant. I'll start now.", "Thank you, giant! Watch me!", "Thanks, sky! Watch this!",
+                            "Thank you... I will.", "Thank you. Truly.", "Fine. I'm going. Thank you.", "Thanks. I suppose I needed that.", "Thank you, sky.", "I heard you. Thank you."));
+                return Intent(w, WorkAction(w, place), a.Target, w.Pick(V.Proud, V.Joyful), Choose(w, HelpLines(w, q)), null);
+            }
+            if (a.Stage == AgendaStage.Aftermath)
+            {
+                var sayW = w.ByTemper("I saw it. I know what I saw.", "Everyone! You have to see this!", "I saw something... up there.", "Nobody will believe me. Fine.", "It was real. It was real!");
+                return Intent(w, V.Rest, a.Target, w.Pick(V.Joyful, V.Curious), Choose(w, WonderLines(w, place, a.Sight)), sayW);
+            }
+            return Intent(w, V.Walk, a.Target, V.Curious, Choose(w, HeardWonderLines(w, q, place)), a.Turns == 0 ? HeardSay(w) : null);
+        }
+
+        private static string HeardSay(Who w) =>
+            w.ByTemper("I heard you, giant.", "Did everyone hear that?", "Who said that?", "Wonderful. Now the sky talks.", "The sky spoke to me!");
+
+        private static VillagerIntent AnswerVisit(Who w)
+        {
+            var asker = w.Sim.Find(w.State.AnswerTo);
+            if (asker == null) return Work(w);
+            var flavour = w.State.AnswerFlavour ?? "ask";
+            var mood = flavour == "prank" || flavour == "suspect" ? w.Pick(V.Angry, V.Curious) : flavour == "boast" ? V.Proud : V.Joyful;
+            return Intent(w, V.Talk, asker.Plan.id, mood, Choose(w, AnswerLines(w, asker.Plan.name, flavour)), AnswerSay(w, asker.Plan.name, flavour));
+        }
+
+        private static VillagerIntent Celebrate(Who w)
+        {
+            var say = w.ByTemper("It's done. Come and see.", "I did it! Everyone, come look!", "It's finished... it's really finished.", "Told you. Well, I told me.", "Look! Look what I made!");
+            return Intent(w, V.Celebrate, w.State.GoalPlace, w.Pick(V.Joyful, V.Proud), Choose(w, CelebrateLines(w)), say);
+        }
+
+        private static VillagerIntent SeekGift(Who w)
+        {
+            var g = w.Sim.Gift;
+            var near = w.World.FindStructure(g.PlaceId);
+            return Intent(w, V.Walk, g.Target, V.Curious, Choose(w, SeekGiftLines(w, near)),
+                w.ByTemper("Wait, what is that?", "Mine! I saw it first!", "Is that... for us?", "Nobody touch it. Except me.", "A gift! Who is it for?"));
+        }
+
+        private static VillagerIntent ShowGift(Who w)
+        {
+            var g = w.Sim.Gift;
+            var near = w.World.FindStructure(g.PlaceId);
+            return Intent(w, V.Celebrate, g.PlaceId, V.Joyful, Choose(w, GiftLines(w, near, g.Thing)),
+                w.ByTemper("Look what the giant left!", "Look! Look at this!", "Come and see. Gently.", "Don't touch. Well, gently.", "It's real! Come and see!"));
+        }
+
+        private static VillagerIntent DroughtOver(Who w, StructurePlan rainedOn)
+        {
+            var well = w.World.FindStructure(VillagePlaces.Find(w.World, "well") ?? VillagePlaces.Gathering(w.World));
+            var place = rainedOn ?? w.Sim.RainPlace ?? well;
+            var say = w.ByTemper("Rain! The dry week is over!", "RAIN! Everyone, out in the rain!", "It's raining... it's really raining.", "Rain. About time.", "The giant sent the rain!");
+            return Intent(w, V.Celebrate, (place ?? well)?.id, V.Joyful, Choose(w, DroughtOverLines(w, place)), say);
+        }
+
+        // ---------- Reacting to the newest news ----------
 
         /// <summary>
         /// Picks the newest recent line worth reacting to and the villager who reacts. Returns that
         /// villager's index, or -1 when nothing calls for a reaction.
         /// </summary>
-        private int React(VillageSimulation sim, WorldBehaviour behaviour, IList<string> recent, out VillagerIntent intent)
+        private int React(VillageSimulation sim, IList<string> recent, out VillagerIntent intent)
         {
             intent = null;
             if (recent == null || sim.Villagers.Count == 0) return -1;
@@ -291,7 +407,7 @@ namespace Worldsmith.Core
                 var line = recent[k] ?? "";
                 var lower = line.ToLowerInvariant();
                 var pick = (int)((uint)Hash(_seed, sim.Day, line.Length, k) % (uint)sim.Villagers.Count);
-                Who At(int index) => new Who(sim, behaviour, sim.Villagers[index], new Random(Hash(_seed, sim.Day, line.Length, k + 101)));
+                Who At(int index) => new Who(sim, sim.Villagers[index], new Random(Hash(_seed, sim.Day, line.Length, k + 101)));
 
                 if (line.StartsWith("Player:", StringComparison.Ordinal))
                 {
@@ -299,11 +415,11 @@ namespace Worldsmith.Core
                     if (watched >= 0)
                     {
                         var w = At(watched);
-                        intent = Intent(w, V.Rest, null, w.ByTemper(V.Curious, V.Proud, V.Afraid, V.Curious, V.Joyful), w.Pick(
-                                "The giant's eye is on me. I don't dare move.",
-                                "The giant is looking right at me. I will stand very still until it passes.",
-                                "The giant is watching me. Maybe it likes what I do."),
-                            w.ByTemper("Steady. The giant is watching.", "Like what you see, giant?", "The giant sees me...", $"Have I got {w.Tone.Ground} on my nose?", "The giant is looking at me!"));
+                        var near = w.Near;
+                        intent = Intent(w, V.Rest, null, w.ByTemper(V.Curious, V.Proud, V.Afraid, V.Curious, V.Joyful), Choose(w, StareLines(w, near)),
+                            w.SayByTemper("Steady. The giant is watching.", "We see you too, giant.", "Like what you see, giant?", "Over here, giant! Watch this!",
+                                "The giant sees me...", "Oh. Hello, up there.", $"Have I got {w.Ground} on my nose?", "I charge for staring, giant.",
+                                "The giant is looking at me!", "What do you see, giant?"));
                         return watched;
                     }
 
@@ -311,40 +427,51 @@ namespace Worldsmith.Core
                     if (whispered >= 0)
                     {
                         var w = At(whispered);
-                        var words = Quoted(line) ?? "something only I could hear";
-                        intent = Intent(w, V.Rest, null, w.ByTemper(V.Curious, V.Curious, V.Afraid, V.Curious, V.Joyful), w.Pick(
-                                $"A voice from the sky said \"{words}\" What does it want from me?",
-                                $"The giant whispered to me: \"{words}\" I can't stop thinking about it.",
-                                $"Did I dream it? \"{words}\" No. The giant said it."),
-                            w.ByTemper("I heard you, giant.", "Did everyone hear that?", "Who said that?", "Wonderful. Now the sky talks.", "The sky spoke to me!"));
+                        if (w.State.Agenda != null) { intent = FollowAgenda(w); return whispered; }
+                        var words = QuoteOf(Quoted(line)) ?? "something only I could hear.";
+                        intent = Intent(w, V.Rest, null, V.Curious, Line("heard", $"The giant whispered to me: \"{words}\" I can't stop thinking about it."), HeardSay(w));
                         return whispered;
                     }
 
-                    var v = At(pick);
-                    if (lower.Contains("rain"))
+                    if (lower.Contains("gift") && sim.Gift != null && sim.Gift.FoundTurn < 0)
                     {
-                        var farm = Find(world, "farm") ?? Gathering(world);
-                        intent = Intent(v, V.Gather, farm, v.Pick(V.Joyful, V.Curious), v.Pick(
-                                $"Rain from the giant's hand! The {v.Tone.Ground} drinks it up.",
-                                $"The giant made it rain. {VillageText.Capital(VillageText.Place(world.FindStructure(farm)))} will be glad of it.",
-                                "I saw the rain fall from a hand bigger than the sky."),
-                            v.Pick("Rain, from the sky's hand!", "The giant brought rain!", "Feel that? Rain!"));
+                        var finder = IndexOf(sim, sim.Gift.FinderId);
+                        if (finder >= 0) { intent = SeekGift(At(finder)); return finder; }
                     }
-                    else if (lower.Contains("sun") || lower.Contains("light"))
-                        intent = Intent(v, V.Celebrate, Gathering(world), V.Joyful, v.Pick(
-                                "The clouds opened like curtains. That was the giant.",
-                                $"Warm light on the {v.Tone.Ground}. Somebody up there is kind."),
-                            v.Pick("The clouds opened for us!", "Sun! The giant's own sun!"));
-                    else if (lower.Contains("gift"))
-                        intent = Intent(v, V.Walk, Gathering(world), V.Curious, v.Pick(
-                                "Something fell from the giant's fingers. I need to see it.",
-                                "A gift from above. I wonder who it is meant for."),
-                            v.Pick("A gift! Who is it for?", "Look what the giant left!"));
-                    else
-                        intent = Intent(v, V.Talk, Gathering(world), V.Curious, v.Pick(
-                                "Something huge just happened, and nobody agrees what it meant.",
-                                "The giant did something. I am going to find out what."),
-                            v.Pick("Did you see that?", "What was that?"));
+
+                    if (lower.Contains("rain") && !lower.Contains("rainbow"))
+                    {
+                        var place = sim.RainTurn == sim.Turn ? sim.RainPlace : null;
+                        place = place ?? VillagePlaces.Named(world, line) ?? world.FindStructure(VillagePlaces.Find(world, "farm") ?? VillagePlaces.Gathering(world));
+                        var who = place != null ? NearestIndex(sim, place.cell, pick) : pick;
+                        var w = At(who);
+                        if (sim.DroughtBrokenTurn == sim.Turn) { intent = DroughtOver(w, place); return who; }
+                        intent = Intent(w, V.Gather, place?.id, w.Pick(V.Joyful, V.Curious), Choose(w, RainLines(w, place)),
+                            w.SayByTemper("Rain, from the sky's hand!", "Rain on us. Thank you.", "The giant brought rain!", "Get the pots out, it's rain!",
+                                "Oh... rain.", "Feel that? Rain.", "Rain. Lovely. My hair.", "Rain, indoors would be nice.", "Rain from a hand! Did you see?", "Rain tastes different today."));
+                        return who;
+                    }
+
+                    if (lower.Contains("sun") || lower.Contains("clouds parted") || lower.Contains("light"))
+                    {
+                        var rainbow = sim.RainbowTurn == sim.Turn;
+                        var place = rainbow ? sim.RainbowPlace : sim.SunTurn == sim.Turn ? sim.SunPlace : null;
+                        place = place ?? VillagePlaces.Named(world, line) ?? world.FindStructure(VillagePlaces.Gathering(world));
+                        var who = place != null ? NearestIndex(sim, place.cell, pick) : pick;
+                        var w = At(who);
+                        intent = rainbow
+                            ? Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, RainbowLines(w, place)), w.Pick("A rainbow! Over there!", "Look, everyone! A rainbow!", "The giant made a rainbow!"))
+                            : Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, SunLines(w, place)), w.Pick("The clouds opened for us!", "Sun! The giant's own sun!", "Look up! Sun!", "It's warm! Feel it!", "The giant parted the sky!"));
+                        return who;
+                    }
+
+                    var v = At(pick);
+                    intent = Intent(v, V.Talk, VillagePlaces.Gathering(world), V.Curious, Choose(v, new List<KeyValuePair<string, string>>
+                    {
+                        Line("odd.0", "Something huge just happened, and nobody agrees what it meant."),
+                        Line("odd.1", "The giant did something. I'm going to find out what."),
+                        Line("odd.2", "The sky moved. Everyone is pretending it didn't."),
+                    }), v.Pick("Did you see that?", "What was that?"));
                     return pick;
                 }
 
@@ -355,34 +482,60 @@ namespace Worldsmith.Core
                     if (written >= 0)
                     {
                         var tenet = line.Substring(written + "It is written:".Length).Trim();
-                        intent = Intent(v, V.Pray, Find(world, "temple") ?? Gathering(world), V.Calm, v.Pick(
-                                $"I keep repeating the new teaching: {tenet}",
-                                $"It is written, so it is true: {tenet}",
-                                $"Say it slowly, so the children learn it: {tenet}"),
-                            v.Pick("It is written.", "So it is written.", "Now we know."));
+                        var temple = VillagePlaces.Find(world, "temple") ?? VillagePlaces.Find(world, "monument") ?? VillagePlaces.Gathering(world);
+                        intent = Intent(v, V.Pray, temple, V.Calm, Choose(v, new List<KeyValuePair<string, string>>
+                        {
+                            Line("tenet.0", $"It is written: {tenet}"),
+                            Line("tenet.1", $"Say it slowly, so the children learn it: {tenet}"),
+                            Line("tenet.2", $"Now we know: {tenet}"),
+                            Line("tenet.3", $"I keep repeating the new teaching: {tenet}"),
+                        }), v.Pick("It is written.", "So it is written.", "Now we know."));
                         return pick;
                     }
                     var named = line.IndexOf("named the new ground ", StringComparison.Ordinal);
                     if (named >= 0)
                     {
                         var place = line.Substring(named + "named the new ground ".Length).TrimEnd('.', ' ');
-                        intent = Intent(v, V.Celebrate, Gathering(world), V.Proud, v.Pick(
-                                $"I can't believe we reached {place}.",
-                                $"Someone will sing about {place} one day, and I was there."),
-                            VillageText.Clip(v.Pick($"We made it to {place}!", $"{VillageText.Capital(place)} is ours!"), 60));
+                        intent = Intent(v, V.Celebrate, VillagePlaces.Gathering(world), V.Proud, Choose(v, new List<KeyValuePair<string, string>>
+                        {
+                            Line("ground.0", $"I can't believe we reached {place}."),
+                            Line("ground.1", $"Someone will sing about {place} one day, and I was there."),
+                            Line("ground.2", $"{VillageText.Capital(place)}. Ours. The world is bigger than the book."),
+                        }), VillageText.Clip(v.Pick($"We made it to {place}!", $"{VillageText.Capital(place)} is ours!"), MaxSay));
                         return pick;
                     }
                     if (line.Contains("began a"))
                     {
-                        intent = Intent(v, V.Build, Gathering(world), v.Pick(V.Proud, V.Worried), v.Pick(
-                                "Hauling paper for the crossing. Don't look down.",
-                                "The crossing has begun. Every hand on the rope."),
-                            v.Pick("Hold it steady!", "Pull together!"));
+                        intent = Intent(v, V.Build, VillagePlaces.Gathering(world), v.Pick(V.Proud, V.Worried), Choose(v, new List<KeyValuePair<string, string>>
+                        {
+                            Line("cross.0", "Hauling paper for the crossing. Don't look down."),
+                            Line("cross.1", "The crossing has begun. Every hand on the rope."),
+                            Line("cross.2", "Off the edge of the book and into the giant's world. Hold tight."),
+                        }), v.Pick("Hold it steady!", "Pull together!"));
                         return pick;
                     }
                 }
             }
             return -1;
+        }
+
+        private static int IndexOf(VillageSimulation sim, string id)
+        {
+            for (var i = 0; i < sim.Villagers.Count; i++) if (sim.Villagers[i].Plan.id == id) return i;
+            return -1;
+        }
+
+        /// <summary>The villager standing nearest a cell, or <paramref name="fallback"/>.</summary>
+        private static int NearestIndex(VillageSimulation sim, Cell cell, int fallback)
+        {
+            var best = fallback;
+            var bestDistance = int.MaxValue;
+            for (var i = 0; i < sim.Villagers.Count; i++)
+            {
+                var d = sim.Villagers[i].Cell.Manhattan(cell);
+                if (d < bestDistance) { best = i; bestDistance = d; }
+            }
+            return best;
         }
 
         /// <summary>The villager named right after <paramref name="marker"/> ("looked at Mira..."), or -1.</summary>
@@ -399,46 +552,60 @@ namespace Worldsmith.Core
             return -1;
         }
 
-        /// <summary>The text between the first pair of double quotes, clipped for a thought, or null.</summary>
+        /// <summary>The text between the first pair of double quotes, or null.</summary>
         private static string Quoted(string line)
         {
             var open = line.IndexOf('"');
             var close = open >= 0 ? line.IndexOf('"', open + 1) : -1;
             if (close <= open + 1) return null;
-            var words = VillageText.Clip(line.Substring(open + 1, close - open - 1).Trim(), 70);
-            if (words.Length == 0) return null;
-            var last = words[words.Length - 1];
-            return last == '.' || last == '!' || last == '?' || last == '…' ? words : words + ".";
+            return line.Substring(open + 1, close - open - 1).Trim();
         }
 
-        /// <summary>The words of the newest whisper this villager remembers, or null.</summary>
-        private static string LastWhisper(VillagerState v)
+        /// <summary>Whisper words ready to quote inside a thought: clipped, and ending in punctuation.</summary>
+        private static string QuoteOf(string words)
         {
-            for (var i = v.Memory.Count - 1; i >= 0; i--)
-            {
-                var line = v.Memory[i];
-                if (line.IndexOf(VillageSimulation.WhisperMarker, StringComparison.Ordinal) >= 0) return Quoted(line);
-            }
-            return null;
+            if (string.IsNullOrWhiteSpace(words)) return null;
+            var q = VillageText.Clip(words.Trim(), 60);
+            var last = q[q.Length - 1];
+            return last == '.' || last == '!' || last == '?' || last == '…' ? q : q + ".";
         }
 
-        /// <summary>Longest thought and spoken line the relay accepts; offline lines keep to the same limits.</summary>
-        public const int MaxThought = 160;
-        public const int MaxSay = 60;
+        // ---------- Choosing a line ----------
 
-        private static VillagerIntent Intent(Who w, string action, string target, string mood, string thought, string say) =>
+        private static KeyValuePair<string, string> Line(string key, string text) => new KeyValuePair<string, string>(key, text);
+
+        /// <summary>
+        /// Picks a line the villager has not used lately: first one not among their recent lines at all, else the
+        /// one used longest ago outside their last AvoidRecent turns.
+        /// </summary>
+        private static KeyValuePair<string, string> Choose(Who w, List<KeyValuePair<string, string>> lines)
+        {
+            if (lines == null || lines.Count == 0) return Line("none", "Taking a quiet moment.");
+            var fits = lines.FindAll(l => l.Value.Length <= MaxThought);
+            if (fits.Count > 0) lines = fits;
+            var recent = w.State.RecentLines;
+            var fresh = lines.FindAll(l => !recent.Contains(l.Key) && l.Value != w.State.Thought);
+            if (fresh.Count > 0) return fresh[w.Rng.Next(fresh.Count)];
+            var start = Math.Max(0, recent.Count - AvoidRecent);
+            KeyValuePair<string, string>? best = null;
+            var bestAt = int.MaxValue;
+            foreach (var l in lines)
+            {
+                var at = recent.LastIndexOf(l.Key);
+                if (at >= start || l.Value == w.State.Thought) continue;
+                if (at < bestAt) { best = l; bestAt = at; }
+            }
+            return best ?? lines[w.Rng.Next(lines.Count)];
+        }
+
+        private static VillagerIntent Intent(Who w, string action, string target, string mood, KeyValuePair<string, string> line, string say) =>
             new VillagerIntent
             {
                 villagerId = w.Id, action = action, target = target, mood = mood,
-                thought = VillageText.Clip(thought, MaxThought),
+                thought = VillageText.Clip(line.Value, MaxThought),
                 say = VillageText.Clip(say, MaxSay),
+                template = line.Key,
             };
-
-        private static string HomePlace(Who w)
-        {
-            var home = w.World.FindStructure(w.State.Plan.home);
-            return home == null ? "home" : VillageText.Place(home);
-        }
 
         private static string ActionAt(StructurePlan s)
         {
@@ -449,74 +616,14 @@ namespace Worldsmith.Core
                 case "dock": return V.Gather;
                 case "market": return V.Trade;
                 case "temple": return V.Pray;
+                case "house":
+                case "bridge": return V.Walk;
                 default: return V.Build;
             }
         }
 
-        private static readonly string[] StopWords =
-        {
-            "the", "that", "this", "with", "from", "into", "onto", "before", "after", "enough", "whole", "every",
-            "their", "there", "them", "they", "keep", "make", "first", "until", "through", "year's", "what", "when",
-        };
-
-        /// <summary>Kinds of place a role or goal word points to, e.g. a smith works in a workshop.</summary>
-        private static readonly string[][] RoleKinds =
-        {
-            new[] { "smith", "workshop" }, new[] { "forge", "workshop" }, new[] { "maker", "workshop" }, new[] { "grind", "workshop" },
-            new[] { "builder", "workshop" }, new[] { "carpent", "workshop" }, new[] { "fish", "dock" }, new[] { "net", "dock" },
-            new[] { "sail", "dock" }, new[] { "farm", "farm" }, new[] { "grow", "farm" }, new[] { "grove", "farm" },
-            new[] { "harvest", "farm" }, new[] { "field", "farm" }, new[] { "lookout", "tower" }, new[] { "watch", "tower" },
-            new[] { "trade", "market" }, new[] { "merchant", "market" }, new[] { "sell", "market" }, new[] { "buy", "market" },
-            new[] { "priest", "temple" }, new[] { "keeper of", "temple" }, new[] { "pray", "temple" }, new[] { "water", "well" },
-        };
-
-        /// <summary>The structure that best fits the villager's role and goal, never someone else's house.</summary>
-        private static string Workplace(WorldSpec world, VillagerPlan plan)
-        {
-            var text = ((plan.role ?? "") + " " + (plan.goal ?? "")).ToLowerInvariant();
-            var words = new List<string>();
-            foreach (var raw in text.Split(new[] { ' ', ',', '.', '\'', '-' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var word = raw.EndsWith("s", StringComparison.Ordinal) && raw.Length > 4 ? raw.Substring(0, raw.Length - 1) : raw;
-                if (word.Length >= 4 && Array.IndexOf(StopWords, word) < 0) words.Add(word);
-            }
-
-            string best = null;
-            var bestScore = 0;
-            foreach (var s in world.structures)
-            {
-                if (s.kind == "house" && s.id != plan.home) continue;
-                var name = (s.name ?? "").ToLowerInvariant();
-                var score = 0;
-                foreach (var word in words) if (name.Contains(word)) score += 3;
-                foreach (var rk in RoleKinds) if (s.kind == rk[1] && text.Contains(rk[0])) { score += 2; break; }
-                if (score > bestScore) { best = s.id; bestScore = score; }
-            }
-            return best;
-        }
-
         /// <summary>A structure the event's own words mention ("shared at the Warm Well"), or null.</summary>
-        private static string EventPlace(WorldSpec world, WorldEvent ev)
-        {
-            var d = (ev.description ?? "").ToLowerInvariant();
-            if (d.Length == 0) return null;
-            foreach (var s in world.structures)
-            {
-                var name = (s.name ?? "").ToLowerInvariant();
-                if (name.StartsWith("the ", StringComparison.Ordinal)) name = name.Substring(4);
-                if (name.Length >= 4 && d.Contains(name)) return s.id;
-            }
-            return null;
-        }
-
-        private static string Find(WorldSpec world, string kind)
-        {
-            var s = world.structures.Find(x => x.kind == kind);
-            return s?.id;
-        }
-
-        private static string Gathering(WorldSpec world) =>
-            Find(world, "well") ?? Find(world, "market") ?? (world.structures.Count > 0 ? world.structures[0].id : null);
+        private static string EventPlace(WorldSpec world, WorldEvent ev) => VillagePlaces.Named(world, ev.description)?.id;
 
         private static int Hash(int a, int b, int c, int d)
         {

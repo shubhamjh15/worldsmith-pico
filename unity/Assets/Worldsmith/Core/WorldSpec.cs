@@ -96,6 +96,11 @@ namespace Worldsmith.Core
         public string mood;
         public string thought;
         public string say;
+        /// <summary>
+        /// Which written line the offline brain used ("work.goal.3"), so the same villager does not reuse it for a
+        /// while. Never sent or read as JSON; null for intents from the live village mind.
+        /// </summary>
+        [NonSerialized] public string template;
     }
 
     [Serializable]

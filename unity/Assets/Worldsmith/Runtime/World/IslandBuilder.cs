@@ -16,7 +16,10 @@ namespace Worldsmith.World
     /// staggered wave from the centre, overshooting a little before it settles.
     /// Hand-made kit prefabs are used when assigned; otherwise a clean folded-paper placeholder is built,
     /// so the island always appears even before art or generated models arrive.
-    /// The island sits on the right page of the atlas, so it is sized to fit inside that page.
+    /// The island sits on the right page of the atlas, so it is sized to fit inside that page. As its sheets
+    /// fold up, the whole island rises a few centimetres off the page on four folded paper V-struts, so it
+    /// truly stands up out of the book; everything standing on it (buildings, dressing) rides with it, and
+    /// villagers (children of this transform, not of the lifted island) add Lift to their height (TopY).
     /// </summary>
     public sealed class IslandBuilder : MonoBehaviour
     {
@@ -31,6 +34,8 @@ namespace Worldsmith.World
 
         /// <summary>Height of the island's top sheet above the page, in metres: where buildings, dressing and villagers stand.</summary>
         public const float SurfaceY = 0.0146f;
+        /// <summary>How far the finished island stands above the page, in metres.</summary>
+        public const float LiftHeight = 0.06f;
 
         // The dark plinth: a thin sheet lifted clear of the page so the two never fight for the same depth.
         private const float PlinthBottom = 0.0006f;
@@ -44,7 +49,14 @@ namespace Worldsmith.World
         // Ease-out-back strength for a peak of about 1.15.
         private const float Overshoot = 2.16f;
         // Construction stops for the frame after this many seconds, so a big village doesn't hitch.
-        private const float FrameBudget = 0.004f;
+        private const float FrameBudget = 0.0025f;
+        // The rise off the page: a gentler ease-out-back than the buildings', peaking about 10% high.
+        private const float LiftOvershoot = 1.70158f;
+        // The V-struts: each leg is a strip of card this wide and thick; the feet meet on the page and the
+        // two tops spread this far apart (each side) under the plinth.
+        private const float StrutWidth = 0.012f;
+        private const float StrutThickness = 0.0008f;
+        private const float StrutSpread = 0.011f;
 
         private sealed class Folded
         {
@@ -61,13 +73,37 @@ namespace Worldsmith.World
         private readonly List<Vector3> _decorScale = new List<Vector3>();
         private Transform _plinth;
         private Transform _root;
+        private Transform _struts;
+        private readonly List<Transform> _legs = new List<Transform>();
         private int _buildId;
+        private float _liftApplied = -1f;
 
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int GlowId = Shader.PropertyToID("_Glow");
 
         public float CellSize => islandSize / WorldLimits.Grid;
+
+        /// <summary>How far the island stands above the page right now, in metres (0 while folded flat, LiftHeight once risen).</summary>
+        public float Lift { get; private set; }
+
+        /// <summary>Height of the island's top sheet above this transform right now: SurfaceY plus Lift.</summary>
+        public float TopY => SurfaceY + Lift;
+
+        /// <summary>The key of the current world's coastline (PaperMeshes.Contour(CoastKey, CoastWobble) is the rock sheet).</summary>
+        public int CoastKey { get; private set; }
+
+        /// <summary>The wobble of the rock sheet's coastline, for PaperMeshes.Contour/ContourOutline.</summary>
+        public const float CoastWobble = 0.04f;
+
+        /// <summary>True once Build has cut a coastline for the current world (CoastKey and CoastWash are valid).</summary>
+        public bool HasCoast { get; private set; }
+
+        /// <summary>The current world's first wash: the colour its ink and its grass are made from.</summary>
+        public Color CoastWash { get; private set; } = FolioPalette.Glow;
+
+        /// <summary>The world position of a cell's centre on the island's top sheet, lift included.</summary>
+        public Vector3 CellToWorld(Cell c) => transform.TransformPoint(CellToLocal(c) + Vector3.up * TopY);
 
         private Material Mat => paperMaterial != null ? paperMaterial : FolioMaterials.Paper;
 
@@ -90,6 +126,14 @@ namespace Worldsmith.World
             _plinth = null;
             if (_root != null) Destroy(_root.gameObject);
             _root = null;
+            _legs.Clear();
+            if (_struts != null) Destroy(_struts.gameObject);
+            _struts = null;
+            Lift = 0f;
+            _liftApplied = -1f;
+            HasCoast = false;
+            // The old world's coastlines go with it (the plinth mesh is kept: it is not one of them).
+            PaperMeshes.ClearContours();
         }
 
         /// <summary>
@@ -109,28 +153,37 @@ namespace Worldsmith.World
             // Every world cuts its own coastline from its seed, and takes its washes from its palette.
             var coast = IslandDressing.StableHash(world.seed ?? world.title ?? "worldsmith");
             var wash = FolioPalette.Wash(world.palette);
+            CoastKey = coast;
+            CoastWash = wash[0];
+            HasCoast = true;
 
-            // A dark ink sheet under everything, a little wider than the island, so the diorama reads as
+            // The four folded struts the island rises on; flat (hidden) until the sheets start to lift.
+            BuildStruts();
+            SetLift(0f);
+
+            // A dark sheet under everything, a little wider than the island, so the diorama reads as
             // one made object on the page. It floats just above the paper so the two never z-fight.
             var plinth = Part("Plinth", _root, PaperMeshes.Plinth,
                               new Vector3(islandSize * PlinthScale, PlinthThickness, islandSize * PlinthScale),
                               new Vector3(0f, PlinthBottom + PlinthThickness * 0.5f, 0f),
-                              Color.Lerp(FolioPalette.Ink, FolioPalette.InkDim, 0.35f), castShadows: true);
+                              Color.Lerp(FolioPalette.PaperShade, FolioPalette.Ink, 0.45f), castShadows: true);
             _plinth = plinth;
             if (hidden) plinth.gameObject.SetActive(false);
 
             // Three paper layers fold up in turn: rock, grass, paths. Each is a little smaller and higher,
             // and each is cut by hand: a rounded sheet with its own wobbling edge, like a topographic model.
+            // Rock is the world's first wash darkened toward ink, so the cliff reads under the grass; grass and
+            // paths are paper washed with the world's colours.
             var layerColours = new[]
             {
-                FolioPalette.PaperShade,
-                Color.Lerp(FolioPalette.Paper, wash[0], 0.35f),
-                Color.Lerp(FolioPalette.Paper, wash[1 % wash.Count], 0.2f),
+                Color.Lerp(wash[0], FolioPalette.Ink, 0.25f),
+                Color.Lerp(FolioPalette.Paper, wash[0], 0.6f),
+                Color.Lerp(FolioPalette.Paper, wash[1 % wash.Count], 0.35f),
             };
             for (int i = 0; i < CreationSequence.LayerCount; i++)
             {
                 float inset = 1f - i * 0.06f;
-                var layer = Part(LayerNames[i], _root, PaperMeshes.Contour(coast + i * 7919, 0.04f - i * 0.01f),
+                var layer = Part(LayerNames[i], _root, PaperMeshes.Contour(coast + i * 7919, CoastWobble - i * 0.01f),
                                  new Vector3(islandSize * inset, LayerThickness, islandSize * inset),
                                  new Vector3(0f, LayerCentre(i), 0f), layerColours[i], castShadows: true);
                 if (i == 0)
@@ -164,6 +217,7 @@ namespace Worldsmith.World
                 target.kind = TargetKind.Structure;
                 target.id = s.id;
                 target.displayName = string.IsNullOrEmpty(s.name) ? s.kind : s.name;
+                piece.gameObject.AddComponent<OutlineShell>(); // built only if someone asks for the hover outline
                 _structures[s.id] = piece;
                 _folds[s.id] = fold;
                 SetFold(fold, 0f);
@@ -181,8 +235,13 @@ namespace Worldsmith.World
             if (build != _buildId || _root == null) yield break;
 
             // Paths, pines and rocks: dressing from the world's seed, folded flat until the paths sheet lands.
-            foreach (var d in IslandDressing.Build(world, this, _root, Mat))
+            // Built across frames on the same budget; every piece is made hidden.
+            var dressing = new List<Transform>();
+            yield return IslandDressing.Build(world, this, _root, Mat, dressing, FrameBudget);
+            if (build != _buildId || _root == null) yield break;
+            foreach (var d in dressing)
             {
+                if (d == null) continue;
                 _decor.Add(d);
                 _decorScale.Add(d.localScale);
                 d.gameObject.SetActive(false);
@@ -206,6 +265,10 @@ namespace Worldsmith.World
         /// <summary>Samples the ink-to-island timeline at time t.</summary>
         public void ApplyCreation(CreationSequence sequence, float t)
         {
+            // The island rises off the page while its sheets fold up.
+            var foldSpan = sequence.FoldUpEnd - sequence.InkBleedEnd;
+            SetLift(foldSpan > 1e-4f ? Clamp01((t - sequence.InkBleedEnd) / foldSpan) : (t >= sequence.InkBleedEnd ? 1f : 0f));
+
             for (int i = 0; i < _layers.Count; i++)
             {
                 var k = sequence.Layer(i, t);
@@ -252,11 +315,63 @@ namespace Worldsmith.World
         private const float DecorStagger = 0.018f;
 
         /// <summary>Ease-out-back: rises past 1 (to about 1.15) and settles back, like card springing up.</summary>
-        private static float Back(float x)
+        private static float Back(float x) => Back(x, Overshoot);
+
+        private static float Back(float x, float overshoot)
         {
             x = Clamp01(x);
             var u = x - 1f;
-            return 1f + (Overshoot + 1f) * u * u * u + Overshoot * u * u;
+            return 1f + (overshoot + 1f) * u * u * u + overshoot * u * u;
+        }
+
+        /// <summary>x is the rise's linear progress, 0 (lying on the page) to 1 (standing LiftHeight above it).</summary>
+        private void SetLift(float x)
+        {
+            Lift = LiftHeight * Mathf.Max(0f, Back(x, LiftOvershoot));
+            if (Mathf.Abs(Lift - _liftApplied) < 1e-5f) return;
+            _liftApplied = Lift;
+            if (_root != null) _root.localPosition = new Vector3(0f, Lift, 0f);
+            UpdateStruts();
+        }
+
+        /// <summary>Four V-struts under the plinth, a quarter of the way in from each corner.</summary>
+        private void BuildStruts()
+        {
+            _legs.Clear();
+            if (_struts != null) Destroy(_struts.gameObject);
+            _struts = new GameObject("Struts").transform;
+            _struts.SetParent(transform, false);
+            var colour = Color.Lerp(FolioPalette.Paper, FolioPalette.PaperShade, 0.6f);
+            for (var i = 0; i < 4; i++)
+                for (var side = 0; side < 2; side++)
+                    _legs.Add(Part("Strut leg", _struts, PaperMeshes.Box, Vector3.one * 0.0001f, Vector3.zero, colour, castShadows: true));
+        }
+
+        private void UpdateStruts()
+        {
+            if (_struts == null) return;
+            var top = Lift + PlinthBottom; // the plinth's underside
+            var show = Lift > 0.002f;
+            if (_struts.gameObject.activeSelf != show) _struts.gameObject.SetActive(show);
+            if (!show) return;
+            var corner = islandSize * 0.28f;
+            for (var i = 0; i < _legs.Count; i++)
+            {
+                var leg = _legs[i];
+                if (leg == null) continue;
+                var strut = i / 2;
+                var side = (i & 1) == 0 ? -1f : 1f;
+                var cx = (strut & 1) == 0 ? -corner : corner;
+                var cz = (strut & 2) == 0 ? -corner : corner;
+                // Each leg runs from the fold on the page up to one edge of the V under the plinth.
+                var foot = new Vector3(cx, 0.0003f, cz);
+                var head = new Vector3(cx + side * StrutSpread, top, cz);
+                var along = head - foot;
+                var length = along.magnitude;
+                leg.localPosition = (foot + head) * 0.5f;
+                leg.localRotation = Quaternion.FromToRotation(Vector3.up, along / Mathf.Max(1e-5f, length));
+                leg.localScale = new Vector3(StrutThickness, length, StrutWidth);
+            }
         }
 
         private static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
@@ -318,11 +433,13 @@ namespace Worldsmith.World
             {
                 if (build != _buildId) yield break;
                 t += Mathf.Min(Time.deltaTime, CoreMotion.MaxDeltaTime);
+                SetLift(Clamp01(t / duration));
                 for (int i = 0; i < pieces.Count; i++)
                     SetFold(pieces[i], Clamp01((t - CoreMotion.StaggerDelay(i, CoreMotion.BuildingStagger)) / duration));
                 yield return null;
             }
             if (build != _buildId) yield break;
+            SetLift(1f);
             foreach (var p in pieces) SetFold(p, 1f);
         }
 
@@ -401,7 +518,7 @@ namespace Worldsmith.World
             var doorH = Mathf.Min(h * 0.5f, w * 0.62f);
             Slit(parent, new Vector3(w * 0.26f, doorH, 0.0012f), new Vector3(0f, doorH * 0.5f, -w * 0.5f - inset), FolioPalette.Ink, 0f);
 
-            var pane = w * 0.17f;
+            var pane = w * 0.24f;
             // The first row sits beside the door, the rest stack above it while they fit under the eaves.
             for (var r = 0; r < 4; r++)
             {
@@ -446,18 +563,20 @@ namespace Worldsmith.World
             return go.transform;
         }
 
+        /// <summary>Height in cells: half again the plain proportions, so the village reads from arm's length.</summary>
         private static float HeightFor(string kind)
         {
+            const float scale = 1.5f;
             switch (kind)
             {
-                case "tower": return 3.2f;
-                case "temple": return 2.2f;
-                case "monument": return 2.6f;
-                case "well": return 0.5f;
-                case "farm": return 0.3f;
+                case "tower": return 3.2f * scale;
+                case "temple": return 2.2f * scale;
+                case "monument": return 2.6f * scale;
+                case "well": return 0.5f * scale;
+                case "farm": return 0.3f * scale;
                 case "bridge":
-                case "dock": return 0.25f;
-                default: return 1.1f;
+                case "dock": return 0.25f * scale;
+                default: return 1.1f * scale;
             }
         }
 

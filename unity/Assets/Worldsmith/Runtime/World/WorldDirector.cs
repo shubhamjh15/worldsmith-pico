@@ -6,6 +6,7 @@ using Worldsmith.Core;
 using Worldsmith.Core.Flow;
 using Worldsmith.Core.Room;
 using Worldsmith.Net;
+using ModelText = Worldsmith.Core.Text.ModelText;
 
 namespace Worldsmith.World
 {
@@ -26,6 +27,8 @@ namespace Worldsmith.World
         public float hoursPerSecond = 0.5f;
         [Tooltip("Real seconds between village turns.")]
         public float tickIntervalSeconds = 6f;
+        [Tooltip("Log every village turn that falls back offline. Always on in the editor; off on device so a dead network does not spam the log.")]
+        public bool verboseLog = false;
 
         public event Action<WorldSpec> WorldReady;
         public event Action<string> Status;
@@ -54,9 +57,25 @@ namespace Worldsmith.World
         public VillagerView FindVillager(string id) => _villagers.Find(v => v != null && v.State.Plan.id == id);
         /// <summary>Set false to freeze the clock, e.g. while the player reads the chronicle.</summary>
         public bool Running { get; set; } = true;
-        /// <summary>Set while the app is paused (headset off, system menu): no clock, no village turns.</summary>
-        public bool Paused { get; set; }
+        /// <summary>
+        /// Set while the app is paused or loses focus (headset off, system menu): no clock, no village turns,
+        /// and a village turn still waiting on the relay is dropped. A world being written is left to finish.
+        /// </summary>
+        public bool Paused
+        {
+            get => _paused;
+            set
+            {
+                if (_paused == value) return;
+                _paused = value;
+                if (value) _relay?.CancelTicks();
+            }
+        }
 
+        /// <summary>The relay is configured and not resting: the quill can ask for a new world.</summary>
+        public bool RelayAvailable => Relay.IsAvailable;
+
+        private bool _paused;
         private readonly List<VillagerView> _villagers = new List<VillagerView>();
         private readonly OfflineVillageBrain _offline = new OfflineVillageBrain();
         private RelayClient _relay;
@@ -114,6 +133,9 @@ namespace Worldsmith.World
             _tickInFlight = false;
             _relay?.Cancel();
         }
+
+        // A disabled director must not leave the creation moment or a relay request running.
+        private void OnDisable() => StopWork();
 
         private void OnDestroy()
         {
@@ -179,6 +201,13 @@ namespace Worldsmith.World
             _nextTick = Mathf.Min(_nextTick, Time.time + 0.5f);
         }
 
+        /// <summary>A deed that happened at a place on the island, so the villagers can name where it landed.</summary>
+        public void PlayerAction(string description, Cell at)
+        {
+            Simulation?.RecordPlayerAction(description, at);
+            _nextTick = Mathf.Min(_nextTick, Time.time + 0.5f);
+        }
+
         private IEnumerator FromSeed(string seed, WorldSpec fallback)
         {
             if (!Relay.IsAvailable)
@@ -236,20 +265,15 @@ namespace Worldsmith.World
             var sequence = new CreationSequence(string.IsNullOrEmpty(seed) ? world.title : seed, world);
             yield return island.Build(world, sequence);
 
-            for (int i = 0; i < sim.Villagers.Count; i++)
-            {
-                // A wash from the world's palette, never the ink entry: dark villagers vanish on the island.
-                var colour = FolioPalette.VillagerTint(world.palette, i);
-                var view = VillagerView.Create(sim.Villagers[i], island, colour);
-                view.SetStandUp(0f);
-                _villagers.Add(view);
-            }
-
             // Ink to island: sample the timeline every frame so the moment plays the same in every take.
+            // Villagers are made one a frame while the island folds up (each costs meshes and a collider),
+            // long before the timeline stands the first one up, so the moment's timing is unchanged.
             float t = 0f;
             bool waved = false;
+            var spawned = 0;
             while (t <= sequence.Duration)
             {
+                if (spawned < sim.Villagers.Count) { Spawn(sim, world, spawned); spawned++; }
                 island.ApplyCreation(sequence, t);
                 for (int i = 0; i < _villagers.Count; i++) _villagers[i].SetStandUp(sequence.Villager(i, t));
                 if (!waved && t >= sequence.VillagersEnd && _villagers.Count > 0) { _villagers[0].Wave(); waved = true; }
@@ -257,6 +281,7 @@ namespace Worldsmith.World
                 yield return null;
                 t += Mathf.Min(Time.deltaTime, Worldsmith.Core.Design.Motion.MaxDeltaTime);
             }
+            while (spawned < sim.Villagers.Count) { Spawn(sim, world, spawned); spawned++; } // a very short timeline
             island.ApplyCreation(sequence, sequence.Duration);
             foreach (var v in _villagers) v.SetStandUp(1f);
             CreationProgress?.Invoke(sequence, sequence.Duration);
@@ -270,6 +295,15 @@ namespace Worldsmith.World
             WorldReady?.Invoke(world);
             CreationFinished?.Invoke();
             _nextTick = Time.time;
+        }
+
+        private void Spawn(VillageSimulation sim, WorldSpec world, int i)
+        {
+            // A wash from the world's palette, never the ink entry: dark villagers vanish on the island.
+            var colour = FolioPalette.VillagerTint(world.palette, i);
+            var view = VillagerView.Create(sim.Villagers[i], island, colour);
+            view.SetStandUp(0f);
+            _villagers.Add(view);
         }
 
         private void OnEvent(WorldEvent e)
@@ -305,7 +339,7 @@ namespace Worldsmith.World
             {
                 string error = null;
                 yield return Relay.Tick(sim, recent, r => response = r, e => error = e);
-                if (response == null) Debug.Log($"[Worldsmith] Village turn fell back offline: {error}");
+                if (response == null && (verboseLog || Application.isEditor)) Debug.Log($"[Worldsmith] Village turn fell back offline: {error}");
                 if (sim != Simulation) { _tickInFlight = false; yield break; } // the world changed while we waited
             }
 

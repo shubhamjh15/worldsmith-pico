@@ -94,18 +94,75 @@ namespace Worldsmith.World
             return mesh;
         }
 
-        private static Mesh _pine, _stone, _plinth;
+        private static Mesh _pine, _stone, _plinth, _ring;
         private static readonly Dictionary<int, Mesh> _contours = new Dictionary<int, Mesh>();
+        private static readonly Dictionary<string, Mesh> _outlines = new Dictionary<string, Mesh>();
+        // Each world cuts a few coastlines; past this many cached meshes the cache starts over, so a long
+        // session of new worlds never piles meshes up. IslandBuilder.Clear also empties it.
+        private const int MaxCachedContours = 24;
 
         /// <summary>
         /// A layer of the island as a cut sheet of paper: a rounded square (a superellipse, so the corner
         /// cells of the village grid still sit on land) with a hand-cut wobble along its coast.
         /// Unit footprint (x and z from about -0.53 to 0.53) and unit height (y from -0.5 to 0.5), so it
         /// scales exactly like the cube it replaces. The same key always returns the same coastline.
+        /// Cached until ClearContours: a mesh from here may be destroyed when the island is cleared, so
+        /// callers that keep one should check it for null and ask again.
         /// </summary>
         public static Mesh Contour(int key, float wobble)
         {
             if (_contours.TryGetValue(key, out var cached) && cached != null) return cached;
+            if (_contours.Count >= MaxCachedContours) ClearContours();
+            var mesh = Slab(Coast(key, wobble), -0.5f, 0.5f);
+            mesh.name = "Paper contour " + key;
+            _contours[key] = mesh;
+            return mesh;
+        }
+
+        /// <summary>
+        /// The coastline of Contour(key, wobble) as a flat band of ink: the area between the coast and the
+        /// same coast scaled by <paramref name="inner"/> (0..1) about its centre. Same unit footprint and
+        /// height as Contour, so the two line up at the same scale. Cached and cleared with the contours.
+        /// </summary>
+        public static Mesh ContourOutline(int key, float wobble, float inner)
+        {
+            inner = Mathf.Clamp(inner, 0f, 0.995f);
+            var id = key + ":" + Mathf.RoundToInt(wobble * 10000f) + ":" + Mathf.RoundToInt(inner * 10000f);
+            if (_outlines.TryGetValue(id, out var cached) && cached != null) return cached;
+            if (_outlines.Count >= MaxCachedContours) ClearContours();
+            var mesh = Annulus(Coast(key, wobble), inner, -0.5f, 0.5f);
+            mesh.name = "Paper coast outline " + key;
+            _outlines[id] = mesh;
+            return mesh;
+        }
+
+        /// <summary>Destroys every cached coastline (Contour and ContourOutline). Called when the island is cleared.</summary>
+        public static void ClearContours()
+        {
+            foreach (var m in _contours.Values) if (m != null) Object.Destroy(m);
+            foreach (var m in _outlines.Values) if (m != null) Object.Destroy(m);
+            _contours.Clear();
+            _outlines.Clear();
+        }
+
+        /// <summary>
+        /// A thin flat ring, 1 unit across (outer radius 0.5, inner radius 0.36) and 1 unit tall (y from
+        /// -0.5 to 0.5): an ink circle drawn on whatever it lies on, e.g. the pointer reticle.
+        /// </summary>
+        public static Mesh Ring
+        {
+            get
+            {
+                if (_ring != null) return _ring;
+                _ring = Annulus(Circle(Vector2.zero, 0.5f, 32), 0.72f, -0.5f, 0.5f);
+                _ring.name = "Ink ring";
+                return _ring;
+            }
+        }
+
+        /// <summary>The ring of a coastline: a superellipse with a few low-frequency waves cut into it.</summary>
+        private static Vector2[] Coast(int key, float wobble)
+        {
             const int segments = 72;
             const float half = 0.53f, power = 6f;
             var rng = new System.Random(key);
@@ -121,10 +178,7 @@ namespace Worldsmith.World
                 r *= 1f + wobble * (0.55f * Mathf.Sin(3f * a + p1) + 0.3f * Mathf.Sin(5f * a + p2) + 0.15f * Mathf.Sin(9f * a + p3));
                 ring[i] = new Vector2(c * r, sn * r);
             }
-            var mesh = Slab(ring, -0.5f, 0.5f);
-            mesh.name = "Paper contour " + key;
-            _contours[key] = mesh;
-            return mesh;
+            return ring;
         }
 
         /// <summary>A low hexagonal paper disc, 1 unit across and 1 unit tall, resting on y = 0: stepping stones and rocks.</summary>
@@ -166,7 +220,9 @@ namespace Worldsmith.World
             get
             {
                 if (_plinth != null) return _plinth;
-                _plinth = Contour(0x504c4e, 0.01f);
+                // Built outside the contour cache, so clearing the island's coastlines never takes it.
+                _plinth = Slab(Coast(0x504c4e, 0.01f), -0.5f, 0.5f);
+                _plinth.name = "Paper plinth";
                 return _plinth;
             }
         }
@@ -276,6 +332,65 @@ namespace Worldsmith.World
                     // The ring runs counter-clockwise seen from above (+y); Unity wants clockwise front faces.
                     if (side == 0) { t.Add(start); t.Add(b); t.Add(a); }
                     else { t.Add(start); t.Add(a); t.Add(b); }
+                }
+            }
+
+            for (var i = 0; i < count; i++)
+            {
+                var a = ring[i];
+                var b = ring[(i + 1) % count];
+                var edge = b - a;
+                var normal = new Vector3(edge.y, 0f, -edge.x).normalized;
+                var start = v.Count;
+                v.Add(new Vector3(a.x, y1, a.y)); v.Add(new Vector3(b.x, y1, b.y));
+                v.Add(new Vector3(b.x, y0, b.y)); v.Add(new Vector3(a.x, y0, a.y));
+                for (var k = 0; k < 4; k++) n.Add(normal);
+                t.Add(start); t.Add(start + 1); t.Add(start + 2);
+                t.Add(start); t.Add(start + 2); t.Add(start + 3);
+            }
+
+            var mesh = new Mesh();
+            mesh.SetVertices(v);
+            mesh.SetNormals(n);
+            mesh.SetTriangles(t, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>
+        /// A flat band between a star-shaped ring (XZ) and the same ring scaled by <paramref name="inner"/>
+        /// about its centre, between two heights: top and bottom faces and the outer edge, no inner wall
+        /// (it is only ever seen from above, lying flat).
+        /// </summary>
+        private static Mesh Annulus(IList<Vector2> ring, float inner, float y0, float y1)
+        {
+            var v = new List<Vector3>();
+            var n = new List<Vector3>();
+            var t = new List<int>();
+            int count = ring.Count;
+            var centre = Vector2.zero;
+            for (var i = 0; i < count; i++) centre += ring[i];
+            centre /= count;
+
+            for (var side = 0; side < 2; side++)
+            {
+                var y = side == 0 ? y1 : y0;
+                var normal = side == 0 ? Vector3.up : Vector3.down;
+                var start = v.Count;
+                for (var i = 0; i < count; i++)
+                {
+                    var o = ring[i];
+                    var p = centre + (o - centre) * inner;
+                    v.Add(new Vector3(o.x, y, o.y)); n.Add(normal);
+                    v.Add(new Vector3(p.x, y, p.y)); n.Add(normal);
+                }
+                for (var i = 0; i < count; i++)
+                {
+                    int j = (i + 1) % count;
+                    int oi = start + i * 2, ii = oi + 1, oj = start + j * 2, ij = oj + 1;
+                    // As in Slab: clockwise seen from above for the top, the other way for the bottom.
+                    if (side == 0) { t.Add(ii); t.Add(oj); t.Add(oi); t.Add(ii); t.Add(ij); t.Add(oj); }
+                    else { t.Add(ii); t.Add(oi); t.Add(oj); t.Add(ii); t.Add(oj); t.Add(ij); }
                 }
             }
 

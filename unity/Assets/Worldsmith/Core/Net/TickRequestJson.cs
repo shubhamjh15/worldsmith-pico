@@ -3,6 +3,9 @@
 // so this writes the JSON by hand. Pure C#, unit tested.
 // Two optional fields ride along when there is something to say: "faith" (Faith.Summary(): the village's
 // stance toward the giant and its tenets) and "recent" (up to six recent chronicle lines, oldest first).
+// Each villager also carries their live state: "cell", "thought", "progress" (0..1 toward their current goal,
+// which is sent as "goal") and, when a whisper has set them a task, "agenda" (VillageSimulation.AgendaText).
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -43,13 +46,28 @@ namespace Worldsmith.Core.Net
             for (int i = 0; i < w.villagers.Count; i++)
             {
                 var v = w.villagers[i];
+                var state = sim.Find(v.id);
                 if (i > 0) sb.Append(',');
                 sb.Append("{\"id\":").Append(Quote(v.id))
                   .Append(",\"name\":").Append(Quote(v.name))
                   .Append(",\"role\":").Append(Quote(v.role))
                   .Append(",\"personality\":").Append(Quote(v.personality))
-                  .Append(",\"goal\":").Append(Quote(v.goal))
-                  .Append(",\"home\":").Append(Quote(v.home)).Append('}');
+                  .Append(",\"goal\":").Append(Quote(VillageText.Clip(state?.Goal ?? v.goal, MaxText)))
+                  .Append(",\"home\":").Append(Quote(v.home));
+                if (state != null)
+                {
+                    // Live state, all optional on the relay: where they stand, their last thought, how far along
+                    // their goal is (0..1) and what a whisper has set them to do this turn.
+                    if (state.Cell.InBounds)
+                        sb.Append(",\"cell\":{\"x\":").Append(state.Cell.x.ToString(CultureInfo.InvariantCulture))
+                          .Append(",\"y\":").Append(state.Cell.y.ToString(CultureInfo.InvariantCulture)).Append('}');
+                    if (!string.IsNullOrWhiteSpace(state.Thought))
+                        sb.Append(",\"thought\":").Append(Quote(VillageText.Clip(state.Thought.Trim(), MaxText)));
+                    sb.Append(",\"progress\":").Append(Math.Max(0f, Math.Min(1f, state.Progress)).ToString("0.##", CultureInfo.InvariantCulture));
+                    var agenda = sim.AgendaText(state);
+                    if (!string.IsNullOrWhiteSpace(agenda)) sb.Append(",\"agenda\":").Append(Quote(VillageText.Clip(agenda, MaxText)));
+                }
+                sb.Append('}');
             }
             sb.Append("]},");
             sb.Append("\"day\":").Append(sim.Day.ToString(CultureInfo.InvariantCulture)).Append(',');

@@ -8,6 +8,9 @@ namespace Worldsmith.World
     /// turned into dynamic TextMeshPro SDF assets on first use, so no editor step is needed:
     /// Fraunces for the voice of the book (titles, the chronicle, speech) and Hanken Grotesk for
     /// small labels. Falls back to TextMeshPro's default font if a file is missing.
+    /// Each font's atlas is prewarmed with printable ASCII and the book's punctuation when it is built, so
+    /// the first chronicle line or caption never stalls a frame rendering glyphs; call Prewarm at boot to
+    /// build both fonts before the first frame is shown.
     /// </summary>
     public static class FolioType
     {
@@ -35,6 +38,30 @@ namespace Worldsmith.World
             return t;
         }
 
+        /// <summary>The glyphs every page uses: printable ASCII and the typographer's punctuation.</summary>
+        public static readonly string PrewarmCharacters = BuildPrewarm();
+
+        private static bool _prewarmed;
+
+        /// <summary>Builds both fonts and fills their atlases with PrewarmCharacters. Safe to call more than once.</summary>
+        public static void Prewarm()
+        {
+            if (_prewarmed) return;
+            _prewarmed = true;
+            // Reading the properties builds the assets, which prewarms them (see Load).
+            var display = Display;
+            var label = Label;
+            if (display == null && label == null) Debug.Log("[Worldsmith] No Folio fonts to prewarm; using the default font.");
+        }
+
+        private static string BuildPrewarm()
+        {
+            var sb = new System.Text.StringBuilder(128);
+            for (var c = 32; c <= 126; c++) sb.Append((char)c);
+            sb.Append("\u2018\u2019\u201C\u201D\u2026\u00B7\u2014\u2013");
+            return sb.ToString();
+        }
+
         private static TMP_FontAsset Load(string path)
         {
             var font = Resources.Load<Font>(path);
@@ -49,7 +76,12 @@ namespace Worldsmith.World
                 // any AI-written chronicle still renders.
                 var asset = TMP_FontAsset.CreateFontAsset(font, 90, 9, UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA, 1024, 1024,
                                                           AtlasPopulationMode.Dynamic, enableMultiAtlasSupport: true);
-                if (asset != null) asset.name = font.name;
+                if (asset != null)
+                {
+                    asset.name = font.name;
+                    // Render the common glyphs now, at load, rather than one by one mid-scene.
+                    asset.TryAddCharacters(PrewarmCharacters);
+                }
                 return asset;
             }
             catch (System.Exception e)

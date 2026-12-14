@@ -3,6 +3,7 @@ using TMPro;
 using UnityEngine;
 using Worldsmith.Core.Chronicle;
 using Motion = Worldsmith.Core.Design.Motion;
+using CubicBezier = Worldsmith.Core.Design.CubicBezier;
 using Worldsmith.Core.Flow;
 using Worldsmith.Core.Interaction;
 using Worldsmith.Input;
@@ -13,18 +14,28 @@ namespace Worldsmith.Book
     /// <summary>
     /// The open atlas on the table. Left page: the seed written in ink during creation, prompts and errors
     /// on the blank page, and the chronicle when reading, with a footer for the title, notes and the day.
-    /// Right page: the ink that bleeds into a coastline while the director thinks, and the seed cards. The
-    /// island itself rises from the right page and fits inside it, so the left page's text is never covered.
-    /// Beside the book stand an ink pot and the red quill (pinch to write); a ribbon bookmark comes out of
-    /// the left page ("New page"), so the book can always be reached even while a world covers the right page.
+    /// Right page: ink that bleeds out into the world's own coastline while the director thinks and the
+    /// island forms, then dries to a thin outline on the page beneath the risen island, and the seed cards,
+    /// fanned in an arc above the page. The island itself rises from the right page and fits inside it, so
+    /// the left page's text is never covered. Beside the book stand an ink pot and the red quill (pinch to
+    /// write); two ribbon bookmarks come out of the left page, "New page" and "Chronicle", so the book can
+    /// always be reached even while a world covers the right page. Turning a chronicle page swings a paper
+    /// leaf over the spine. A soft contact shadow under the book sets it down on the table.
     /// Built from primitives so it works before art lands; art can replace the meshes without code changes.
     /// </summary>
     public sealed class BookView : MonoBehaviour
     {
         /// <summary>HandTargetable id of the ribbon bookmark (kind Book). A pinch on it can be routed to a new world.</summary>
         public const string NewPageId = "new-page";
+        /// <summary>HandTargetable id of the "Chronicle" ribbon bookmark (kind Book): a pinch opens or closes the chronicle.</summary>
+        public const string ChronicleId = "chronicle";
         /// <summary>HandTargetable id of the pages and the cover (kind Book).</summary>
         public const string AtlasId = "atlas";
+        /// <summary>How long a chronicle page takes to turn, in seconds.</summary>
+        public const float PageTurnSeconds = 0.55f;
+
+        /// <summary>A chronicle page has started to turn (the leaf lifts). Hook a page sound here if the caller doesn't play one.</summary>
+        public event System.Action PageTurned;
         /// <summary>How long a note from ShowNote stays in the footer before it fades.</summary>
         public const float NoteSeconds = 6f;
 
@@ -36,7 +47,8 @@ namespace Worldsmith.Book
 
         // Type sizes (TextMeshPro world units: 0.1 = a 10 mm em). Body copy is book-sized at arm's length.
         private const float BodySize = 0.29f;
-        private const float FooterSize = 0.2f;
+        private const float FooterSize = 0.17f;
+        private const float HelpSize = 0.15f;
         private const float DaySize = 0.15f;
         private const float PageTop = 0.02f;   // the pages are 2 cm blocks
         private const float TextLift = 0.001f; // text floats a hair above the paper
@@ -47,9 +59,37 @@ namespace Worldsmith.Book
         private TextMeshPro _left;
         private TextMeshPro _leftFooter;
         private TextMeshPro _note;
+        private TextMeshPro _noteRight;
+        private TextMeshPro _help;
         private TextMeshPro _day;
+        private Collider _rightPageHit;
+        private bool _living;
+
+        /// <summary>True while a world stands on the right page (see SetLiving).</summary>
+        public bool IsLiving => _living;
         private Vector2 _leftSize;
-        private Transform _ink;
+        private Transform _ink;          // the wash of ink, the island's coastline filled in
+        private Transform _inkLine;      // the same coastline as a 4 mm outline, left on the page under the island
+        private MeshFilter _inkFilter, _inkLineFilter;
+        private Renderer _inkRenderer, _inkLineRenderer;
+        private int _inkKey;
+        private bool _inkKeyed;          // _inkKey names a coastline (otherwise the ink is a plain blot)
+        private float _inkSize, _inkFill, _inkLine01; // targets: footprint 0..1 of the island, fill and outline opacity 0..1
+        private Color _inkTint, _inkTintTarget;
+        private float _inkFillSet = -1f, _inkLineSet = -1f;
+        private bool _inkMeshKeyed;      // the meshes on the two ink renderers are this coastline's
+        private int _inkMeshKey;
+        private float _inkMeshInner;
+        private Transform _shadow;
+        private float _shadowOpenSet = -1f;
+        private Color _inkTintSet;
+        private float _inkScaleSet = -1f, _inkLineScaleSet = -1f;
+        private IslandBuilder _island;
+        private Transform _leafPivot;
+        private float _turn = -1f;       // seconds into a page turn, or < 0 when no page is turning
+        private bool _turnBack;
+        private bool _turnSwapped;
+        private int _turnTo;
         private Transform _cover;
         private Transform _feather;
         private Quaternion _featherRest;
@@ -69,7 +109,12 @@ namespace Worldsmith.Book
 
         private Material Paper => paperMaterial != null ? paperMaterial : FolioMaterials.Paper;
 
-        private void Awake() => Build();
+        private void Awake()
+        {
+            // Both typefaces and their common glyphs, before the first page is shown.
+            FolioType.Prewarm();
+            Build();
+        }
 
         private void Build()
         {
@@ -79,8 +124,11 @@ namespace Worldsmith.Book
             var left = MakeSlab("Left page", spine, new Vector3(-pageWidth * 0.5f, PageTop * 0.5f, 0f), new Vector3(pageWidth, PageTop, pageDepth), FolioPalette.Paper);
             var right = MakeSlab("Right page", spine, new Vector3(pageWidth * 0.5f, PageTop * 0.5f, 0f), new Vector3(pageWidth, PageTop, pageDepth), FolioPalette.Paper);
             // Both pages are the atlas: once a world stands on the right page, the left one still answers.
+            // While a world is living the right page's target is switched off (SetLiving), so taps aimed
+            // at the island never land on the page beneath it.
             BookTarget(left.gameObject, AtlasId, "the atlas");
             BookTarget(right.gameObject, AtlasId, "the atlas");
+            _rightPageHit = right.GetComponent<Collider>();
 
             _cover = MakeSlab("Cover", spine, Vector3.zero, new Vector3(pageWidth, 0.012f, pageDepth), FolioPalette.Ink);
             _cover.GetComponent<Collider>().enabled = true;
@@ -89,7 +137,10 @@ namespace Worldsmith.Book
             BookTarget(_cover.gameObject, AtlasId, "the atlas");
 
             BuildQuill(spine);
-            BuildBookmark(spine);
+            BuildBookmark(spine, -pageWidth * 0.9f, NewPageId, "a new page", "New page", Color.Lerp(FolioPalette.Accent, FolioPalette.Ink, 0.3f), -6f);
+            BuildBookmark(spine, -pageWidth * 0.6f, ChronicleId, "the chronicle", "Chronicle", Color.Lerp(FolioPalette.Ok, FolioPalette.Ink, 0.35f), 5f);
+            BuildContactShadow(spine);
+            BuildLeaf(spine);
 
             // Left page: body text above, a footer row (title or page count, and the day) along the front edge.
             var textWidth = pageWidth * 0.82f;
@@ -112,22 +163,31 @@ namespace Worldsmith.Book
             _day.color = FolioPalette.InkDim;
             _day.alignment = TextAlignmentOptions.BottomRight;
 
-            _note = MakeText("Note", spine, new Vector3(-pageWidth * 0.5f, PageTop + TextLift, footerZ), new Vector2(textWidth, 0.06f), FooterSize);
-            _note.color = Color.Lerp(FolioPalette.Accent, FolioPalette.Ink, 0.35f);
-            _note.fontStyle = FontStyles.Italic;
-            _note.alignment = TextAlignmentOptions.BottomLeft;
-            _note.alpha = 0f;
+            // Gesture help sits on its own line above the footer, so the footer stays a short title or page count.
+            _help = MakeText("Help", spine, new Vector3(-pageWidth * 0.5f, PageTop + TextLift, footerZ + 0.034f), new Vector2(textWidth, 0.03f), HelpSize);
+            _help.color = FolioPalette.InkDim;
+            _help.fontStyle = FontStyles.Italic;
+            _help.alignment = TextAlignmentOptions.BottomLeft;
+            _help.textWrappingMode = TextWrappingModes.NoWrap;
 
-            // The ink that bleeds into a coastline: a round blot lying just on the right page, under the island.
-            var ink = new GameObject("Ink");
-            ink.transform.SetParent(spine, false);
-            ink.transform.localPosition = new Vector3(pageWidth * 0.5f, PageTop + 0.0003f, 0f);
-            ink.AddComponent<MeshFilter>().sharedMesh = PaperMeshes.Blot;
-            var r = ink.AddComponent<MeshRenderer>();
-            r.sharedMaterial = inkMaterial != null ? inkMaterial : Paper;
-            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            Tint(r, FolioPalette.Ink);
-            _ink = ink.transform;
+            // A note shows on both pages' footers, so it's seen whichever page the player is looking at.
+            _note = MakeText("Note", spine, new Vector3(-pageWidth * 0.5f, PageTop + TextLift, footerZ), new Vector2(textWidth, 0.06f), FooterSize);
+            _noteRight = MakeText("Note (right page)", spine, new Vector3(pageWidth * 0.5f, PageTop + TextLift, footerZ), new Vector2(textWidth, 0.06f), FooterSize);
+            foreach (var note in new[] { _note, _noteRight })
+            {
+                note.color = Color.Lerp(FolioPalette.Accent, FolioPalette.Ink, 0.35f);
+                note.fontStyle = FontStyles.Italic;
+                note.alignment = TextAlignmentOptions.BottomLeft;
+                note.alpha = 0f;
+            }
+
+            // The ink that bleeds into a coastline, lying just on the right page under the island: a wash
+            // that grows to the island's own coast, and the outline it dries to. See-through paper, so the
+            // ink is a wash rather than a black cut-out (see FolioMaterials.SeeThrough).
+            var wash = FolioMaterials.SeeThrough != null ? FolioMaterials.SeeThrough : (inkMaterial != null ? inkMaterial : Paper);
+            _ink = MakeInk("Ink", spine, wash, PageTop + 0.0003f, out _inkFilter, out _inkRenderer);
+            _inkLine = MakeInk("Ink outline", spine, wash, PageTop + 0.00045f, out _inkLineFilter, out _inkLineRenderer);
+            _inkTint = _inkTintTarget = InkTint(FolioPalette.Glow);
             SetInk(0f);
 
             IslandAnchor = new GameObject("Island anchor").transform;
@@ -135,6 +195,67 @@ namespace Worldsmith.Book
             IslandAnchor.localPosition = new Vector3(pageWidth * 0.5f, PageTop, 0f);
 
             ShowClosed();
+        }
+
+        private Transform MakeInk(string name, Transform spine, Material material, float y, out MeshFilter filter, out Renderer renderer)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(spine, false);
+            go.transform.localPosition = new Vector3(pageWidth * 0.5f, y, 0f);
+            filter = go.AddComponent<MeshFilter>();
+            filter.sharedMesh = PaperMeshes.Blot;
+            var r = go.AddComponent<MeshRenderer>();
+            if (material != null) r.sharedMaterial = material;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; // see-through: no shadow pass
+            r.receiveShadows = false;
+            renderer = r;
+            go.SetActive(false);
+            return go.transform;
+        }
+
+        /// <summary>
+        /// A soft contact shadow under the whole book: a few stacked, slightly smaller rounded washes of ink,
+        /// each faint, so the darkness falls off toward the edge like a real shadow on a table, about 0.35 at
+        /// the middle. Lies just under the open cover, 1.1 times the book's footprint; casts nothing.
+        /// </summary>
+        private void BuildContactShadow(Transform spine)
+        {
+            var material = FolioMaterials.SeeThrough;
+            if (material == null) return;
+            const int layers = 5;
+            const float perLayer = 0.083f; // 1 - (1 - 0.083)^5 = 0.35 where all five overlap
+            var width = pageWidth * 2.08f * 1.1f;
+            var depth = pageDepth * 1.05f * 1.1f;
+            var mesh = PaperMeshes.Plinth; // a rounded square of unit footprint (about 1.06 across)
+            _shadow = new GameObject("Contact shadow").transform;
+            _shadow.SetParent(spine, false);
+            for (var i = 0; i < layers; i++)
+            {
+                var k = Mathf.Lerp(1f, 0.84f, i / (float)(layers - 1));
+                var go = new GameObject("Shadow layer");
+                go.transform.SetParent(_shadow, false);
+                go.transform.localScale = new Vector3(width * k / 1.06f, 0.0001f, depth * (1f - (1f - k) * 1.6f) / 1.06f);
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var r = go.AddComponent<MeshRenderer>();
+                r.sharedMaterial = material;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+                var c = FolioPalette.Ink;
+                c.a = perLayer;
+                Tint(r, c);
+            }
+        }
+
+        /// <summary>The leaf that swings over the spine when a chronicle page turns; hidden at rest.</summary>
+        private void BuildLeaf(Transform spine)
+        {
+            _leafPivot = new GameObject("Page leaf").transform;
+            _leafPivot.SetParent(spine, false);
+            _leafPivot.localPosition = new Vector3(0f, PageTop + 0.0004f, 0f);
+            // Just under the text when it lies flat, so a lifting leaf never hides a line it rests on.
+            Piece("Leaf", _leafPivot, PaperMeshes.Box, new Vector3(-pageWidth * 0.49f, 0f, 0f), Quaternion.identity,
+                  new Vector3(pageWidth * 0.98f, 0.0006f, pageDepth * 0.97f), FolioPalette.Paper, shadows: false);
+            _leafPivot.gameObject.SetActive(false);
         }
 
         /// <summary>
@@ -172,27 +293,26 @@ namespace Worldsmith.Book
 
         /// <summary>
         /// A ribbon bookmark tucked into the left page, coming out of its front edge and lying on the table
-        /// with a small paper tag that says "New page". It is a Book target (id NewPageId) outside the island,
-        /// so the book's gestures stay reachable while a world covers the right page.
+        /// with a small paper tag that names it ("New page", "Chronicle"). Each is a Book target outside the
+        /// island, so the book's gestures stay reachable while a world covers the right page.
         /// </summary>
-        private void BuildBookmark(Transform spine)
+        private void BuildBookmark(Transform spine, float x, string id, string displayName, string tag, Color ribbon, float yawDegrees)
         {
-            var root = new GameObject("Bookmark").transform;
+            var root = new GameObject("Bookmark " + tag).transform;
             root.SetParent(spine, false);
-            root.localPosition = new Vector3(-pageWidth * 0.84f, 0f, -pageDepth * 0.5f);
+            root.localPosition = new Vector3(x, 0f, -pageDepth * 0.5f);
             var hit = root.gameObject.AddComponent<BoxCollider>();
             hit.center = new Vector3(0f, 0.012f, -0.05f);
-            hit.size = new Vector3(0.1f, 0.03f, 0.1f);
-            BookTarget(root.gameObject, NewPageId, "a new page");
+            hit.size = new Vector3(0.09f, 0.03f, 0.1f);
+            BookTarget(root.gameObject, id, displayName);
 
-            var ribbon = Color.Lerp(FolioPalette.Accent, FolioPalette.Ink, 0.3f);
             // Down the front edge of the page block, then along the table.
             Piece("Ribbon edge", root, PaperMeshes.Box, new Vector3(0f, PageTop * 0.5f + 0.0005f, -0.0008f), Quaternion.identity,
                   new Vector3(0.016f, PageTop - 0.001f, 0.0012f), ribbon, shadows: false);
             Piece("Ribbon", root, PaperMeshes.Box, new Vector3(0f, 0.0006f, -0.026f), Quaternion.identity,
                   new Vector3(0.016f, 0.0012f, 0.052f), ribbon, shadows: false);
 
-            var yaw = Quaternion.Euler(0f, -6f, 0f);
+            var yaw = Quaternion.Euler(0f, yawDegrees, 0f);
             var tagAt = new Vector3(0.004f, 0.0014f, -0.068f);
             Piece("Tag", root, PaperMeshes.Box, tagAt, yaw, new Vector3(0.085f, 0.0016f, 0.036f), FolioPalette.Paper, shadows: false);
             var label = MakeText("Tag label", root, tagAt + new Vector3(0f, 0.0011f, 0f), new Vector2(0.08f, 0.032f), 0.13f);
@@ -200,7 +320,7 @@ namespace Worldsmith.Book
             label.alignment = TextAlignmentOptions.Center;
             label.fontStyle = FontStyles.Italic;
             label.textWrappingMode = TextWrappingModes.NoWrap;
-            label.text = "New page";
+            label.text = tag;
         }
 
         // ---- states -------------------------------------------------------------------------------
@@ -210,8 +330,24 @@ namespace Worldsmith.Book
             _openTarget = 0f;
             _left.text = "";
             _leftFooter.text = "";
+            _help.text = "";
             SetDay(0);
             ClearCards();
+            StopTurn();
+            SetLiving(false);
+            _inkKeyed = false;
+            SetInk(0f);
+        }
+
+        /// <summary>
+        /// True while a world stands on the right page: the right page stops being a target (taps aimed at
+        /// the island must land on the island), and the left page's atlas still answers. Called by the
+        /// Show* states; public so the app can force it.
+        /// </summary>
+        public void SetLiving(bool living)
+        {
+            _living = living;
+            if (_rightPageHit != null) _rightPageHit.enabled = !living;
         }
 
         public void ShowBlankPage(IList<string> seedCards, string error)
@@ -219,6 +355,7 @@ namespace Worldsmith.Book
             _openTarget = 1f;
             _isThinking = false;
             _pages = null;
+            _inkKeyed = false; // the last world's coast is gone with it
             SetInk(0f);
             SetDay(0);
             _left.fontStyle = FontStyles.Italic;
@@ -228,8 +365,11 @@ namespace Worldsmith.Book
                 : "This world wouldn't open. Pick a card to grow one that's ready.";
             _left.color = string.IsNullOrEmpty(error) ? FolioPalette.InkDim : FolioPalette.Accent;
             _leftFooter.text = "";
-            // Seed cards stand in a column over the right page, each its own card to read and pinch.
-            ShowCards(seedCards, IslandAnchor, new Vector3(0f, 0.06f, -0.03f), stack: true);
+            _help.text = "";
+            StopTurn();
+            SetLiving(false);
+            // Seed cards fan out in an arc just above the right page, each its own card to read and pinch.
+            FanCards(seedCards, IslandAnchor, new Vector3(0f, 0.02f + CardView.Size.y * 0.5f, -0.05f));
         }
 
         public void ShowThinking(string seed)
@@ -242,6 +382,11 @@ namespace Worldsmith.Book
             _left.text = seed;
             _left.maxVisibleCharacters = 0;
             _leftFooter.text = "The ink is finding its shape…";
+            _help.text = "";
+            StopTurn();
+            SetLiving(false);
+            // The ink takes the coastline this sentence will cut (the island keys its coast on the seed).
+            if (!string.IsNullOrEmpty(seed)) KeyInk(IslandDressing.StableHash(seed), FolioPalette.Glow);
         }
 
         /// <summary>Called every frame of the creation moment.</summary>
@@ -249,33 +394,83 @@ namespace Worldsmith.Book
         {
             _isThinking = false;
             _left.maxVisibleCharacters = sequence.LettersVisible(t);
-            SetInk(sequence.InkBleed(t));
-            _leftFooter.text = "";
+            if (!string.IsNullOrEmpty(_leftFooter.text)) _leftFooter.text = "";
+            // The ink bleeds out to the island's own coast, then, as the sheets fold up and the island
+            // lifts away, the wash dries back to a thin outline of that coast on the page beneath it.
+            var island = Island;
+            if (island != null && island.HasCoast) KeyInk(island.CoastKey, island.CoastWash);
+            var foldSpan = sequence.FoldUpEnd - sequence.InkBleedEnd;
+            var dry = foldSpan > 1e-4f ? Mathf.Clamp01((t - sequence.InkBleedEnd) / foldSpan) : (t >= sequence.InkBleedEnd ? 1f : 0f);
+            dry = CubicBezier.EaseInOut.Evaluate(dry);
+            _inkSize = sequence.InkBleed(t);
+            _inkFill = 1f - dry;
+            _inkLine01 = dry;
         }
 
         public void ShowLiving(string title)
         {
             _left.maxVisibleCharacters = 99999;
             _leftFooter.text = string.IsNullOrEmpty(title) ? "" : title;
+            _help.text = "Pinch the Chronicle ribbon to read what they wrote.";
             ClearCards();
+            StopTurn();
+            SetLiving(true);
+            DryInk();
         }
 
         public void ShowChronicle(ChronicleBook book)
         {
             _pages = book.Paginate();
             _page = Mathf.Max(0, _pages.Count - 1); // open on the newest page
+            StopTurn();
+            SetLiving(true); // the world still stands on the right page
             RenderPage();
         }
 
+        /// <summary>
+        /// Turns the chronicle by delta pages (negative turns back): a paper leaf swings over the spine over
+        /// PageTurnSeconds, easing in and out, and the text changes as it passes upright. Raises PageTurned.
+        /// </summary>
         public void NextChroniclePage(int delta)
         {
             if (_pages == null || _pages.Count == 0) return;
-            _page = Mathf.Clamp(_page + delta, 0, _pages.Count - 1);
-            RenderPage();
+            if (_turn >= 0f) FinishTurn(); // a second swipe mid-turn lands the first page at once
+            var to = Mathf.Clamp(_page + delta, 0, _pages.Count - 1);
+            if (to == _page) return;
+            _turnTo = to;
+            _turnBack = delta < 0;
+            _turnSwapped = false;
+            _turn = 0f;
+            if (_leafPivot != null)
+            {
+                _leafPivot.localRotation = Quaternion.Euler(0f, 0f, LeafAngle(0f));
+                _leafPivot.gameObject.SetActive(true);
+            }
+            PageTurned?.Invoke();
+        }
+
+        /// <summary>Rotation of the leaf about the spine at eased progress e: turning back lifts the left
+        /// page over to the right (0 to -180 degrees); turning forward brings the right one over to the left.</summary>
+        private float LeafAngle(float e) => _turnBack ? -180f * e : -180f * (1f - e);
+
+        private void FinishTurn()
+        {
+            if (_turn < 0f) return;
+            if (!_turnSwapped) { _page = _turnTo; _turnSwapped = true; RenderPage(); }
+            _turn = -1f;
+            if (_leafPivot != null) _leafPivot.gameObject.SetActive(false);
+        }
+
+        /// <summary>Drops a turn in progress without changing the page (the chronicle closed or the book changed state).</summary>
+        private void StopTurn()
+        {
+            _turn = -1f;
+            if (_leafPivot != null) _leafPivot.gameObject.SetActive(false);
         }
 
         public void CloseChronicle(string title)
         {
+            StopTurn();
             _pages = null;
             ShowLiving(title);
         }
@@ -289,6 +484,7 @@ namespace Worldsmith.Book
         {
             if (string.IsNullOrWhiteSpace(text)) { _noteUntil = 0f; return; }
             _note.text = text.Trim();
+            _noteRight.text = _note.text;
             _noteUntil = Time.time + NoteSeconds;
         }
 
@@ -327,7 +523,8 @@ namespace Worldsmith.Book
                 text = Join(lines, first);
             }
             _left.text = text;
-            _leftFooter.text = $"{_page + 1} of {_pages.Count}  ·  swipe to turn back, pinch to close";
+            _leftFooter.text = $"Page {_page + 1} of {_pages.Count}";
+            _help.text = _page > 0 ? "Swipe to turn back  ·  pinch the page to close" : "Pinch the page to close";
         }
 
         private static string Join(List<string> lines, int first)
@@ -354,6 +551,29 @@ namespace Worldsmith.Book
                     ? offset + new Vector3(0f, i * (CardView.Size.y + 0.012f), 0f)
                     : offset + new Vector3((i - (texts.Count - 1) * 0.5f) * (CardView.Size.x + 0.01f), 0f, 0f);
                 _cards.Add(CardView.Create(anchor, texts[i], pos, Motion.StaggerDelay(i, Motion.BuildingStagger), Paper));
+            }
+        }
+
+        /// <summary>
+        /// Lays cards out in a shallow arc facing the player: centred on <paramref name="centre"/> (in the
+        /// anchor's space), about 19 cm apart and never wider than 80 cm in all, each turned 8 degrees more
+        /// toward the middle than its neighbour and tipped back to face the player's eyes.
+        /// </summary>
+        public void FanCards(IList<string> texts, Transform anchor, Vector3 centre)
+        {
+            ClearCards();
+            if (texts == null || anchor == null || texts.Count == 0) return;
+            const float yawStep = 8f, tilt = 25f, maxWidth = 0.8f;
+            var n = texts.Count;
+            var spacing = n > 1 ? Mathf.Min(0.19f, (maxWidth - CardView.Size.x) / (n - 1)) : 0f;
+            var radius = spacing / Mathf.Sin(yawStep * Mathf.Deg2Rad); // the arc's centre is about where the player stands
+            for (int i = 0; i < n; i++)
+            {
+                var u = i - (n - 1) * 0.5f;
+                var a = yawStep * u * Mathf.Deg2Rad;
+                var pos = centre + new Vector3(radius * Mathf.Sin(a), 0f, -radius * (1f - Mathf.Cos(a)));
+                var pose = Quaternion.Euler(0f, yawStep * u, 0f) * Quaternion.Euler(tilt, 0f, 0f);
+                _cards.Add(CardView.Create(anchor, texts[i], pos, Motion.StaggerDelay(i, Motion.BuildingStagger), Paper, pose));
             }
         }
 
@@ -385,6 +605,28 @@ namespace Worldsmith.Book
                 _left.maxVisibleCharacters = Mathf.Min(_left.text.Length, (int)(_thinking / Motion.LetterStagger));
             }
 
+            // The contact shadow stays just under the book's lowest sheet: the open cover lies beneath the pages.
+            if (_shadow != null && Mathf.Abs(_open - _shadowOpenSet) > 0.001f)
+            {
+                _shadowOpenSet = _open;
+                _shadow.localPosition = new Vector3(0f, Mathf.Lerp(-0.0006f, -0.0136f, Mathf.Clamp01(_open)), 0f);
+            }
+
+            // The ink: size, opacity and colour ease toward what the state asks for.
+            _inkTint = Color.Lerp(_inkTint, _inkTintTarget, 1f - Mathf.Exp(-6f * dt));
+            ApplyInk();
+
+            // A chronicle page turning: the leaf swings over the spine, and the text changes as it passes upright.
+            if (_turn >= 0f)
+            {
+                _turn += dt;
+                var e = CubicBezier.EaseInOut.Evaluate(Mathf.Clamp01(_turn / PageTurnSeconds));
+                if (!_turnSwapped && e >= 0.5f) { _page = _turnTo; _turnSwapped = true; RenderPage(); }
+                if (_leafPivot != null) _leafPivot.localRotation = Quaternion.Euler(0f, 0f, LeafAngle(e));
+                // It slips out of sight just before it would lie down on the far page (and the island on it).
+                if (_turn >= PageTurnSeconds || e > 0.93f) FinishTurn();
+            }
+
             // The quill stirs a little in its pot, as if the room had a breeze.
             if (_feather != null)
                 _feather.localRotation = _featherRest * Quaternion.Euler(0f, 0f, 2.5f * Mathf.Sin(Time.time * 1.3f));
@@ -396,18 +638,124 @@ namespace Worldsmith.Book
             {
                 _noteApplied = _noteShown < 0.002f ? 0f : _noteShown;
                 _note.alpha = _noteApplied;
+                _noteRight.alpha = _noteApplied;
                 _leftFooter.alpha = 1f - _noteApplied;
                 _day.alpha = 1f - _noteApplied;
             }
         }
 
+        /// <summary>A wash of ink growing to k (0..1) of the island's coast, with no outline: the thinking and blank states.</summary>
         private void SetInk(float k)
         {
-            k = Mathf.Clamp01(k);
-            var d = Mathf.Lerp(0f, pageWidth * 0.95f, k);
-            _ink.localScale = new Vector3(d, 0.0003f, d * 1.15f);
-            _ink.gameObject.SetActive(k > 0.001f);
+            _inkSize = Mathf.Clamp01(k);
+            _inkFill = 1f;
+            _inkLine01 = 0f;
+            ApplyInk();
         }
+
+        /// <summary>The island has risen: only the outline of its coast stays on the page.</summary>
+        private void DryInk()
+        {
+            var island = Island;
+            if (island != null && island.HasCoast) KeyInk(island.CoastKey, island.CoastWash);
+            _inkSize = 1f;
+            _inkFill = 0f;
+            _inkLine01 = _inkKeyed ? 1f : 0f;
+            ApplyInk();
+        }
+
+        /// <summary>The island this book holds: the app parents the IslandBuilder under IslandAnchor.</summary>
+        private IslandBuilder Island
+        {
+            get
+            {
+                if (_island == null && IslandAnchor != null) _island = IslandAnchor.GetComponentInChildren<IslandBuilder>();
+                return _island;
+            }
+        }
+
+        private float IslandSize => Island != null ? Island.islandSize : pageWidth * 0.89f;
+
+        /// <summary>The ink's colour for a world's first wash: mostly ink, with the world's colour in it.</summary>
+        private static Color InkTint(Color wash)
+        {
+            var c = Color.Lerp(wash, FolioPalette.Ink, 0.6f);
+            c.a = 1f;
+            return c;
+        }
+
+        /// <summary>Gives the ink a coastline (the island's rock sheet) and the colour of its world.</summary>
+        private void KeyInk(int key, Color wash)
+        {
+            _inkTintTarget = InkTint(wash);
+            _inkKey = key;
+            _inkKeyed = true;
+        }
+
+        /// <summary>Writes the ink's meshes, scale and colour, only where they changed.</summary>
+        private void ApplyInk()
+        {
+            if (_ink == null) return;
+            var size = IslandSize * 1.02f; // the coast, a hair wider than the island
+            var lineInner = 1f - 0.004f / Mathf.Max(0.01f, 0.53f * size); // 4 mm of ink inside the coast
+            // Coastline meshes are destroyed when the island is cleared; ask again whenever one is gone.
+            if (_inkKeyed)
+            {
+                if (!_inkMeshKeyed || _inkMeshKey != _inkKey || Mathf.Abs(_inkMeshInner - lineInner) > 1e-4f
+                    || _inkFilter.sharedMesh == null || _inkLineFilter.sharedMesh == null)
+                {
+                    _inkFilter.sharedMesh = PaperMeshes.Contour(_inkKey, IslandBuilder.CoastWobble);
+                    _inkLineFilter.sharedMesh = PaperMeshes.ContourOutline(_inkKey, IslandBuilder.CoastWobble, lineInner);
+                    _inkMeshKeyed = true;
+                    _inkMeshKey = _inkKey;
+                    _inkMeshInner = lineInner;
+                }
+            }
+            else if (_inkMeshKeyed || _inkFilter.sharedMesh == null)
+            {
+                _inkFilter.sharedMesh = PaperMeshes.Blot;
+                _inkMeshKeyed = false;
+            }
+
+            // The wash grows from nothing to the full coast.
+            var scale = size * Mathf.Clamp01(_inkSize);
+            var fillAlpha = 0.7f * Mathf.Clamp01(_inkFill);
+            var fillOn = scale > 0.0005f && fillAlpha > 0.003f;
+            if (_ink.gameObject.activeSelf != fillOn) _ink.gameObject.SetActive(fillOn);
+            if (fillOn && Mathf.Abs(scale - _inkScaleSet) > 1e-5f)
+            {
+                _inkScaleSet = scale;
+                _ink.localScale = new Vector3(scale, 0.0003f, scale);
+            }
+
+            var lineAlpha = 0.7f * Mathf.Clamp01(_inkLine01);
+            var lineOn = _inkKeyed && lineAlpha > 0.003f;
+            if (_inkLine.gameObject.activeSelf != lineOn) _inkLine.gameObject.SetActive(lineOn);
+            if (lineOn && Mathf.Abs(size - _inkLineScaleSet) > 1e-5f)
+            {
+                _inkLineScaleSet = size;
+                _inkLine.localScale = new Vector3(size, 0.0003f, size);
+            }
+
+            if (fillOn && (Mathf.Abs(fillAlpha - _inkFillSet) > 0.002f || !Same(_inkTint, _inkTintSet)))
+            {
+                _inkFillSet = fillAlpha;
+                var c = _inkTint; c.a = fillAlpha;
+                Tint(_inkRenderer, c);
+            }
+            if (lineOn && (Mathf.Abs(lineAlpha - _inkLineSet) > 0.002f || !Same(_inkTint, _inkTintSet)))
+            {
+                _inkLineSet = lineAlpha;
+                var c = _inkTint; c.a = lineAlpha;
+                Tint(_inkLineRenderer, c);
+            }
+            _inkTintSet = _inkTint;
+            if (!fillOn) _inkFillSet = -1f;
+            if (!lineOn) _inkLineSet = -1f;
+        }
+
+        private static bool Same(Color a, Color b) =>
+            Mathf.Abs(a.r - b.r) < 0.002f && Mathf.Abs(a.g - b.g) < 0.002f && Mathf.Abs(a.b - b.b) < 0.002f;
 
         // ---- helpers ------------------------------------------------------------------------------
 

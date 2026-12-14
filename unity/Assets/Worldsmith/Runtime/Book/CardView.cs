@@ -12,19 +12,20 @@ namespace Worldsmith.Book
     /// A paper card the hands can tap: seed cards on the blank page and whisper cards over a villager.
     /// Pops in on a paper spring, leans toward the player, and carries its text as the target id.
     /// While pointed at it lifts a few millimetres toward the player and brightens (SetHover); a pinch
-    /// presses it in and lets it spring back (Pulse).
+    /// presses it in and lets it spring back (Pulse). A card either turns to face the player every frame,
+    /// or keeps a fixed pose given at creation (the fanned seed cards).
     /// </summary>
     public sealed class CardView : MonoBehaviour
     {
         /// <summary>Card face in metres: wide enough for a seed sentence at a readable size.</summary>
-        public static readonly Vector2 Size = new Vector2(0.18f, 0.08f);
+        public static readonly Vector2 Size = new Vector2(0.18f, 0.09f);
 
         /// <summary>How far a hovered card lifts toward the player, in metres.</summary>
         public const float HoverLift = 0.006f;
 
-        // TextMeshPro world units: 0.135 is a 13.5 mm em, a cap height of about 9.5 mm in Fraunces.
-        private const float MinFontSize = 0.135f;
-        private const float MaxFontSize = 0.17f;
+        // TextMeshPro world units: 0.15 is a 15 mm em, a cap height of about 10.5 mm in Fraunces.
+        private const float MinFontSize = 0.15f;
+        private const float MaxFontSize = 0.18f;
         private const float Thickness = 0.002f;
 
         public string Text { get; private set; }
@@ -39,11 +40,15 @@ namespace Worldsmith.Book
         private float _hoverTarget;
         private float _flash;
         private float _tintApplied = -1f;
+        private bool _fixedPose;
+        private Quaternion _pose;
 
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
-        public static CardView Create(Transform parent, string text, Vector3 localPosition, float delay, Material material = null)
+        /// <param name="localRotation">A fixed pose relative to the parent; null turns the card to the player every frame.</param>
+        public static CardView Create(Transform parent, string text, Vector3 localPosition, float delay, Material material = null,
+                                      Quaternion? localRotation = null)
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = "Card";
@@ -61,6 +66,9 @@ namespace Worldsmith.Book
             view._delay = delay;
             view._renderer = r;
             view._home = localPosition;
+            view._fixedPose = localRotation.HasValue;
+            view._pose = localRotation ?? Quaternion.identity;
+            if (view._fixedPose) go.transform.localRotation = view._pose;
             view.ApplyTint(0f);
 
             var target = go.AddComponent<HandTargetable>();
@@ -118,8 +126,15 @@ namespace Worldsmith.Book
             var k = Mathf.Max(0f, _pop.Value) * Mathf.Max(0.5f, _press.Value);
             transform.localScale = new Vector3(Size.x * k, Size.y * k, Thickness * k + 0.0001f);
 
-            var cam = Camera.main;
-            if (cam != null) transform.rotation = Quaternion.LookRotation(transform.position - cam.transform.position, Vector3.up);
+            if (_fixedPose)
+            {
+                transform.localRotation = _pose;
+            }
+            else
+            {
+                var cam = Camera.main;
+                if (cam != null) transform.rotation = Quaternion.LookRotation(transform.position - cam.transform.position, Vector3.up);
+            }
             // Lift toward the player: the card faces away from the camera along +z, so toward is -forward.
             var parent = transform.parent;
             var home = parent != null ? parent.TransformPoint(_home) : _home;

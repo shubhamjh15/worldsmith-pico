@@ -10,9 +10,9 @@ namespace Worldsmith.Input
     /// PICO controllers as a stand-in for hands, through Unity XR's standard input devices, so the
     /// experience still works when hand tracking is off or the player picks up the controllers.
     /// Trigger = pinch (tap, or hold on the ground for a gift), both triggers pulled apart = stretch time,
-    /// grip held over the island = rain (grip + A/X = sun), B/Y = turn the page. The controller's own
-    /// pose is the pointing ray. It stands down whenever real hands are tracked, so the two never
-    /// double up; GestureInput tells it when that is.
+    /// grip held over the island = rain (grip + A/X = sun), B/Y = turn the page. The pointing ray comes
+    /// from the controller's pose tilted down by aimPitchDown (see there). It stands down whenever real
+    /// hands are tracked, so the two never double up; GestureInput tells it when that is.
     /// </summary>
     public sealed class ControllerHandSource : MonoBehaviour, IHandSource
     {
@@ -20,10 +20,13 @@ namespace Worldsmith.Input
         public Transform trackingSpace;
         [Tooltip("Controllers must be at least this far apart (m) before a two-trigger stretch starts.")]
         public float stretchMinSeparation = 0.08f;
+        [Tooltip("Degrees the pointing ray is tilted down from the controller's grip pose, about its local right axis.")]
+        public float aimPitchDown = 35f;
 
         public event Action<RawGesture> Performed;
         public Ray? Pointer { get; private set; }
         public bool IsTracking { get; private set; }
+        public bool Pressing { get; private set; }
 
         /// <summary>Returns true while real hands are tracked; the controllers then stay silent.</summary>
         public Func<bool> HandsTracking { get; set; }
@@ -74,6 +77,7 @@ namespace Worldsmith.Input
             IsTracking = _left.Live || _right.Live;
             var main = _right.Live ? _right : _left;
             Pointer = main.Live ? main.Ray : (Ray?)null;
+            Pressing = main.Live && main.Trigger;
             if (!IsTracking) { _stretchBase = -1f; return; }
 
             var both = BothTriggers();
@@ -90,25 +94,28 @@ namespace Worldsmith.Input
             if (_found.Count > 0) pad.Device = _found[0];
         }
 
-        private static void Read(Pad pad, Transform space)
+        private void Read(Pad pad, Transform space)
         {
             pad.WasTrigger = pad.Trigger;
             pad.WasSecondary = pad.Secondary;
             pad.Live = false;
             var d = pad.Device;
-            if (!d.isValid) { pad.Trigger = pad.Grip = pad.Primary = pad.Secondary = false; return; }
-            if (d.TryGetFeatureValue(CommonUsages.isTracked, out bool tracked) && !tracked)
-            {
-                pad.Trigger = pad.Grip = pad.Primary = pad.Secondary = false;
-                return;
-            }
-            if (!d.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 position)) return;
-            if (!d.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion rotation)) return;
+            if (!d.isValid) { Forget(pad); return; }
+            if (d.TryGetFeatureValue(CommonUsages.isTracked, out bool tracked) && !tracked) { Forget(pad); return; }
+            // A pose that cannot be read is a lost controller: drop the buttons too, or a press held across
+            // the gap would be released against a stale ray when it comes back.
+            if (!d.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 position)) { Forget(pad); return; }
+            if (!d.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion rotation)) { Forget(pad); return; }
 
             var worldPos = space != null ? space.TransformPoint(position) : position;
             var worldRot = space != null ? space.rotation * rotation : rotation;
             pad.Position = worldPos;
-            pad.Ray = new Ray(worldPos, worldRot * Vector3.forward);
+            // UnityEngine.XR's CommonUsages has no aim (pointer) pose, only the device (grip) pose, whose forward
+            // runs up along the handle. The OpenXR aim pose points about 35 degrees lower, out of the controller's
+            // nose, so the grip rotation is pitched down about the controller's own right axis to match.
+            // (Unity's +X Euler rotation tilts forward downward: this is a -35 degree pitch in right-handed terms.)
+            var aim = worldRot * Quaternion.Euler(aimPitchDown, 0f, 0f);
+            pad.Ray = new Ray(worldPos, aim * Vector3.forward);
             pad.Live = true;
 
             pad.Trigger = d.TryGetFeatureValue(CommonUsages.triggerButton, out bool trigger) && trigger;
@@ -173,6 +180,7 @@ namespace Worldsmith.Input
         {
             IsTracking = false;
             Pointer = null;
+            Pressing = false;
             _stretchBase = -1f;
             Forget(_left);
             Forget(_right);

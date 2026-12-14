@@ -1,0 +1,377 @@
+// The village as a story: whispers that become errands, goals that finish, rain that lands somewhere real,
+// gifts somebody finds, and lines that do not repeat. All plain C#, so these run in Unity and under dotnet.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using Worldsmith.Core;
+using Worldsmith.Core.Interaction;
+using Worldsmith.Core.Net;
+using Worldsmith.Core.Room;
+
+namespace Worldsmith.Tests
+{
+    public class VillageStoryTests
+    {
+        private static WorldSpec World(params WorldEvent[] events) => new WorldSpec
+        {
+            title = "Story Isle",
+            biome = "meadow",
+            structures = new List<StructurePlan>
+            {
+                new StructurePlan { id = "well", kind = "well", name = "Old Well", cell = new Cell(8, 8) },
+                new StructurePlan { id = "farm", kind = "farm", name = "Pumpkin Farm", cell = new Cell(12, 4) },
+                new StructurePlan { id = "tower", kind = "tower", name = "Lookout", cell = new Cell(3, 12) },
+                new StructurePlan { id = "ada-house", kind = "house", name = "Ada's House", cell = new Cell(10, 3) },
+                new StructurePlan { id = "bo-house", kind = "house", name = "Bo's House", cell = new Cell(6, 7) },
+                new StructurePlan { id = "cy-house", kind = "house", name = "Cy's House", cell = new Cell(4, 11) },
+            },
+            villagers = new List<VillagerPlan>
+            {
+                new VillagerPlan { id = "a", name = "Ada", role = "farmer", home = "ada-house", personality = "bold and loud", goal = "Grow the biggest pumpkin on the Pumpkin Farm" },
+                new VillagerPlan { id = "b", name = "Bo", role = "well keeper", home = "bo-house", personality = "gentle and patient", goal = "Keep the Old Well full" },
+                new VillagerPlan { id = "c", name = "Cy", role = "lookout", home = "cy-house", personality = "dreamy", goal = "Watch the sea from the Lookout" },
+            },
+            events = new List<WorldEvent>(events),
+        };
+
+        private static void Tick(VillageSimulation sim, OfflineVillageBrain brain, List<TickResponse> log = null)
+        {
+            var r = brain.Decide(sim, null, sim.DrainRecentEvents());
+            log?.Add(r);
+            sim.ApplyTick(r);
+            sim.Advance(3f);
+        }
+
+        private static VillagerIntent Of(TickResponse r, string id) => r.intents.Find(i => i.villagerId == id);
+
+        // ---------- Whispers become agendas ----------
+
+        [Test]
+        public void AMischiefWhisperSendsTheVillagerToConfrontSomeoneWhoAnswersBack()
+        {
+            var sim = new VillageSimulation(World());
+            var brain = new OfflineVillageBrain();
+            sim.RecordPlayerAction("A voice from the sky whispered to Ada: \"Move Bo's tools. Just a little.\"");
+            var ada = sim.Find("a");
+            Assert.IsNotNull(ada.Agenda);
+            Assert.AreEqual(WhisperIntent.Mischief, ada.Agenda.Intent);
+            Assert.AreEqual("b", ada.Agenda.Target);
+            Assert.IsTrue(ada.Agenda.TargetIsVillager);
+
+            var log = new List<TickResponse>();
+            for (var t = 0; t < 4; t++) Tick(sim, brain, log);
+
+            Assert.AreEqual("b", Of(log[0], "a").target, "Ada sets off for Bo straight away");
+            Assert.IsTrue(log.Any(r => Of(r, "a").target == "b" && Of(r, "a").say != null), "Ada says something to Bo");
+            Assert.IsTrue(log.Any(r => Of(r, "b").target == "a" && Of(r, "b").say != null), "Bo answers Ada aloud");
+            Assert.IsTrue(ada.Memory.Any(m => m.Contains("Bo") && m.Contains("giant")), string.Join(" | ", ada.Memory));
+            Assert.IsTrue(sim.Find("b").Memory.Any(m => m.Contains("Ada")), string.Join(" | ", sim.Find("b").Memory));
+        }
+
+        [Test]
+        public void AHelpWhisperDoublesProgressAtTheGoalPlace()
+        {
+            var sim = new VillageSimulation(World());
+            var brain = new OfflineVillageBrain();
+            var ada = sim.Find("a");
+            Assert.AreEqual("farm", ada.GoalPlace, "the goal's own words pick the place");
+            Assert.IsTrue(sim.RecordWhisper("a", "Your hands know the way. Trust them.", WhisperIntent.Help));
+            Assert.AreEqual("farm", ada.Agenda.Target);
+
+            var log = new List<TickResponse>();
+            var steps = new List<float>();
+            for (var t = 0; t < 3; t++)
+            {
+                var before = ada.Progress;
+                Tick(sim, brain, log);
+                steps.Add(ada.Progress - before);
+            }
+            Assert.IsTrue(log.All(r => Of(r, "a").target == "farm"), "Ada goes to the farm while the help lasts");
+            Assert.IsTrue(steps.Any(s => Math.Abs(s - 2 * VillageSimulation.ProgressPerWork) < 1e-4f),
+                "a helped day of work counts double: " + string.Join(", ", steps));
+            Assert.IsTrue(log.Any(r => Of(r, "a").say != null), "Ada says so, out loud");
+        }
+
+        [Test]
+        public void AWonderWhisperClimbsTheLandmarkAndWritesADiscovery()
+        {
+            var sim = new VillageSimulation(World());
+            var brain = new OfflineVillageBrain();
+            sim.RecordWhisper("c", "Look up tonight. One star is new.", WhisperIntent.Wonder);
+            Assert.AreEqual("tower", sim.Find("c").Agenda.Target);
+            for (var t = 0; t < 3; t++) Tick(sim, brain);
+            Assert.IsTrue(sim.Chronicle.Any(c => c.Contains("Cy") && c.Contains("Lookout")), string.Join(" | ", sim.Chronicle));
+            Assert.IsTrue(sim.Find("c").Memory.Any(m => m.Contains("Lookout")), string.Join(" | ", sim.Find("c").Memory));
+        }
+
+        [Test]
+        public void AWhisperCardTellsTheSimulationItsIntent()
+        {
+            var world = World();
+            for (var index = 0; index < 3; index++)
+            {
+                var sim = new VillageSimulation(world);
+                var card = WhisperCards.For(world.villagers[0], world.villagers, sim.Day, world)[index];
+                Assert.IsTrue(sim.RecordWhisper("a", card), card);
+                Assert.AreEqual(WhisperCards.IntentAt(index), sim.Find("a").Agenda.Intent, card);
+            }
+        }
+
+        // ---------- Goals finish ----------
+
+        [Test]
+        public void AFinishedGoalIsCelebratedChronicledAndReplaced()
+        {
+            var sim = new VillageSimulation(World());
+            var brain = new OfflineVillageBrain();
+            var completions = new List<GoalCompletion>();
+            sim.GoalCompleted += completions.Add;
+            var ada = sim.Find("a");
+            var oldGoal = ada.Goal;
+            ada.Progress = 0.9f;
+            sim.RecordWhisper("a", "Your hands know the way. Trust them.", WhisperIntent.Help);
+
+            var log = new List<TickResponse>();
+            for (var t = 0; t < 3; t++) Tick(sim, brain, log);
+
+            Assert.AreEqual(1, completions.Count);
+            Assert.AreEqual("a", completions[0].VillagerId);
+            Assert.AreEqual("farm", completions[0].StructureId);
+            Assert.AreEqual(1, sim.GoalsCompleted.Count);
+            Assert.AreEqual(1, ada.GoalsDone);
+            Assert.AreNotEqual(oldGoal, ada.Goal, "a new, smaller goal");
+            Assert.Less(ada.Progress, 0.5f);
+            Assert.IsTrue(sim.Chronicle.Any(c => c.Contains("Ada")), string.Join(" | ", sim.Chronicle));
+            Assert.IsTrue(log.Any(r => Of(r, "a").action == "celebrate" && Of(r, "a").say != null), "Ada celebrates aloud");
+        }
+
+        // ---------- The giant's weather and gifts ----------
+
+        [Test]
+        public void RainLandsOnThePlaceItNames()
+        {
+            var sim = new VillageSimulation(World());
+            sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over Lookout");
+            Assert.AreEqual("tower", sim.RainPlace.id);
+            sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over the village", new Cell(12, 5));
+            Assert.AreEqual("farm", sim.RainPlace.id, "'the village' falls back to the structure nearest the hand");
+        }
+
+        [Test]
+        public void RainBreaksADroughtAndTheVillageSaysWhoSentIt()
+        {
+            var drought = new WorldEvent { day = 1, kind = "drought", description = "No rain for weeks; the well is low." };
+            var sim = new VillageSimulation(World(drought));
+            var brain = new OfflineVillageBrain();
+            sim.Advance(0.25f);
+            Assert.AreSame(drought, sim.Drought);
+            sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over Old Well");
+            Assert.IsNull(sim.Drought);
+            Assert.IsTrue(sim.IsResolved(drought));
+            var log = new List<TickResponse>();
+            Tick(sim, brain, log);
+            Assert.IsTrue(sim.Chronicle.Any(c => c.EndsWith(VillageStory.DroughtBroken, StringComparison.Ordinal)), string.Join(" | ", sim.Chronicle));
+            Assert.IsTrue(log[0].intents.Any(i => i.thought.IndexOf("rain", StringComparison.OrdinalIgnoreCase) >= 0));
+        }
+
+        [Test]
+        public void SunAfterRainMakesARainbow()
+        {
+            var sim = new VillageSimulation(World());
+            var brain = new OfflineVillageBrain();
+            sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over Pumpkin Farm");
+            Tick(sim, brain);
+            sim.RecordPlayerAction("The clouds parted over Pumpkin Farm and warm light poured down from a giant hand");
+            Assert.AreEqual("farm", sim.RainbowPlace?.id);
+            Tick(sim, brain);
+            Assert.IsTrue(sim.Chronicle.Any(c => c.Contains("rainbow") && c.Contains("Pumpkin Farm")), string.Join(" | ", sim.Chronicle));
+        }
+
+        [Test]
+        public void TheNearestVillagerFindsTheGiantsGift()
+        {
+            var sim = new VillageSimulation(World());
+            var brain = new OfflineVillageBrain();
+            var cy = sim.Find("c");
+            sim.RecordPlayerAction("A giant hand left a gift in the village", new Cell(cy.Cell.x, cy.Cell.y));
+            var gift = sim.Gift;
+            Assert.AreEqual("c", gift.FinderId);
+            var log = new List<TickResponse>();
+            for (var t = 0; t < 2; t++) Tick(sim, brain, log);
+            Assert.AreEqual(gift.Target, Of(log[0], "c").target, "Cy goes to where it fell");
+            Assert.IsNotNull(gift.Thing, "and finds out what it is");
+            Assert.IsTrue(cy.Memory.Any(m => m.Contains("gift")), string.Join(" | ", cy.Memory));
+            Assert.IsTrue(sim.Chronicle.Any(c => c.Contains("Cy") && c.Contains("gift")), string.Join(" | ", sim.Chronicle));
+        }
+
+        [Test]
+        public void ATenetNamesThePlaceAndTheDeed()
+        {
+            var sim = new VillageSimulation(World());
+            var faith = new Faith();
+            sim.Faith = faith;
+            string tenet = null;
+            for (var i = 0; i < Faith.TenetAfter; i++)
+            {
+                sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over Lookout");
+                tenet = faith.Record(IntentKind.Rain, sim.Day) ?? tenet;
+            }
+            Assert.IsNotNull(tenet);
+            StringAssert.Contains("rain", tenet);
+            StringAssert.Contains("Lookout", tenet);
+        }
+
+        // ---------- Lines ----------
+
+        [Test]
+        public void WorkThoughtsNameTheirOwnTarget()
+        {
+            var world = World();
+            var sim = new VillageSimulation(world);
+            var brain = new OfflineVillageBrain();
+            var log = new List<TickResponse>();
+            for (var t = 0; t < 24; t++) Tick(sim, brain, log);
+            var checkedLines = 0;
+            foreach (var i in log.SelectMany(r => r.intents))
+            {
+                if (i.action != "build" && i.action != "gather" && i.action != "trade" && i.action != "pray") continue;
+                var target = world.FindStructure(i.target);
+                if (target == null) continue;
+                var named = world.structures.Where(s => i.thought.Contains(s.name)).ToList();
+                if (named.Count != 1) continue;
+                checkedLines++;
+                Assert.AreEqual(target.id, named[0].id, $"{i.villagerId} works at {target.name} but thinks: {i.thought}");
+            }
+            Assert.Greater(checkedLines, 5, "enough work lines name a place to check");
+        }
+
+        [Test]
+        public void ShowcaseVillagersRarelyRepeatThemselves()
+        {
+            var worlds = ShowcaseWorlds.Load();
+            if (worlds.Count == 0) Assert.Ignore("Showcase folder not found");
+            foreach (var pair in worlds)
+            {
+                var world = pair.Value;
+                var sim = new VillageSimulation(world);
+                var faith = new Faith();
+                sim.Faith = faith;
+                var brain = new OfflineVillageBrain();
+                WorldEvent active = null;
+                var activeLeft = 0;
+                sim.ScheduledEventStarted += e => { active = e; activeLeft = 2; };
+                var v = world.villagers;
+                var thoughts = v.ToDictionary(x => x.id, x => new List<string>());
+
+                for (var tick = 0; tick < 40; tick++)
+                {
+                    void Giant(string desc, IntentKind kind, Cell? at = null)
+                    {
+                        if (at.HasValue) sim.RecordPlayerAction(desc, at.Value); else sim.RecordPlayerAction(desc);
+                        var t = faith.Record(kind, sim.Day);
+                        if (t != null) sim.RecordVillageEvent(t);
+                    }
+                    string Whisper(int who, int card) =>
+                        $"A voice from the sky whispered to {v[who].name}: \"{WhisperCards.For(v[who], v, sim.Day, world)[card]}\"";
+                    var s = world.structures;
+                    switch (tick)
+                    {
+                        case 2: Giant($"The giant looked at {v[1].name} for a long time.", IntentKind.Watch); break;
+                        case 4: Giant($"A giant hand darkened the sky and rain poured over {s[3 % s.Count].name}", IntentKind.Rain); break;
+                        case 5: Giant($"The clouds parted over {s[3 % s.Count].name} and warm light poured down from a giant hand", IntentKind.Sun); break;
+                        case 7: Giant(Whisper(0, 0), IntentKind.Whisper); break;
+                        case 11: Giant(Whisper(1, 1), IntentKind.Whisper); break;
+                        case 15: Giant("A giant hand left a gift in the village", IntentKind.PlaceGift, new Cell(7, 9)); break;
+                        case 18: Giant("A giant hand darkened the sky and rain poured over the village", IntentKind.Rain, new Cell(8, 7)); break;
+                        case 21: Giant(Whisper(2 % v.Count, 2), IntentKind.Whisper); break;
+                        case 26: Giant($"A giant hand darkened the sky and rain poured over {s[1].name}", IntentKind.Rain); break;
+                        case 27: Giant($"The giant looked at {v[0].name} for a long time.", IntentKind.Watch); break;
+                    }
+                    var ev = activeLeft > 0 ? active : null;
+                    var r = brain.Decide(sim, ev, sim.DrainRecentEvents());
+                    foreach (var i in r.intents)
+                    {
+                        Assert.LessOrEqual(i.thought.Length, OfflineVillageBrain.MaxThought, i.thought);
+                        if (i.say != null) Assert.LessOrEqual(i.say.Length, OfflineVillageBrain.MaxSay, i.say);
+                        StringAssert.DoesNotContain("whole plan, and I am sticking to it", i.thought);
+                        var mine = thoughts[i.villagerId];
+                        for (var back = 1; back <= 6 && back <= mine.Count; back++)
+                            Assert.AreNotEqual(mine[mine.Count - back], i.thought, $"{pair.Key}: {i.villagerId} repeats itself on tick {tick}");
+                        mine.Add(i.thought);
+                    }
+                    sim.ApplyTick(r);
+                    sim.Advance(3f);
+                    if (activeLeft > 0) activeLeft--;
+                }
+                var all = thoughts.Values.SelectMany(x => x).ToList();
+                var distinct = all.Distinct().Count() / (double)all.Count;
+                Assert.GreaterOrEqual(distinct, 0.7, $"{pair.Key}: only {distinct:P0} of thoughts are distinct");
+            }
+        }
+
+        // ---------- Memory ----------
+
+        [Test]
+        public void MemoryKeepsTheStoryAndFoldsTheRoutine()
+        {
+            var sim = new VillageSimulation(World());
+            var brain = new OfflineVillageBrain();
+            sim.RecordPlayerAction("A voice from the sky whispered to Bo: \"Look up tonight. One star is new.\"");
+            for (var t = 0; t < 48; t++) Tick(sim, brain);
+            foreach (var v in sim.Villagers)
+            {
+                Assert.LessOrEqual(v.Memory.Count, VillageSimulation.MaxMemories, v.Plan.name);
+                Assert.AreEqual(v.Memory.Count, v.Memory.Distinct().Count(), "no line twice");
+            }
+            var bo = sim.Find("b");
+            Assert.IsTrue(bo.Memory.Any(m => m.Contains(VillageSimulation.WhisperMarker)), "the whisper outlives the routine: " + string.Join(" | ", bo.Memory));
+            Assert.IsTrue(sim.Villagers.Any(v => v.Memory.Any(m => m.Contains("(x"))), "routine days are folded, not repeated");
+        }
+
+        // ---------- Whisper cards ----------
+
+        [Test]
+        public void NoTwoVillagersGetTheSameCardOnTheSameDay()
+        {
+            var worlds = ShowcaseWorlds.Load();
+            worlds["story"] = World();
+            foreach (var world in worlds.Values)
+            {
+                for (var day = 1; day <= 6; day++)
+                {
+                    var seen = new HashSet<string>();
+                    foreach (var v in world.villagers)
+                    {
+                        var cards = WhisperCards.For(v, world.villagers, day, world);
+                        Assert.AreEqual(3, cards.Count);
+                        foreach (var c in cards)
+                        {
+                            Assert.LessOrEqual(c.Length, 60, c);
+                            Assert.IsTrue(seen.Add(c), $"{world.title} day {day}: '{c}' offered twice");
+                        }
+                        for (var i = 0; i < 3; i++)
+                            Assert.AreEqual(WhisperCards.IntentAt(i), WhisperCards.IntentOf(v, world.villagers, day, world, cards[i]), cards[i]);
+                    }
+                }
+            }
+            Assert.AreEqual(WhisperIntent.Help, WhisperCards.IntentAt(0));
+            Assert.AreEqual(WhisperIntent.Mischief, WhisperCards.IntentAt(1));
+            Assert.AreEqual(WhisperIntent.Wonder, WhisperCards.IntentAt(2));
+        }
+
+        // ---------- What the relay hears ----------
+
+        [Test]
+        public void TheTickRequestCarriesAgendaAndProgress()
+        {
+            var sim = new VillageSimulation(World());
+            sim.Find("a").Progress = 0.5f;
+            sim.RecordWhisper("a", "Move Bo's tools. Just a little.", WhisperIntent.Mischief);
+            var json = TickRequestJson.Build(sim, new List<string>());
+            StringAssert.Contains("\"progress\":0.5", json);
+            StringAssert.Contains("\"agenda\":", json);
+            StringAssert.Contains("Bo (b)", json);
+        }
+    }
+}

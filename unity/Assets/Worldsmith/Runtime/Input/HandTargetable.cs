@@ -74,12 +74,20 @@ namespace Worldsmith.Input
             // A card animates its own hover (it lifts and brightens, and owns its tint every frame).
             if (TryGetComponent(out CardView card)) { card.SetHover(on); return; }
             if (on) Brighten(); else Restore();
+            // Buildings and villagers also get a thin vermilion shell, so the target reads at arm's length.
+            var outline = GetComponentInParent<Worldsmith.World.OutlineShell>();
+            if (outline != null) outline.SetOutline(on);
         }
 
-        /// <summary>A pinch landed here: a card answers with a press; other targets need nothing.</summary>
+        /// <summary>
+        /// A pinch landed here: a card answers with its own press; anything else (a villager, a building, the
+        /// quill) squashes to 92% for 0.12 s so the player sees the pinch registered.
+        /// </summary>
         public void Pressed()
         {
-            if (TryGetComponent(out CardView card)) card.Pulse();
+            if (TryGetComponent(out CardView card)) { card.Pulse(); return; }
+            if (!TryGetComponent(out PressSquash squash)) squash = gameObject.AddComponent<PressSquash>();
+            squash.Play();
         }
 
         private void OnDisable()

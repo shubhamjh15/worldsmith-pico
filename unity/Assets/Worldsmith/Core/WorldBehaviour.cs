@@ -16,18 +16,20 @@ namespace Worldsmith.Core
         public string Sound;    // what you hear when you stop: "the wind over the dunes"
         public string Dusk;     // how the light leaves, as a thing to watch: "the violet light on the dunes"
         public string Dark;     // what the dark is like: "the stars are thick over the dunes"
+        public string Far;      // where you look from somewhere high: "across the dunes"
+        public string Air;      // what the air is like when you stop: "the air tastes of sulphur and salt"
 
         public static WorldTone For(string biome)
         {
             switch ((biome ?? "").Trim().ToLowerInvariant())
             {
-                case "desert": return new WorldTone { Ground = "sand", Sound = "the wind over the dunes", Dusk = "the violet light on the dunes", Dark = "the stars are thick over the dunes" };
-                case "volcanic": return new WorldTone { Ground = "ash", Sound = "the mountain grumbling", Dusk = "the red glow on the mountain", Dark = "the mountain is the only light" };
-                case "tundra": return new WorldTone { Ground = "snow", Sound = "the ice creaking", Dusk = "the snow turning blue", Dark = "the cold makes the stars ring" };
-                case "jungle": return new WorldTone { Ground = "moss", Sound = "the frogs starting up", Dusk = "the birds settling in the canopy", Dark = "the fireflies are out" };
-                case "archipelago": return new WorldTone { Ground = "shingle", Sound = "the gulls arguing", Dusk = "the silver on the tide", Dark = "the sea is breathing slowly" };
-                case "crystal": return new WorldTone { Ground = "glass", Sound = "the chimes", Dusk = "the crystals humming as the light goes", Dark = "every shard holds a little starlight" };
-                default: return new WorldTone { Ground = "grass", Sound = "the bees", Dusk = "the gold on the meadow", Dark = "the crickets have the night" };
+                case "desert": return new WorldTone { Ground = "sand", Sound = "the wind over the dunes", Dusk = "the violet light on the dunes", Dark = "the stars are thick over the dunes", Far = "across the dunes", Air = "the air smells of hot stone and dates" };
+                case "volcanic": return new WorldTone { Ground = "ash", Sound = "the mountain grumbling", Dusk = "the red glow on the mountain", Dark = "the mountain is the only light", Far = "out to sea", Air = "the air tastes of salt and struck matches" };
+                case "tundra": return new WorldTone { Ground = "snow", Sound = "the ice creaking", Dusk = "the snow turning blue", Dark = "the cold makes the stars ring", Far = "across the ice", Air = "the air bites the inside of your nose" };
+                case "jungle": return new WorldTone { Ground = "moss", Sound = "the frogs starting up", Dusk = "the birds settling in the canopy", Dark = "the fireflies are out", Far = "over the canopy", Air = "the air is thick enough to drink" };
+                case "archipelago": return new WorldTone { Ground = "shingle", Sound = "the gulls arguing", Dusk = "the silver on the tide", Dark = "the sea is breathing slowly", Far = "out past the reef", Air = "the air is all salt and gull" };
+                case "crystal": return new WorldTone { Ground = "glass", Sound = "the chimes", Dusk = "the crystals humming as the light goes", Dark = "every shard holds a little starlight", Far = "into the glass", Air = "the air rings faintly, like a struck glass" };
+                default: return new WorldTone { Ground = "grass", Sound = "the bees", Dusk = "the gold on the meadow", Dark = "the crickets have the night", Far = "over the hills", Air = "the air smells of cut grass" };
             }
         }
     }

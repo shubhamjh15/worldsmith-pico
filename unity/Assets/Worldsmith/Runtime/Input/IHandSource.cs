@@ -24,5 +24,7 @@ namespace Worldsmith.Input
         /// <summary>Where the dominant hand points, for hover highlights. Null when no hand is seen.</summary>
         Ray? Pointer { get; }
         bool IsTracking { get; }
+        /// <summary>True while the pointing hand pinches (trigger held, mouse button down), for the pointer reticle.</summary>
+        bool Pressing { get; }
     }
 }

@@ -12,6 +12,9 @@ namespace Worldsmith.World
     /// the build, with a tiny porter walking it), then the outpost it leads to, with houses that unfold
     /// and a vermilion pennant naming the new ground. Fallback plateaus are drawn as folded paper
     /// columns, because they are not real furniture. Everything is paper, so it matches the island.
+    /// Pieces share PaperMeshes.Box and one tinted paper material (no colliders), are built a few per frame
+    /// on a small time budget so a long ladder never hitches the headset, and only pieces large enough to
+    /// show in the shadow map cast shadows.
     /// </summary>
     public sealed class ExpansionView : MonoBehaviour
     {
@@ -25,6 +28,16 @@ namespace Worldsmith.World
         // only these, and switches itself off when there are none, so a settled village costs nothing per frame.
         private readonly List<Crossing> _moving = new List<Crossing>();
         private readonly List<GameObject> _plateaus = new List<GameObject>();
+        // Pieces still to be made, oldest first; Update makes them on a per-frame time budget.
+        private readonly Queue<System.Action> _pending = new Queue<System.Action>();
+
+        // Construction stops for the frame after this many seconds.
+        private const float FrameBudget = 0.0015f;
+        // A piece casts shadows only if at least two of its sides reach this size (metres).
+        private const float ShadowMinSize = 0.01f;
+
+        private static MaterialPropertyBlock _block;
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
         private sealed class Crossing
         {
@@ -92,6 +105,7 @@ namespace Worldsmith.World
 
         public void Clear()
         {
+            _pending.Clear();
             foreach (var c in _crossings.Values) if (c.Root != null) Destroy(c.Root.gameObject);
             _crossings.Clear();
             _moving.Clear();
@@ -101,12 +115,18 @@ namespace Worldsmith.World
 
         private void Update()
         {
+            var frameStart = Time.realtimeSinceStartup;
+            while (_pending.Count > 0)
+            {
+                _pending.Dequeue()();
+                if (Time.realtimeSinceStartup - frameStart > FrameBudget) break;
+            }
             for (var i = _moving.Count - 1; i >= 0; i--)
             {
                 var c = _moving[i];
                 if (c.Root == null || !Animate(c)) { c.Moving = false; _moving.RemoveAt(i); }
             }
-            if (_moving.Count == 0) enabled = false;
+            if (_moving.Count == 0 && _pending.Count == 0) enabled = false;
         }
 
         /// <summary>Moves one crossing on; returns false once it has nothing left to animate.</summary>
@@ -157,23 +177,25 @@ namespace Worldsmith.World
             pivot.rotation = Quaternion.LookRotation(d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward,
                                                     Mathf.Abs(Vector3.Dot(d.normalized, Vector3.up)) > 0.9f ? Vector3.forward : Vector3.up);
             var len = d.magnitude;
+            // The span grows from its pivot (scaled along z), so pieces made a frame or two late still
+            // appear in place; the long members come first, the rungs and pennants follow.
             switch (link)
             {
                 case LinkKind.Bridge:
-                    Piece(pivot, new Vector3(0.035f, 0.002f, len), new Vector3(0f, 0f, len * 0.5f), FolioPalette.Paper);
-                    Piece(pivot, new Vector3(0.002f, 0.012f, len), new Vector3(-0.018f, 0.006f, len * 0.5f), FolioPalette.PaperShade);
-                    Piece(pivot, new Vector3(0.002f, 0.012f, len), new Vector3(0.018f, 0.006f, len * 0.5f), FolioPalette.PaperShade);
+                    Later(pivot, new Vector3(0.035f, 0.002f, len), new Vector3(0f, 0f, len * 0.5f), FolioPalette.Paper);
+                    Later(pivot, new Vector3(0.002f, 0.012f, len), new Vector3(-0.018f, 0.006f, len * 0.5f), FolioPalette.PaperShade);
+                    Later(pivot, new Vector3(0.002f, 0.012f, len), new Vector3(0.018f, 0.006f, len * 0.5f), FolioPalette.PaperShade);
                     break;
                 case LinkKind.Ladder:
-                    Piece(pivot, new Vector3(0.002f, 0.002f, len), new Vector3(-0.012f, 0f, len * 0.5f), FolioPalette.Ink);
-                    Piece(pivot, new Vector3(0.002f, 0.002f, len), new Vector3(0.012f, 0f, len * 0.5f), FolioPalette.Ink);
+                    Later(pivot, new Vector3(0.002f, 0.002f, len), new Vector3(-0.012f, 0f, len * 0.5f), FolioPalette.Ink);
+                    Later(pivot, new Vector3(0.002f, 0.002f, len), new Vector3(0.012f, 0f, len * 0.5f), FolioPalette.Ink);
                     for (var z = 0.03f; z < len; z += 0.04f)
-                        Piece(pivot, new Vector3(0.026f, 0.0015f, 0.002f), new Vector3(0f, 0f, z), FolioPalette.PaperShade);
+                        Later(pivot, new Vector3(0.026f, 0.0015f, 0.002f), new Vector3(0f, 0f, z), FolioPalette.PaperShade);
                     break;
                 default: // rope: a twisted paper cord with folded pennants every few centimetres
-                    Piece(pivot, new Vector3(0.003f, 0.003f, len), new Vector3(0f, 0f, len * 0.5f), FolioPalette.InkDim);
+                    Later(pivot, new Vector3(0.003f, 0.003f, len), new Vector3(0f, 0f, len * 0.5f), FolioPalette.InkDim);
                     for (var z = 0.08f; z < len; z += 0.12f)
-                        Piece(pivot, new Vector3(0.014f, 0.0008f, 0.01f), new Vector3(0.008f, 0f, z), FolioPalette.Accent);
+                        Later(pivot, new Vector3(0.014f, 0.0008f, 0.01f), new Vector3(0.008f, 0f, z), FolioPalette.Accent);
                     break;
             }
             return pivot;
@@ -186,20 +208,21 @@ namespace Worldsmith.World
             root.position = landing;
             root.localScale = Vector3.one * 0.0001f;
 
-            // Three paper houses in a loose arc, leader first.
+            // Three paper houses in a loose arc, leader first. The outpost unfolds from a point over most
+            // of a second, so its pieces are made over the first few frames of that without being missed.
+            var idLength = e.ToId != null ? e.ToId.Length : 0;
             for (var i = 0; i < 3; i++)
             {
                 var angle = (i - 1) * 40f * Mathf.Deg2Rad;
                 var pos = new Vector3(Mathf.Sin(angle) * 0.045f, 0f, Mathf.Cos(angle) * 0.045f + 0.03f);
-                var h = 0.022f + 0.008f * ((i + e.ToId.Length) % 3);
-                Piece(root, new Vector3(0.024f, h, 0.024f), pos + Vector3.up * h * 0.5f, FolioPalette.Paper);
-                var roof = Piece(root, new Vector3(0.018f, 0.018f, 0.025f), pos + Vector3.up * h, FolioPalette.PaperShade);
-                roof.localRotation = Quaternion.Euler(0f, 0f, 45f);
+                var h = 0.022f + 0.008f * ((i + idLength) % 3);
+                Later(root, new Vector3(0.024f, h, 0.024f), pos + Vector3.up * h * 0.5f, FolioPalette.Paper);
+                Later(root, new Vector3(0.018f, 0.018f, 0.025f), pos + Vector3.up * h, FolioPalette.PaperShade, Quaternion.Euler(0f, 0f, 45f));
             }
 
             // The pennant: an ink pole and a vermilion flag, the one accent in the outpost.
-            Piece(root, new Vector3(0.0015f, 0.07f, 0.0015f), new Vector3(0f, 0.035f, -0.01f), FolioPalette.Ink);
-            Piece(root, new Vector3(0.028f, 0.016f, 0.001f), new Vector3(0.014f, 0.062f, -0.01f), FolioPalette.Accent);
+            Later(root, new Vector3(0.0015f, 0.07f, 0.0015f), new Vector3(0f, 0.035f, -0.01f), FolioPalette.Ink);
+            Later(root, new Vector3(0.028f, 0.016f, 0.001f), new Vector3(0.014f, 0.062f, -0.01f), FolioPalette.Accent);
 
             var label = new GameObject("Name").AddComponent<TextMeshPro>();
             label.transform.SetParent(root, false);
@@ -223,36 +246,60 @@ namespace Worldsmith.World
             var height = Mathf.Max(0.02f, top.y - floor.y);
             go.transform.position = floor;
             // A folded paper column: a pleated stand with a flat cap the village can live on.
-            Piece(go.transform, new Vector3(s.HalfX * 1.2f, height, s.HalfZ * 1.2f), new Vector3(0f, height * 0.5f, 0f), FolioPalette.PaperShade)
-                .localRotation = Quaternion.Euler(0f, 45f, 0f);
-            Piece(go.transform, new Vector3(s.HalfX * 2f, 0.004f, s.HalfZ * 2f), new Vector3(0f, height, 0f), FolioPalette.Paper);
+            Piece(go.transform, new Vector3(s.HalfX * 1.2f, height, s.HalfZ * 1.2f), new Vector3(0f, height * 0.5f, 0f), FolioPalette.PaperShade,
+                  Quaternion.Euler(0f, 45f, 0f), null);
+            Piece(go.transform, new Vector3(s.HalfX * 2f, 0.004f, s.HalfZ * 2f), new Vector3(0f, height, 0f), FolioPalette.Paper, Quaternion.identity, null);
             return go;
         }
 
         private Transform MakePorter(Transform parent)
         {
-            var p = Piece(parent, new Vector3(0.008f, 0.02f, 0.002f), Vector3.zero, FolioPalette.Ink);
+            var p = Piece(parent, new Vector3(0.008f, 0.02f, 0.002f), Vector3.zero, FolioPalette.Ink, Quaternion.identity, false);
             p.name = "Porter";
-            var load = Piece(p, new Vector3(1.6f, 0.5f, 3f), new Vector3(0f, 0.7f, 0f), FolioPalette.Paper);
+            var load = Piece(p, new Vector3(1.6f, 0.5f, 3f), new Vector3(0f, 0.7f, 0f), FolioPalette.Paper, Quaternion.identity, false);
             load.name = "Fold";
             return p;
         }
 
-        private Transform Piece(Transform parent, Vector3 size, Vector3 localPos, Color colour)
+        /// <summary>Queues a piece to be made on a later frame (skipped if its parent is gone by then).</summary>
+        private void Later(Transform parent, Vector3 size, Vector3 localPos, Color colour, Quaternion? rotation = null)
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            var col = go.GetComponent<Collider>();
-            if (col != null) Destroy(col);
+            var rot = rotation ?? Quaternion.identity;
+            _pending.Enqueue(() => { if (parent != null) Piece(parent, size, localPos, colour, rot, null); });
+            enabled = true; // Update makes it
+        }
+
+        /// <summary>
+        /// A drawn paper box on the shared mesh, tinted, with no collider. shadows: null decides by size
+        /// (sub-centimetre strips and rungs cast nothing; they are below a shadow texel).
+        /// </summary>
+        private Transform Piece(Transform parent, Vector3 size, Vector3 localPos, Color colour, Quaternion rotation, bool? shadows)
+        {
+            var go = new GameObject("Paper");
             go.transform.SetParent(parent, false);
             go.transform.localPosition = localPos;
+            go.transform.localRotation = rotation;
             go.transform.localScale = size;
-            var r = go.GetComponent<Renderer>();
-            if (paperMaterial != null) r.sharedMaterial = paperMaterial;
-            var block = new MaterialPropertyBlock();
-            r.GetPropertyBlock(block);
-            block.SetColor("_BaseColor", colour);
-            r.SetPropertyBlock(block);
+            go.AddComponent<MeshFilter>().sharedMesh = PaperMeshes.Box;
+            var r = go.AddComponent<MeshRenderer>();
+            var m = paperMaterial != null ? paperMaterial : FolioMaterials.Paper;
+            if (m != null) r.sharedMaterial = m;
+            var cast = shadows ?? CastsShadow(size);
+            if (!cast) r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            _block.Clear();
+            _block.SetColor(BaseColorId, colour);
+            r.SetPropertyBlock(_block);
             return go.transform;
+        }
+
+        private static bool CastsShadow(Vector3 size)
+        {
+            var big = 0;
+            if (Mathf.Abs(size.x) >= ShadowMinSize) big++;
+            if (Mathf.Abs(size.y) >= ShadowMinSize) big++;
+            if (Mathf.Abs(size.z) >= ShadowMinSize) big++;
+            return big >= 2;
         }
     }
 

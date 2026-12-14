@@ -22,6 +22,7 @@ namespace Worldsmith.Input
         public event Action<RawGesture> Performed;
         public Ray? Pointer => _cam != null ? _cam.ScreenPointToRay(MousePosition()) : (Ray?)null;
         public bool IsTracking => _cam != null;
+        public bool Pressing => _cam != null && MouseHeld();
 
         private Camera _cam;
         private float _downAt = -1f;

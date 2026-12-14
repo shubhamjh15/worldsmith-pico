@@ -6,19 +6,31 @@
 // take. So the tint and the lantern glow are per-instance properties instead: pieces that share a mesh
 // draw together through GPU instancing, and a village of a few hundred paper cubes costs a handful of
 // draw calls per eye rather than one each.
-// Mobile (Adreno): ambient light (SH) is evaluated per vertex, and the fibre is one octave of value
-// noise sampled in object space (scaled to metres), so the grain stays glued to each sheet as it moves.
+// Shade is the piece's own colour multiplied down (never a blend toward a fixed beige, which turned dark
+// pieces beige in shadow), and the main light's colour and strength tint the result, so dawn, dusk,
+// moonlight and the player's sunshine all show on the paper.
+// Mobile (Adreno): ambient light (SH) and, with a single shadow cascade, the shadow coordinate are
+// evaluated per vertex; the fibre is one octave of value noise sampled in object space (scaled to
+// metres), so the grain stays glued to each sheet as it moves, and it fades out (and is skipped) where
+// it would be finer than a pixel, so distant paper neither shimmers nor pays for noise it can't show.
+// No fog and no screen-space shadow variants: the diorama is under 2 m from the eye.
 // A material can switch to a see-through mode with _SrcBlend/_DstBlend/_ZWrite (alpha is the tint's
-// alpha); the default is opaque, and every opaque tint has alpha 1.
+// alpha); the default is opaque, and every opaque tint has alpha 1. Alpha has its own blend factors
+// (_SrcBlendAlpha/_DstBlendAlpha, One/OneMinusSrcAlpha when see-through) so a see-through wash over
+// passthrough leaves coverage in the framebuffer's alpha and still darkens the real room behind it. The shadow and depth passes come
+// from URP Lit and can't be switched off per material, so a renderer that uses a see-through paper
+// material must set shadowCastingMode Off (FolioMaterials.SeeThrough's users and WeatherView's paper rain
+// fallback do); put see-through materials in the Transparent queue, which the depth prepass skips.
+// _Cull lets a material draw back faces only (OutlineShell's vermilion hover shell).
 Shader "Worldsmith/Paper"
 {
     Properties
     {
         _BaseColor ("Paper", Color) = (0.949, 0.922, 0.867, 1)
-        _ShadeColor ("Shade", Color) = (0.851, 0.804, 0.706, 1)
+        _ShadeRatio ("Shade (multiplies the piece's colour)", Color) = (0.90, 0.87, 0.81, 1)
         _InkColor ("Ink (edges)", Color) = (0.122, 0.106, 0.141, 1)
-        _FibreScale ("Fibre scale (per metre)", Float) = 180
-        _FibreStrength ("Fibre strength", Range(0, 0.2)) = 0.06
+        _FibreScale ("Fibre scale (per metre)", Float) = 500
+        _FibreStrength ("Fibre strength", Range(0, 0.2)) = 0.035
         _BandSoftness ("Light band softness", Range(0.01, 0.5)) = 0.12
         _EdgeDarken ("Edge darkening", Range(0, 1)) = 0.35
         _Translucency ("Light through paper", Range(0, 1)) = 0.35
@@ -26,7 +38,10 @@ Shader "Worldsmith/Paper"
         _Glow ("Glow", Range(0, 2)) = 0
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
+        [HideInInspector] _SrcBlendAlpha ("Source blend (alpha)", Float) = 1
+        [HideInInspector] _DstBlendAlpha ("Destination blend (alpha)", Float) = 0
         [HideInInspector] _ZWrite ("Depth write", Float) = 1
+        [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 2
     }
 
     SubShader
@@ -37,19 +52,26 @@ Shader "Worldsmith/Paper"
         {
             Name "ForwardLit"
             Tags { "LightMode" = "UniversalForward" }
-            Blend [_SrcBlend] [_DstBlend]
+            Blend [_SrcBlend] [_DstBlend], [_SrcBlendAlpha] [_DstBlendAlpha]
             ZWrite [_ZWrite]
+            Cull [_Cull]
 
             HLSLPROGRAM
+            #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma multi_compile_instancing
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT
-            #pragma multi_compile_fog
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            // One cascade: the shadow coordinate is linear across a triangle, so it is computed per vertex.
+            // With cascades the cascade is picked per pixel, so it stays in the fragment stage.
+            #if defined(_MAIN_LIGHT_SHADOWS) && !defined(_MAIN_LIGHT_SHADOWS_CASCADE)
+                #define PAPER_VERTEX_SHADOW_COORD 1
+            #endif
 
             UNITY_INSTANCING_BUFFER_START(PaperPerInstance)
                 UNITY_DEFINE_INSTANCED_PROP(half4, _BaseColor)
@@ -57,7 +79,7 @@ Shader "Worldsmith/Paper"
             UNITY_INSTANCING_BUFFER_END(PaperPerInstance)
 
             CBUFFER_START(UnityPerMaterial)
-                half4 _ShadeColor;
+                half4 _ShadeRatio;
                 half4 _InkColor;
                 float _FibreScale;
                 half _FibreStrength;
@@ -81,10 +103,12 @@ Shader "Worldsmith/Paper"
             {
                 float4 positionCS : SV_POSITION;
                 float3 positionWS : TEXCOORD0;
-                float3 normalWS : TEXCOORD1;
-                float fogFactor : TEXCOORD2;
-                float3 fibrePos : TEXCOORD3; // object space, in metres times _FibreScale
-                half3 ambient : TEXCOORD4;   // SH, per vertex
+                half3 normalWS : TEXCOORD1;
+                float3 fibrePos : TEXCOORD2; // object space, in metres times _FibreScale
+                half3 ambient : TEXCOORD3;   // SH, per vertex
+            #if defined(PAPER_VERTEX_SHADOW_COORD)
+                float4 shadowCoord : TEXCOORD4;
+            #endif
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -98,16 +122,20 @@ Shader "Worldsmith/Paper"
                 VertexPositionInputs p = GetVertexPositionInputs(v.positionOS.xyz);
                 o.positionCS = p.positionCS;
                 o.positionWS = p.positionWS;
-                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                o.fogFactor = ComputeFogFactor(p.positionCS.z);
+                float3 n = TransformObjectToWorldNormal(v.normalOS);
+                o.normalWS = (half3)n;
                 // Object space keeps the grain on the sheet; multiplying by the object's scale keeps it at
                 // the same size on a stretched unit cube as on a small one.
                 float4x4 m = GetObjectToWorldMatrix();
                 float3 scaleOS = float3(length(float3(m[0].x, m[1].x, m[2].x)),
                                         length(float3(m[0].y, m[1].y, m[2].y)),
                                         length(float3(m[0].z, m[1].z, m[2].z)));
-                o.fibrePos = v.positionOS.xyz * scaleOS * _FibreScale;
-                o.ambient = SampleSH(normalize(o.normalWS));
+                // Stretched along the sheet's own x axis, so the grain reads as fibres.
+                o.fibrePos = v.positionOS.xyz * scaleOS * _FibreScale * float3(0.3, 1.0, 1.0);
+                o.ambient = SampleSH(n);
+            #if defined(PAPER_VERTEX_SHADOW_COORD)
+                o.shadowCoord = TransformWorldToShadowCoord(p.positionWS);
+            #endif
                 return o;
             }
 
@@ -140,25 +168,41 @@ Shader "Worldsmith/Paper"
                 half3 baseColor = tint.rgb;
                 half glow = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Glow);
 
-                float3 n = normalize(i.normalWS);
-                float3 viewDir = GetWorldSpaceNormalizeViewDir(i.positionWS);
+                half3 n = normalize(i.normalWS);
+                half3 viewDir = (half3)GetWorldSpaceNormalizeViewDir(i.positionWS);
 
-                #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE) || defined(_MAIN_LIGHT_SHADOWS_SCREEN)
+                #if defined(PAPER_VERTEX_SHADOW_COORD)
+                    Light light = GetMainLight(i.shadowCoord);
+                #elif defined(_MAIN_LIGHT_SHADOWS_CASCADE)
                     Light light = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 #else
                     Light light = GetMainLight();
                 #endif
 
-                // Two-band light: lit paper and folded-away paper, with a soft crease between.
-                half ndl = dot(n, light.direction);
-                half lit = smoothstep(-_BandSoftness, _BandSoftness, ndl) * light.shadowAttenuation;
-                half3 paper = lerp(_ShadeColor.rgb, baseColor, lit);
-                paper *= lerp(0.55h, 1.0h, saturate(light.color.r * 0.3 + light.color.g * 0.59 + light.color.b * 0.11));
+                // Two-band light: lit paper and folded-away paper, with a soft crease between. Shade is the
+                // piece's own colour multiplied down, so ink stays ink and a red roof stays red in shadow.
+                half ndl = dot(n, (half3)light.direction);
+                half lit = smoothstep(-_BandSoftness, _BandSoftness, ndl) * (half)light.shadowAttenuation;
+                half3 paper = baseColor * lerp(_ShadeRatio.rgb, half3(1.0h, 1.0h, 1.0h), lit);
+
+                // The light's own colour (half strength, so paper stays paper) and its strength: dusk warms,
+                // moonlight cools and dims, the player's sunshine brightens.
+                half3 lightColor = (half3)light.color;
+                half lum = dot(lightColor, half3(0.3h, 0.59h, 0.11h));
+                paper *= lerp(half3(1.0h, 1.0h, 1.0h), lightColor / max(lum, 0.001h), 0.5h) * lerp(0.55h, 1.25h, saturate(lum / 1.2h));
                 paper += i.ambient * baseColor * 0.35h;
 
-                // Fibres: fine grain stretched along the sheet's own x axis, so every sheet has texture.
-                half fibre = Noise(i.fibrePos * float3(0.3, 1.0, 1.0));
-                paper *= 1.0h - _FibreStrength + fibre * _FibreStrength * 2.0h;
+                // Fibres: fine grain, faded out where a noise cell is smaller than a pixel (it would only
+                // shimmer), and not computed at all once fully faded.
+                float3 fw = fwidth(i.fibrePos);
+                half fade = 1.0h - (half)smoothstep(0.5, 1.5, max(fw.x, max(fw.y, fw.z)));
+                UNITY_BRANCH
+                if (fade > 0.01h)
+                {
+                    half fibre = Noise(i.fibrePos);
+                    half strength = _FibreStrength * fade;
+                    paper *= 1.0h - strength + fibre * strength * 2.0h;
+                }
 
                 // Edges darken where the sheet turns away from the eye, like printed ink at a fold.
                 half rim = pow(1.0h - saturate(dot(n, viewDir)), 3.0h);
@@ -166,16 +210,15 @@ Shader "Worldsmith/Paper"
 
                 // Light from behind shows through thin paper; lanterns glow from within at night.
                 half back = saturate(-ndl) * _Translucency;
-                paper += baseColor * light.color * back * 0.5h + _GlowColor.rgb * (glow * _WorldsmithNight);
+                paper += baseColor * lightColor * back * 0.5h + _GlowColor.rgb * (glow * (half)_WorldsmithNight);
 
-                half4 col = half4(paper, tint.a);
-                col.rgb = MixFog(col.rgb, i.fogFactor);
-                return col;
+                return half4(paper, tint.a);
             }
             ENDHLSL
         }
 
         // Shadows and depth from URP's own Lit passes, so paper casts and receives like everything else.
+        // They can't be skipped per material: see-through paper turns shadow casting off on its renderers.
         UsePass "Universal Render Pipeline/Lit/ShadowCaster"
         UsePass "Universal Render Pipeline/Lit/DepthOnly"
     }

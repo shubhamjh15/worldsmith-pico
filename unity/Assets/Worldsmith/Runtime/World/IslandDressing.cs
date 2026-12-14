@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using Worldsmith.Core;
@@ -11,14 +12,22 @@ namespace Worldsmith.World
     /// the same and two worlds never do. Pure decoration: no colliders, nothing the hands can hit, and
     /// every piece shares two meshes and one material, so the whole set draws in a few instanced batches,
     /// and none of it casts shadows (each piece is smaller than a shadow texel at this scale).
+    /// Built as a coroutine on a per-frame time budget, so a big island never stalls the headset; every
+    /// piece is made hidden, and the island unfolds it in its turn.
     /// </summary>
     public static class IslandDressing
     {
-        /// <summary>Builds the dressing under <paramref name="parent"/> and returns the pieces in the order they should unfold.</summary>
-        public static List<Transform> Build(WorldSpec world, IslandBuilder island, Transform parent, Material material)
+        /// <summary>
+        /// Builds the dressing under <paramref name="parent"/>, adding the pieces (inactive) to
+        /// <paramref name="pieces"/> in the order they should unfold. Yields a frame whenever a frame has
+        /// spent <paramref name="frameBudget"/> seconds on it; stops early if the parent is destroyed.
+        /// The layout depends only on the world's seed, never on how the frames fall.
+        /// </summary>
+        public static IEnumerator Build(WorldSpec world, IslandBuilder island, Transform parent, Material material,
+                                        List<Transform> pieces, float frameBudget)
         {
-            var pieces = new List<Transform>();
-            if (world == null || world.structures == null || world.structures.Count == 0) return pieces;
+            if (pieces == null || world == null || world.structures == null || world.structures.Count == 0) yield break;
+            var frameStart = Time.realtimeSinceStartup;
 
             var rng = new System.Random(StableHash(world.seed ?? world.title ?? "worldsmith"));
             var grid = WorldLimits.Grid;
@@ -69,6 +78,12 @@ namespace Worldsmith.World
                     stone.localRotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 60f, 0f);
                     stone.localScale = new Vector3(size, 0.0016f, size);
                     pieces.Add(stone);
+                    if (Time.realtimeSinceStartup - frameStart > frameBudget)
+                    {
+                        yield return null;
+                        if (parent == null) yield break;
+                        frameStart = Time.realtimeSinceStartup;
+                    }
                 }
             }
 
@@ -110,6 +125,12 @@ namespace Worldsmith.World
                     tree.localScale = new Vector3(height * 0.72f, height, height * 0.72f);
                     pieces.Add(tree);
                     trees++;
+                    if (Time.realtimeSinceStartup - frameStart > frameBudget)
+                    {
+                        yield return null;
+                        if (parent == null) yield break;
+                        frameStart = Time.realtimeSinceStartup;
+                    }
                 }
                 blocked[x, y] = true;
             }
@@ -130,14 +151,19 @@ namespace Worldsmith.World
                 pieces.Add(rock);
                 blocked[x, y] = true;
                 rocks--;
+                if (Time.realtimeSinceStartup - frameStart > frameBudget)
+                {
+                    yield return null;
+                    if (parent == null) yield break;
+                    frameStart = Time.realtimeSinceStartup;
+                }
             }
-
-            return pieces;
         }
 
         private static Transform Piece(string name, Mesh mesh, Transform parent, Material material, Color colour)
         {
             var go = new GameObject(name);
+            go.SetActive(false); // hidden until the island unfolds it
             go.transform.SetParent(parent, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var r = go.AddComponent<MeshRenderer>();
