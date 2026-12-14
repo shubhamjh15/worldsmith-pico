@@ -264,14 +264,14 @@ cloudflare-workers, claude, anthropic-api, claude-code, pico-cli, tripo, node.js
 
 ## Links
 - Code (MIT): https://github.com/shubhamjh15/worldsmith-pico
-- APK: [release link]
+- APK: https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.1.0 (Worldsmith.apk, arm64, 46 MB)
 - Demo video (public YouTube, under 3 minutes): [link]
 - Testing instructions: https://github.com/shubhamjh15/worldsmith-pico/blob/main/docs/TESTING.md
 
 ---
 
 ## Before you press Submit
-- [ ] The APK release exists and will not change until winners are announced.
+- [x] The APK release exists (v0.1.0) and will not change until winners are announced. A later build gets a new tag, and the link above is updated before submitting.
 - [ ] The video is public on YouTube, under 3 minutes, includes real emulator capture, explains how the agent built
       the project (needed for both special categories), and has no copyrighted music.
 - [ ] Every [bracketed] part above is filled in or removed.
