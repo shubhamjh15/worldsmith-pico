@@ -36,6 +36,11 @@ namespace Worldsmith.World
         public event Action CreationFinished;
         /// <summary>The director failed and there was no fallback.</summary>
         public event Action<string> WorldFailed;
+        /// <summary>
+        /// Something the player should be told in the book's voice, e.g. that the relay was unreachable and
+        /// a Showcase world opened instead of the one they wrote. Plain text; the view makes it safe to show.
+        /// </summary>
+        public event Action<string> Notice;
 
         public VillageSimulation Simulation { get; private set; }
         /// <summary>What the village believes about the player. Reset with each new world.</summary>
@@ -49,6 +54,8 @@ namespace Worldsmith.World
         public VillagerView FindVillager(string id) => _villagers.Find(v => v != null && v.State.Plan.id == id);
         /// <summary>Set false to freeze the clock, e.g. while the player reads the chronicle.</summary>
         public bool Running { get; set; } = true;
+        /// <summary>Set while the app is paused (headset off, system menu): no clock, no village turns.</summary>
+        public bool Paused { get; set; }
 
         private readonly List<VillagerView> _villagers = new List<VillagerView>();
         private readonly OfflineVillageBrain _offline = new OfflineVillageBrain();
@@ -57,23 +64,23 @@ namespace Worldsmith.World
         private float _activeEventUntil;
         private float _nextTick;
         private bool _tickInFlight;
-        private int _chronicleSeen;
         private WorldEvent _chronicledEvent;
+        // The day the expansion planner last looked at. Its frontier search is costly and nothing in it
+        // changes within a day, so it runs once per new day instead of every frame.
+        private int _expansionDay = -1;
 
         // Created on first use so settings assigned from code (see WorldsmithBootstrap) are picked up.
         private RelayClient Relay => _relay ?? (_relay = new RelayClient(relaySettings));
 
         public void StartFromSeed(string seed, WorldSpec fallback)
         {
-            StopAllCoroutines();
-            _tickInFlight = false;
+            StopWork();
             StartCoroutine(FromSeed(seed, fallback));
         }
 
         public void StartFromShowcase(WorldSpec world)
         {
-            StopAllCoroutines();
-            _tickInFlight = false;
+            StopWork();
             UsingRelay = false;
             StartCoroutine(Begin(world, world != null ? world.seed : null));
         }
@@ -88,16 +95,30 @@ namespace Worldsmith.World
 
         public void Clear()
         {
-            StopAllCoroutines();
-            _tickInFlight = false;
+            StopWork();
             foreach (var v in _villagers) if (v != null) Destroy(v.gameObject);
             _villagers.Clear();
             island.Clear();
             expansion?.Clear();
             Expansion = null;
+            _expansionDay = -1;
             Faith = new Faith();
             Simulation = null;
             CurrentWorld = null;
+        }
+
+        /// <summary>Stops the creation moment and any village turn, and drops relay requests still waiting.</summary>
+        private void StopWork()
+        {
+            StopAllCoroutines();
+            _tickInFlight = false;
+            _relay?.Cancel();
+        }
+
+        private void OnDestroy()
+        {
+            _relay?.Cancel();
+            if (room != null) room.Ready -= OnRoomReady;
         }
 
         /// <summary>
@@ -124,6 +145,7 @@ namespace Worldsmith.World
         {
             if (Simulation == null || map == null) return;
             Expansion = new ExpansionPlanner(map);
+            _expansionDay = -1;
             expansion?.ShowRoom(map);
         }
 
@@ -131,6 +153,8 @@ namespace Worldsmith.World
         {
             if (Expansion == null) return;
             var day = Simulation.Day;
+            if (day == _expansionDay) return;
+            _expansionDay = day;
             for (var guard = 0; guard < 8; guard++)
             {
                 var u = Expansion.Update(day);
@@ -161,6 +185,7 @@ namespace Worldsmith.World
             {
                 Status?.Invoke("Offline: opening a Showcase world.");
                 UsingRelay = false;
+                if (fallback != null) Notice?.Invoke(InsteadNotice("Offline", fallback));
                 yield return Begin(fallback, seed);
                 yield break;
             }
@@ -175,6 +200,7 @@ namespace Worldsmith.World
                 if (fallback == null) { WorldFailed?.Invoke(error ?? "The ink ran dry."); yield break; }
                 world = fallback;
                 UsingRelay = false;
+                Notice?.Invoke(InsteadNotice(Relay.IsConfigured ? "The ink ran dry" : "Offline", fallback));
             }
             else
             {
@@ -183,13 +209,19 @@ namespace Worldsmith.World
             yield return Begin(world, seed);
         }
 
+        /// <summary>"Offline, so the quill opened Ember Cove instead."</summary>
+        private static string InsteadNotice(string why, WorldSpec opened)
+        {
+            var title = opened != null && !string.IsNullOrWhiteSpace(opened.title) ? opened.title.Trim() : "a Showcase world";
+            return $"{why}, so the quill opened {title} instead.";
+        }
+
         private IEnumerator Begin(WorldSpec world, string seed)
         {
             if (world == null) { Status?.Invoke("No world to open."); WorldFailed?.Invoke("No world to open."); yield break; }
             foreach (var v in _villagers) if (v != null) Destroy(v.gameObject);
             _villagers.Clear();
             _activeEvent = null;
-            _chronicleSeen = 0;
             Simulation = null; // the clock stays still until the world has risen
 
             CurrentWorld = world;
@@ -197,7 +229,7 @@ namespace Worldsmith.World
             sim.ScheduledEventStarted += OnEvent;
             sim.VillagerSpoke += v =>
             {
-                FindVillager(v.Plan.id)?.Speak(v.Say);
+                FindVillager(v.Plan.id)?.Speak(ModelText.Safe(v.Say)); // the model's words, never its tags
                 VillagerSpoke?.Invoke(v);
             };
 
@@ -206,7 +238,8 @@ namespace Worldsmith.World
 
             for (int i = 0; i < sim.Villagers.Count; i++)
             {
-                var colour = FolioPalette.FromWorld(world.palette, 1 + i);
+                // A wash from the world's palette, never the ink entry: dark villagers vanish on the island.
+                var colour = FolioPalette.VillagerTint(world.palette, i);
                 var view = VillagerView.Create(sim.Villagers[i], island, colour);
                 view.SetStandUp(0f);
                 _villagers.Add(view);
@@ -248,7 +281,7 @@ namespace Worldsmith.World
 
         private void Update()
         {
-            if (Simulation == null || !Running) return;
+            if (Simulation == null || !Running || Paused) return;
             Simulation.Advance(Mathf.Min(Time.deltaTime, 0.1f) * hoursPerSecond);
 
             if (_activeEvent != null && Time.time > _activeEventUntil) _activeEvent = null;
@@ -259,33 +292,38 @@ namespace Worldsmith.World
                 _nextTick = Time.time + tickIntervalSeconds;
                 StartCoroutine(TakeTurn());
             }
-
-            var lines = Simulation.Chronicle;
-            while (_chronicleSeen < lines.Count) ChronicleLine?.Invoke(lines[_chronicleSeen++]);
         }
 
         private IEnumerator TakeTurn()
         {
             _tickInFlight = true;
-            var recent = Simulation.DrainRecentEvents();
+            var sim = Simulation;
+            var recent = sim.DrainRecentEvents();
             TickResponse response = null;
 
-            if (UsingRelay)
+            if (UsingRelay && Relay.IsAvailable)
             {
                 string error = null;
-                yield return Relay.Tick(Simulation, recent, r => response = r, e => error = e);
+                yield return Relay.Tick(sim, recent, r => response = r, e => error = e);
                 if (response == null) Debug.Log($"[Worldsmith] Village turn fell back offline: {error}");
+                if (sim != Simulation) { _tickInFlight = false; yield break; } // the world changed while we waited
             }
 
-            if (response == null) response = _offline.Decide(Simulation, _activeEvent, recent);
+            if (response == null) response = _offline.Decide(sim, _activeEvent, recent);
             if (_activeEvent != null && response.chronicle == _activeEvent.description)
             {
                 // Write each event into the chronicle once, not on every turn while it lasts.
                 if (_chronicledEvent == _activeEvent) response.chronicle = null;
                 _chronicledEvent = _activeEvent;
             }
-            Simulation.ApplyTick(response);
+            // A turn adds at most one chronicle line. Comparing the newest line before and after (by
+            // reference) finds it even if the simulation keeps only its latest lines.
+            var lines = sim.Chronicle;
+            var newestBefore = lines.Count > 0 ? lines[lines.Count - 1] : null;
+            sim.ApplyTick(response);
             _tickInFlight = false;
+            if (lines.Count > 0 && !ReferenceEquals(lines[lines.Count - 1], newestBefore))
+                ChronicleLine?.Invoke(lines[lines.Count - 1]);
         }
     }
 }

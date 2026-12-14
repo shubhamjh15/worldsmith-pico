@@ -13,6 +13,8 @@ namespace Worldsmith.Core.Flow
     {
         /// <summary>Seconds of no new action before the next hint appears.</summary>
         public const float IdleBeforeHint = 3.5f;
+        /// <summary>Shown, ahead of any other hint, while the headset sees no hands (or controllers) at all.</summary>
+        public const string HandsHint = "Hold your hands up in front of you.";
 
         public CoachStep Step { get; private set; } = CoachStep.PickCard;
         /// <summary>The hint on show, or null.</summary>
@@ -23,6 +25,23 @@ namespace Worldsmith.Core.Flow
 
         private readonly HashSet<CoachStep> _learned = new HashSet<CoachStep>();
         private float _idle;
+        private bool _handsMissing;
+
+        /// <summary>True while the hands hint has the slip.</summary>
+        public bool HandsMissing => _handsMissing;
+
+        /// <summary>
+        /// The input layer reports that no hands have been seen for a while (true) or that they have
+        /// appeared (false). The hands hint replaces whatever is showing until they do; then the usual
+        /// lesson comes back after the usual idle pause.
+        /// </summary>
+        public void SetHandsMissing(bool missing)
+        {
+            if (_handsMissing == missing) return;
+            _handsMissing = missing;
+            _idle = 0f;
+            Show(missing ? HandsHint : null);
+        }
 
         public Coach(IEnumerable<CoachStep> alreadyLearned = null)
         {
@@ -63,6 +82,7 @@ namespace Worldsmith.Core.Flow
         /// </summary>
         public void Update(float dt, bool canTeach)
         {
+            if (_handsMissing) { Show(HandsHint); return; }
             if (Step == CoachStep.Done) { Show(null); return; }
             if (!canTeach) { _idle = 0f; Show(null); return; }
             _idle += Math.Max(0f, Math.Min(dt, 0.1f));
@@ -77,7 +97,7 @@ namespace Worldsmith.Core.Flow
         {
             if (!_learned.Add(step)) return;
             if (step != Step) return; // learned ahead of time: it will simply be skipped
-            Show(null);
+            if (!_handsMissing) Show(null);
             Step = NextStep();
         }
 

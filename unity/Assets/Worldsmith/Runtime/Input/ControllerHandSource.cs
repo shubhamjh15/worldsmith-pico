@@ -1,0 +1,193 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.XR;
+using Worldsmith.Core.Interaction;
+
+namespace Worldsmith.Input
+{
+    /// <summary>
+    /// PICO controllers as a stand-in for hands, through Unity XR's standard input devices, so the
+    /// experience still works when hand tracking is off or the player picks up the controllers.
+    /// Trigger = pinch (tap, or hold on the ground for a gift), both triggers pulled apart = stretch time,
+    /// grip held over the island = rain (grip + A/X = sun), B/Y = turn the page. The controller's own
+    /// pose is the pointing ray. It stands down whenever real hands are tracked, so the two never
+    /// double up; GestureInput tells it when that is.
+    /// </summary>
+    public sealed class ControllerHandSource : MonoBehaviour, IHandSource
+    {
+        [Tooltip("Tracking space the controller poses are reported in: the XR Origin's Camera Offset. Uses the main camera's parent when empty.")]
+        public Transform trackingSpace;
+        [Tooltip("Controllers must be at least this far apart (m) before a two-trigger stretch starts.")]
+        public float stretchMinSeparation = 0.08f;
+
+        public event Action<RawGesture> Performed;
+        public Ray? Pointer { get; private set; }
+        public bool IsTracking { get; private set; }
+
+        /// <summary>Returns true while real hands are tracked; the controllers then stay silent.</summary>
+        public Func<bool> HandsTracking { get; set; }
+
+        private sealed class Pad
+        {
+            public readonly InputDeviceCharacteristics Side;
+            public InputDevice Device;
+            public bool Live;
+            public Vector3 Position;
+            public Ray Ray;
+            public bool Trigger, Grip, Primary, Secondary;
+            public bool WasTrigger, WasSecondary;
+            public float PressedAt;
+            public Ray PressRay;
+            public bool HoldSent;
+            public float GripFor;
+            public bool GripSent;
+            public Pad(InputDeviceCharacteristics side) { Side = side; }
+        }
+
+        private readonly Pad _left = new Pad(InputDeviceCharacteristics.Left);
+        private readonly Pad _right = new Pad(InputDeviceCharacteristics.Right);
+        private readonly List<InputDevice> _found = new List<InputDevice>();
+        private float _nextScan;
+        private float _stretchBase = -1f;
+
+        private void Update()
+        {
+            if (HandsTracking != null && HandsTracking())
+            {
+                // Hands win: forget any half-finished press so nothing fires when the controllers return.
+                StandDown();
+                return;
+            }
+
+            if ((!_left.Device.isValid || !_right.Device.isValid) && Time.unscaledTime >= _nextScan)
+            {
+                _nextScan = Time.unscaledTime + 1f; // controllers connect rarely; look once a second, not every frame
+                Find(_left);
+                Find(_right);
+            }
+
+            var space = trackingSpace;
+            if (space == null && Camera.main != null) space = Camera.main.transform.parent;
+            Read(_left, space);
+            Read(_right, space);
+            IsTracking = _left.Live || _right.Live;
+            var main = _right.Live ? _right : _left;
+            Pointer = main.Live ? main.Ray : (Ray?)null;
+            if (!IsTracking) { _stretchBase = -1f; return; }
+
+            var both = BothTriggers();
+            Step(_left, both);
+            Step(_right, both);
+            StepStretch(both);
+        }
+
+        private void Find(Pad pad)
+        {
+            if (pad.Device.isValid) return;
+            _found.Clear();
+            InputDevices.GetDevicesWithCharacteristics(InputDeviceCharacteristics.Controller | pad.Side, _found);
+            if (_found.Count > 0) pad.Device = _found[0];
+        }
+
+        private static void Read(Pad pad, Transform space)
+        {
+            pad.WasTrigger = pad.Trigger;
+            pad.WasSecondary = pad.Secondary;
+            pad.Live = false;
+            var d = pad.Device;
+            if (!d.isValid) { pad.Trigger = pad.Grip = pad.Primary = pad.Secondary = false; return; }
+            if (d.TryGetFeatureValue(CommonUsages.isTracked, out bool tracked) && !tracked)
+            {
+                pad.Trigger = pad.Grip = pad.Primary = pad.Secondary = false;
+                return;
+            }
+            if (!d.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 position)) return;
+            if (!d.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion rotation)) return;
+
+            var worldPos = space != null ? space.TransformPoint(position) : position;
+            var worldRot = space != null ? space.rotation * rotation : rotation;
+            pad.Position = worldPos;
+            pad.Ray = new Ray(worldPos, worldRot * Vector3.forward);
+            pad.Live = true;
+
+            pad.Trigger = d.TryGetFeatureValue(CommonUsages.triggerButton, out bool trigger) && trigger;
+            pad.Grip = d.TryGetFeatureValue(CommonUsages.gripButton, out bool grip) && grip;
+            pad.Primary = d.TryGetFeatureValue(CommonUsages.primaryButton, out bool primary) && primary;
+            pad.Secondary = d.TryGetFeatureValue(CommonUsages.secondaryButton, out bool secondary) && secondary;
+        }
+
+        private bool BothTriggers() => _left.Live && _right.Live && _left.Trigger && _right.Trigger;
+
+        private void Step(Pad p, bool both)
+        {
+            if (!p.Live) { p.GripFor = 0f; p.GripSent = false; return; }
+
+            // Trigger: a pinch. The tap acts on what was pointed at when the trigger went down.
+            if (p.Trigger && !p.WasTrigger) { p.PressedAt = Time.time; p.PressRay = p.Ray; p.HoldSent = both; }
+            if (p.Trigger && !p.HoldSent && !both && Time.time - p.PressedAt >= GestureRouter.HoldSeconds)
+            {
+                p.HoldSent = true;
+                // How far the pointed spot wandered half a metre out, comparable to a fingertip's drift.
+                var moved = Vector3.Distance(p.PressRay.GetPoint(0.5f), p.Ray.GetPoint(0.5f));
+                Raise(Gesture.PinchHold, p.PressRay, Time.time - p.PressedAt, false, moved);
+            }
+            if (!p.Trigger && p.WasTrigger && !p.HoldSent && !both) Raise(Gesture.PinchTap, p.PressRay, 0f, false, 0f);
+            if (both) p.HoldSent = true; // a two-trigger stretch is never also a tap or a hold
+
+            // Grip held: weather over what the controller points at; A/X held with it asks for sun.
+            if (p.Grip && !p.Trigger)
+            {
+                p.GripFor += Time.deltaTime;
+                if (!p.GripSent && p.GripFor >= GestureRouter.PalmSeconds)
+                {
+                    p.GripSent = true;
+                    Raise(Gesture.PalmOver, p.Ray, p.GripFor, p.Primary, 0f);
+                }
+            }
+            else { p.GripFor = 0f; p.GripSent = false; }
+
+            // B/Y: turn the page the controller points at.
+            if (p.Secondary && !p.WasSecondary && !p.Trigger) Raise(Gesture.PageSwipe, p.Ray, 0f, false, 0f);
+        }
+
+        private void StepStretch(bool both)
+        {
+            if (!both) { _stretchBase = -1f; return; }
+            var d = Vector3.Distance(_left.Position, _right.Position);
+            if (_stretchBase < 0f)
+            {
+                if (d >= stretchMinSeparation) _stretchBase = d;
+                return;
+            }
+            var delta = d - _stretchBase;
+            if (Mathf.Abs(delta) >= 0.03f)
+            {
+                _stretchBase = d;
+                var mid = (_left.Position + _right.Position) * 0.5f;
+                Raise(Gesture.TwoHandStretch, new Ray(mid, Vector3.down), delta, false, 0f);
+            }
+        }
+
+        private void StandDown()
+        {
+            IsTracking = false;
+            Pointer = null;
+            _stretchBase = -1f;
+            Forget(_left);
+            Forget(_right);
+        }
+
+        private static void Forget(Pad p)
+        {
+            p.Live = false;
+            p.Trigger = p.WasTrigger = p.Grip = p.Primary = p.Secondary = p.WasSecondary = false;
+            p.HoldSent = true; // nothing half-finished fires once the controllers are back
+            p.GripFor = 0f;
+            p.GripSent = false;
+        }
+
+        private void Raise(Gesture g, Ray ray, float magnitude, bool palmUp, float moved) =>
+            Performed?.Invoke(new RawGesture { Gesture = g, Ray = ray, Magnitude = magnitude, PalmUp = palmUp, Moved = moved });
+    }
+}

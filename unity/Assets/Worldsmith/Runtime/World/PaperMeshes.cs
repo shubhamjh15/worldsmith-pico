@@ -171,6 +171,84 @@ namespace Worldsmith.World
             }
         }
 
+        private static Mesh _box, _blot, _inkPot, _feather;
+
+        /// <summary>
+        /// A unit cube centred on the origin (x, y and z from -0.5 to 0.5), flat-shaded, with no collider:
+        /// the shared stand-in for CreatePrimitive(Cube) wherever a piece only needs to be drawn.
+        /// </summary>
+        public static Mesh Box
+        {
+            get
+            {
+                if (_box != null) return _box;
+                _box = Slab(new[] { new Vector2(-0.5f, -0.5f), new Vector2(0.5f, -0.5f), new Vector2(0.5f, 0.5f), new Vector2(-0.5f, 0.5f) }, -0.5f, 0.5f);
+                _box.name = "Paper box";
+                return _box;
+            }
+        }
+
+        /// <summary>
+        /// A round ink blot with a soft hand-made wobble: unit diameter (about -0.5 to 0.5 in x and z) and
+        /// unit height (y from -0.5 to 0.5), so it scales like a flattened cylinder.
+        /// </summary>
+        public static Mesh Blot
+        {
+            get
+            {
+                if (_blot != null) return _blot;
+                const int segments = 40;
+                var ring = new Vector2[segments];
+                for (var i = 0; i < segments; i++)
+                {
+                    var a = i * Mathf.PI * 2f / segments;
+                    var r = 0.5f * (1f + 0.035f * Mathf.Sin(3f * a + 0.7f) + 0.025f * Mathf.Sin(7f * a + 2.1f) + 0.015f * Mathf.Sin(11f * a));
+                    ring[i] = new Vector2(Mathf.Cos(a) * r, Mathf.Sin(a) * r);
+                }
+                _blot = Slab(ring, -0.5f, 0.5f);
+                _blot.name = "Ink blot";
+                return _blot;
+            }
+        }
+
+        /// <summary>
+        /// A low, faceted ink pot: an eight-sided body, a narrow neck and a lip. 1 unit across and 0.8 tall,
+        /// resting on y = 0, every face flat so it reads as folded card.
+        /// </summary>
+        public static Mesh InkPot
+        {
+            get
+            {
+                if (_inkPot != null) return _inkPot;
+                var body = Slab(Circle(Vector2.zero, 0.5f, 8), 0f, 0.5f);
+                var shoulder = Slab(Circle(Vector2.zero, 0.42f, 8), 0.5f, 0.58f);
+                var neck = Slab(Circle(Vector2.zero, 0.26f, 8), 0.58f, 0.72f);
+                var lip = Slab(Circle(Vector2.zero, 0.33f, 8), 0.72f, 0.8f);
+                _inkPot = Combine("Paper ink pot", body, shoulder, neck, lip);
+                return _inkPot;
+            }
+        }
+
+        /// <summary>
+        /// The vane of a quill feather cut from card: a slim leaf 1 unit long (y from 0.15 to 1) and about
+        /// 0.16 wide, thin in z. The shaft runs along y from 0; build it separately (e.g. a scaled Box).
+        /// </summary>
+        public static Mesh Feather
+        {
+            get
+            {
+                if (_feather != null) return _feather;
+                _feather = Extrude(new[]
+                {
+                    new Vector2(0f, 0.15f), new Vector2(0.06f, 0.25f), new Vector2(0.09f, 0.45f), new Vector2(0.085f, 0.7f),
+                    new Vector2(0.05f, 0.9f), new Vector2(0f, 1f), new Vector2(-0.045f, 0.88f), new Vector2(-0.07f, 0.65f),
+                    new Vector2(-0.065f, 0.4f), new Vector2(-0.04f, 0.22f),
+                }, 0.012f);
+                _feather.name = "Paper feather";
+                return _feather;
+            }
+        }
+
         /// <summary>
         /// A prism from a star-shaped ring (XZ) between two heights. Caps fan from the ring's centre, so the
         /// ring may be concave as long as every point can see the centre; side faces are split per edge.

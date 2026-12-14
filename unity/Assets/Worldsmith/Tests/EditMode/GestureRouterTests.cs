@@ -39,8 +39,67 @@ namespace Worldsmith.Tests
         {
             var r = new GestureRouter();
             Assert.IsTrue(r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.01f, 0).IsNone);
-            Assert.AreEqual(6f, r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.25f, 0).Amount, 1e-4f);
-            Assert.AreEqual(-6f, r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, -0.25f, 0).Amount, 1e-4f);
+            Assert.AreEqual(6.24f, r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.25f, 0.1f).Amount, 1e-4f,
+                "the stretch built before it armed is used, not lost");
+            Assert.IsTrue(r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.01f, 0.2f).IsNone, "jitter while stretching");
+            Assert.AreEqual(-6f, r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, -0.25f, 0.3f).Amount, 1e-4f);
+        }
+
+        [Test]
+        public void AStretchMustBuildUpBeforeTimeMoves()
+        {
+            var r = new GestureRouter();
+            Assert.IsTrue(r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.03f, 0f).IsNone, "3 cm alone is not yet a stretch");
+            var scrub = r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.03f, 0.5f);
+            Assert.AreEqual(IntentKind.TimeScrub, scrub.Kind);
+            Assert.AreEqual(0.06f * GestureRouter.HoursPerMetre, scrub.Amount, 1e-4f);
+            Assert.AreEqual(IntentKind.TimeScrub, r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.03f, 1.2f).Kind,
+                "once armed, a slow pull keeps moving time");
+        }
+
+        [Test]
+        public void ANewStretchWaitsOutTheCooldownAndBuildsUpAgain()
+        {
+            var r = new GestureRouter();
+            Assert.AreEqual(IntentKind.TimeScrub, r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.1f, 0f).Kind);
+            // Hands let go and come back together: a new stretch inside the cooldown does nothing.
+            Assert.IsTrue(r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.1f, 1.2f).IsNone, "cooldown");
+            // Long after, a lone 3 cm twitch is not enough; a real pull is.
+            Assert.IsTrue(r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.03f, 10f).IsNone);
+            Assert.AreEqual(IntentKind.TimeScrub, r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.03f, 10.3f).Kind);
+        }
+
+        [Test]
+        public void StretchIgnoresBadNumbers()
+        {
+            var r = new GestureRouter();
+            Assert.IsTrue(r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, float.NaN, 0f).IsNone);
+            Assert.IsTrue(r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, float.PositiveInfinity, 0f).IsNone);
+        }
+
+        [Test]
+        public void ASwipeTurnsOnePageAtATime()
+        {
+            var r = new GestureRouter();
+            Assert.AreEqual(IntentKind.NewWorld, r.Route(Gesture.PageSwipe, Book, 0, 0f).Kind);
+            Assert.IsTrue(r.Route(Gesture.PageSwipe, Book, 0, 0.5f).IsNone, "one flick, one page");
+            Assert.AreEqual(IntentKind.NewWorld, r.Route(Gesture.PageSwipe, Book, 0, 1.5f).Kind);
+        }
+
+        [Test]
+        public void ASteadyHoldOnACardTheAtlasOrTheQuillIsATap()
+        {
+            var r = new GestureRouter();
+            var card = new HandTarget { Kind = TargetKind.Card, Id = "Forgive Bo." };
+            var quill = new HandTarget { Kind = TargetKind.Quill };
+            Assert.AreEqual(IntentKind.PickCard, r.Route(Gesture.PinchHold, card, 0.8f, 0, moved: 0.01f).Kind);
+            Assert.AreEqual("Forgive Bo.", r.Route(Gesture.PinchHold, card, 0.8f, 0).Target.Id);
+            Assert.AreEqual(IntentKind.OpenChronicle, r.Route(Gesture.PinchHold, Book, 0.8f, 0).Kind);
+            Assert.AreEqual(IntentKind.StartWriting, r.Route(Gesture.PinchHold, quill, 0.8f, 0, moved: GestureRouter.TapSlop).Kind);
+            Assert.IsTrue(r.Route(Gesture.PinchHold, card, 0.8f, 0, moved: 0.08f).IsNone, "a hand that wandered off is not a tap");
+            Assert.IsTrue(r.Route(Gesture.PinchHold, card, 0.2f, 0).IsNone, "too short to be a hold");
+            Assert.AreEqual(IntentKind.PlaceGift, r.Route(Gesture.PinchHold, Ground, 0.8f, 0, moved: 0.08f).Kind,
+                "the ground keeps its own hold");
         }
 
         [Test]
@@ -50,7 +109,10 @@ namespace Worldsmith.Tests
             Assert.IsTrue(r.Route(Gesture.PinchHold, Ground, 0.2f, 0).IsNone);
             var gift = r.Route(Gesture.PinchHold, Ground, 0.8f, 0);
             Assert.AreEqual(IntentKind.PlaceGift, gift.Kind);
-            StringAssert.Contains("5,6", gift.WorldDescription);
+            StringAssert.Contains("the village", gift.WorldDescription, "no name falls back to the village");
+            StringAssert.DoesNotContain("5,6", gift.WorldDescription, "villagers hear a place, not grid numbers");
+            var named = r.Route(Gesture.PinchHold, new HandTarget { Kind = TargetKind.Ground, Name = "the meadow", Cell = new Cell(5, 6) }, 0.8f, 0);
+            Assert.AreEqual("A giant hand left a gift in the meadow", named.WorldDescription);
         }
 
         [Test]

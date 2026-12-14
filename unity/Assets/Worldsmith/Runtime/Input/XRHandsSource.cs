@@ -22,6 +22,8 @@ namespace Worldsmith.Input
         public float pinchOff = 0.035f;
         public float openPalmReach = 0.075f;
         public float swipeSpeed = 1.1f;
+        [Tooltip("Fingertips must be at least this far apart (m) before a two-hand stretch starts, so hands brushing together never move time.")]
+        public float stretchMinSeparation = 0.08f;
 
         public event Action<RawGesture> Performed;
         public Ray? Pointer { get; private set; }
@@ -41,6 +43,10 @@ namespace Worldsmith.Input
             public bool Pinching;
             public float PinchStart;
             public bool HoldSent;
+            // Where the pinch began: the tap acts on what was under the finger when it closed, not where
+            // the hand has drifted by the time the fingers part.
+            public Ray PinchRay;
+            public Vector3 PinchTip;
             public Vector3 Tip, Thumb, Palm, PalmUp, LastPalm;
             public bool Open;
             public float OpenFor;
@@ -101,16 +107,20 @@ namespace Worldsmith.Input
             var gap = Vector3.Distance(s.Tip, s.Thumb);
             var ray = head != null ? new Ray(head.position, (s.Tip - head.position).normalized) : new Ray(s.Tip, Vector3.down);
 
-            if (!s.Pinching && gap < pinchOn) { s.Pinching = true; s.PinchStart = Time.time; s.HoldSent = false; }
+            if (!s.Pinching && gap < pinchOn)
+            {
+                s.Pinching = true; s.PinchStart = Time.time; s.HoldSent = false;
+                s.PinchRay = ray; s.PinchTip = s.Tip;
+            }
             else if (s.Pinching && gap > pinchOff)
             {
                 s.Pinching = false;
-                if (!s.HoldSent && !BothPinching()) Raise(Gesture.PinchTap, ray, 0f, false);
+                if (!s.HoldSent && !BothPinching()) Raise(Gesture.PinchTap, s.PinchRay, 0f, false);
             }
             if (s.Pinching && !s.HoldSent && !BothPinching() && Time.time - s.PinchStart >= GestureRouter.HoldSeconds)
             {
                 s.HoldSent = true;
-                Raise(Gesture.PinchHold, ray, Time.time - s.PinchStart, false);
+                Raise(Gesture.PinchHold, s.PinchRay, Time.time - s.PinchStart, false, Vector3.Distance(s.Tip, s.PinchTip));
             }
 
             // Palm held flat over the island: back of hand up means palm down (rain), palm up asks for sun.
@@ -130,20 +140,26 @@ namespace Worldsmith.Input
             s.SwipeCooldown -= Time.deltaTime;
             var velocity = Time.deltaTime > 0f ? (s.Palm - s.LastPalm) / Time.deltaTime : Vector3.zero;
             var sideways = new Vector3(velocity.x, 0f, velocity.z).magnitude;
-            if (s.Open && s.SwipeCooldown <= 0f && sideways > swipeSpeed && Mathf.Abs(velocity.y) < sideways * 0.5f)
+            if (s.Open && !s.Pinching && !BothPinching() && s.SwipeCooldown <= 0f && sideways > swipeSpeed && Mathf.Abs(velocity.y) < sideways * 0.5f)
             {
                 s.SwipeCooldown = 1f;
                 Raise(Gesture.PageSwipe, new Ray(s.Palm, Vector3.down), 0f, false);
             }
         }
 
-        private bool BothPinching() => _left.Pinching && _right.Pinching;
+        private bool BothPinching() => _left.Tracked && _right.Tracked && _left.Pinching && _right.Pinching;
 
         private void StepStretch()
         {
             if (!BothPinching()) { _stretchBase = -1f; return; }
             var d = Vector3.Distance(_left.Tip, _right.Tip);
-            if (_stretchBase < 0f) { _stretchBase = d; _left.HoldSent = _right.HoldSent = true; return; }
+            if (_stretchBase < 0f)
+            {
+                // Both hands pinching is a two-hand gesture either way, so neither pinch becomes a tap or a hold.
+                _left.HoldSent = _right.HoldSent = true;
+                if (d >= stretchMinSeparation) _stretchBase = d;
+                return;
+            }
             var delta = d - _stretchBase;
             if (Mathf.Abs(delta) >= 0.03f)
             {
@@ -152,8 +168,8 @@ namespace Worldsmith.Input
             }
         }
 
-        private void Raise(Gesture g, Ray ray, float magnitude, bool palmUp) =>
-            Performed?.Invoke(new RawGesture { Gesture = g, Ray = ray, Magnitude = magnitude, PalmUp = palmUp });
+        private void Raise(Gesture g, Ray ray, float magnitude, bool palmUp, float moved = 0f) =>
+            Performed?.Invoke(new RawGesture { Gesture = g, Ray = ray, Magnitude = magnitude, PalmUp = palmUp, Moved = moved });
     }
 }
 #endif

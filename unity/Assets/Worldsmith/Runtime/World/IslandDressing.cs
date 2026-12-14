@@ -9,7 +9,8 @@ namespace Worldsmith.World
     /// stepping-stone paths from every building to the heart of the village, a ring of folded pines and
     /// loose rocks around the coast, all placed from the world's own seed, so the same world always looks
     /// the same and two worlds never do. Pure decoration: no colliders, nothing the hands can hit, and
-    /// every piece shares two meshes and one material, so the whole set draws in a few instanced batches.
+    /// every piece shares two meshes and one material, so the whole set draws in a few instanced batches,
+    /// and none of it casts shadows (each piece is smaller than a shadow texel at this scale).
     /// </summary>
     public static class IslandDressing
     {
@@ -22,7 +23,7 @@ namespace Worldsmith.World
             var rng = new System.Random(StableHash(world.seed ?? world.title ?? "worldsmith"));
             var grid = WorldLimits.Grid;
             var cell = island.CellSize;
-            var top = 0.012f; // the top sheet of the island
+            var top = IslandBuilder.SurfaceY; // the top sheet of the island
 
             // Cells a building stands on, and a one-cell margin around it, stay clear.
             var blocked = new bool[grid, grid];
@@ -141,6 +142,9 @@ namespace Worldsmith.World
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var r = go.AddComponent<MeshRenderer>();
             r.sharedMaterial = material;
+            // Every dressing piece is a couple of centimetres at most: far below a shadow texel, so it
+            // only costs shadow-pass draw calls. The island's sheets and buildings carry the shadows.
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             Block.Clear();
             Block.SetColor(BaseColorId, colour);
             r.SetPropertyBlock(Block);

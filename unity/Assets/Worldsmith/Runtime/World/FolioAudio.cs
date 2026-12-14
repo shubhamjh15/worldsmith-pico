@@ -10,6 +10,9 @@ namespace Worldsmith.World
     /// says when each sound happens, so the scratch, the folds, a pop at every building, the villagers
     /// standing and the closing chime land on the same frames in every take. Each pop comes from the
     /// building it belongs to, so in the headset you hear the village unfold around the book.
+    /// A few sounds PaperSynth doesn't make are synthesised here the same way: a page turning (PageTurn),
+    /// a soft wooden tick for hover and presses (Tick), and a quiet paper-and-air ambience that breathes
+    /// under a living world and falls silent when the page is blank.
     /// </summary>
     public sealed class FolioAudio : MonoBehaviour
     {
@@ -18,10 +21,15 @@ namespace Worldsmith.World
         [Tooltip("Metres at which a sound is at full volume; the island is small, so keep this close.")]
         public float minDistance = 0.15f;
         public int voices = 12;
+        [Tooltip("Ambience level while a world is alive (0 turns it off).")]
+        [Range(0f, 0.5f)] public float ambience = 0.12f;
 
         private readonly Dictionary<PaperSound, AudioClip[]> _clips = new Dictionary<PaperSound, AudioClip[]>();
         private readonly List<AudioSource> _pool = new List<AudioSource>();
         private AudioSource _rain;
+        private AudioSource _ambience;
+        private AudioClip[] _pageTurn;
+        private AudioClip[] _tick;
         private float _rainUntil;
         private CreationSequence _seq;
         private float _lastT = -1f;
@@ -41,6 +49,14 @@ namespace Worldsmith.World
             _rain.clip = _clips[PaperSound.Rain][0];
             _rain.loop = true;
             _rain.volume = 0f;
+
+            _pageTurn = new[] { Clip("Page turn 1", PageTurnSamples(1)), Clip("Page turn 2", PageTurnSamples(2)) };
+            _tick = new[] { Clip("Tick 1", TickSamples(1)), Clip("Tick 2", TickSamples(2)) };
+            _ambience = NewSource("Ambience");
+            _ambience.clip = Clip("Ambience", AmbienceSamples());
+            _ambience.loop = true;
+            _ambience.volume = 0f;
+            _ambience.spatialBlend = 0.5f; // around the book, but never a point you can walk away from
         }
 
         private void OnEnable()
@@ -100,8 +116,23 @@ namespace Worldsmith.World
         /// <summary>The chime, quieter and higher, for sunlight.</summary>
         public void Sun(Vector3 at) => PlayAt(PaperSound.Chime, at, 0.35f, 1.5f);
 
+        /// <summary>A page turning: a paper rustle that rises and settles with a soft flap. For new worlds and chronicle pages.</summary>
+        public void PageTurn(Vector3 at) => PlayClip(_pageTurn, at, 0.7f, Random.Range(0.94f, 1.06f));
+
+        /// <summary>A soft wooden tick, for a hover arriving on something (quiet) or a pinch landing (gain about 0.6).</summary>
+        public void Tick(Vector3 at, float gain = 0.35f) => PlayClip(_tick, at, gain, Random.Range(0.96f, 1.08f));
+
         private void Update()
         {
+            if (_ambience != null)
+            {
+                // The ambience breathes only while a world is alive, fading slowly in and out.
+                var alive = director != null && director.Simulation != null;
+                var level = alive ? volume * ambience : 0f;
+                _ambience.volume = Mathf.MoveTowards(_ambience.volume, level, Time.deltaTime * 0.08f);
+                if (_ambience.volume > 0f && !_ambience.isPlaying) _ambience.Play();
+                else if (_ambience.volume <= 0f && _ambience.isPlaying) _ambience.Stop();
+            }
             if (_rain == null) return;
             var target = Time.time < _rainUntil ? volume * 0.6f : 0f;
             _rain.volume = Mathf.MoveTowards(_rain.volume, target, Time.deltaTime * 0.6f);
@@ -116,6 +147,139 @@ namespace Worldsmith.World
             source.transform.position = at;
             source.pitch = pitch;
             source.PlayOneShot(takes[Random.Range(0, takes.Length)], gain * volume);
+        }
+
+        private void PlayClip(AudioClip[] takes, Vector3 at, float gain, float pitch)
+        {
+            if (takes == null || takes.Length == 0 || _pool.Count == 0) return;
+            var source = _pool[_next];
+            _next = (_next + 1) % _pool.Count;
+            source.transform.position = at;
+            source.pitch = pitch;
+            source.PlayOneShot(takes[Random.Range(0, takes.Length)], gain * volume);
+        }
+
+        private static AudioClip Clip(string name, float[] samples)
+        {
+            var clip = AudioClip.Create(name, samples.Length, 1, PaperSynth.SampleRate, false);
+            clip.SetData(samples, 0);
+            return clip;
+        }
+
+        // ---- sounds made here --------------------------------------------------------------------
+
+        /// <summary>
+        /// A page turning, 0.5 s: band-limited noise (paper) that swells and fades, with grainy crackle
+        /// as the sheet bends, and a low soft flap as it lands.
+        /// </summary>
+        private static float[] PageTurnSamples(int seed)
+        {
+            var rate = PaperSynth.SampleRate;
+            var n = (int)(0.5f * rate);
+            var s = new float[n];
+            var rng = new System.Random(seed * 104729 + 17);
+            float hpState = 0f, hpPrev = 0f, lp = 0f;
+            var hpA = Mathf.Exp(-2f * Mathf.PI * 600f / rate);   // high-pass around 600 Hz
+            var lpA = 1f - Mathf.Exp(-2f * Mathf.PI * 5200f / rate); // low-pass around 5 kHz
+            var landAt = 0.78f;
+            for (var i = 0; i < n; i++)
+            {
+                var t = (float)i / n;
+                var white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                // One-pole high-pass then low-pass: a soft band of noise, no hiss, no rumble.
+                hpState = hpA * (hpState + white - hpPrev);
+                hpPrev = white;
+                lp += lpA * (hpState - lp);
+                var swell = Mathf.Pow(Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / 0.9f)), 1.6f);
+                var crackle = rng.NextDouble() < 0.04 ? 1.8f : 1f;
+                var rustle = lp * swell * crackle;
+                // The flap: a short low thump where the page lands.
+                var since = (t - landAt) * 0.5f;
+                var flap = since > 0f ? Mathf.Sin(2f * Mathf.PI * 110f * since) * Mathf.Exp(-since / 0.03f) * 0.5f : 0f;
+                s[i] = rustle + flap;
+            }
+            Fade(s, rate, 0.004f, 0.03f);
+            Normalize(s, 0.6f);
+            return s;
+        }
+
+        /// <summary>A soft wooden tick, 70 ms: two quickly damped resonances and a tiny click of noise at the start.</summary>
+        private static float[] TickSamples(int seed)
+        {
+            var rate = PaperSynth.SampleRate;
+            var n = (int)(0.07f * rate);
+            var s = new float[n];
+            var rng = new System.Random(seed * 7907 + 3);
+            var f1 = 1750f + 60f * seed;
+            var f2 = 2900f + 90f * seed;
+            for (var i = 0; i < n; i++)
+            {
+                var t = (float)i / rate;
+                var body = Mathf.Sin(2f * Mathf.PI * f1 * t) * Mathf.Exp(-t / 0.009f)
+                         + 0.45f * Mathf.Sin(2f * Mathf.PI * f2 * t) * Mathf.Exp(-t / 0.005f);
+                var click = t < 0.0015f ? (float)(rng.NextDouble() * 2.0 - 1.0) * (1f - t / 0.0015f) * 0.6f : 0f;
+                s[i] = body + click;
+            }
+            Fade(s, rate, 0.0005f, 0.01f);
+            Normalize(s, 0.5f);
+            return s;
+        }
+
+        /// <summary>
+        /// Eight seconds of quiet room air with a paper hush: low-passed brown noise under a slow swell.
+        /// The end is crossfaded into the start, and the swell has whole cycles, so the loop has no seam.
+        /// </summary>
+        private static float[] AmbienceSamples()
+        {
+            var rate = PaperSynth.SampleRate;
+            var n = 8 * rate;
+            var overlap = rate / 2;
+            var raw = new float[n + overlap];
+            var rng = new System.Random(4241);
+            float brown = 0f, lp = 0f, air = 0f;
+            var lpA = 1f - Mathf.Exp(-2f * Mathf.PI * 900f / rate);
+            var airA = 1f - Mathf.Exp(-2f * Mathf.PI * 3000f / rate);
+            for (var i = 0; i < raw.Length; i++)
+            {
+                var white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                brown = brown * 0.996f + white * 0.06f; // leaky integrator: brown noise that never drifts off
+                lp += lpA * (brown - lp);
+                air += airA * (white - air);
+                raw[i] = lp + air * 0.04f;
+            }
+            var s = new float[n];
+            for (var i = 0; i < n; i++)
+            {
+                var v = raw[i];
+                if (i < overlap)
+                {
+                    // The tail past the loop point fades in over the head, so the end meets the start.
+                    var k = (float)i / overlap;
+                    v = v * k + raw[n + i] * (1f - k);
+                }
+                var phase = 2f * Mathf.PI * i / n;
+                var swell = 0.8f + 0.12f * Mathf.Sin(phase * 2f) + 0.08f * Mathf.Sin(phase * 3f + 1.3f);
+                s[i] = v * swell;
+            }
+            Normalize(s, 0.5f);
+            return s;
+        }
+
+        private static void Fade(float[] s, int rate, float attackSeconds, float releaseSeconds)
+        {
+            var a = Mathf.Max(1, (int)(attackSeconds * rate));
+            var r = Mathf.Max(1, (int)(releaseSeconds * rate));
+            for (var i = 0; i < s.Length && i < a; i++) s[i] *= (float)i / a;
+            for (var i = 0; i < r && i < s.Length; i++) s[s.Length - 1 - i] *= (float)i / r;
+        }
+
+        private static void Normalize(float[] s, float peak)
+        {
+            var max = 0f;
+            for (var i = 0; i < s.Length; i++) max = Mathf.Max(max, Mathf.Abs(s[i]));
+            if (max < 1e-6f) return;
+            var k = peak / max;
+            for (var i = 0; i < s.Length; i++) s[i] *= k;
         }
 
         private void Make(PaperSound sound, int takes)

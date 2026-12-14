@@ -25,6 +25,7 @@ namespace Worldsmith.Input
 
         private Camera _cam;
         private float _downAt = -1f;
+        private Ray _downRay;
         private bool _holdSent;
         private float _palmFor;
         private bool _palmSent;
@@ -36,15 +37,17 @@ namespace Worldsmith.Input
             if (_cam == null) { _cam = Camera.main; return; }
             var ray = _cam.ScreenPointToRay(MousePosition());
 
-            if (MouseDown()) { _downAt = Time.time; _holdSent = false; }
+            if (MouseDown()) { _downAt = Time.time; _downRay = ray; _holdSent = false; }
             if (_downAt >= 0f && MouseHeld() && !_holdSent && Time.time - _downAt >= GestureRouter.HoldSeconds)
             {
                 _holdSent = true;
-                Raise(Gesture.PinchHold, ray, Time.time - _downAt);
+                // Drift of the pointed spot half a metre out, comparable to a fingertip's drift.
+                var moved = Vector3.Distance(_downRay.GetPoint(0.5f), ray.GetPoint(0.5f));
+                Performed?.Invoke(new RawGesture { Gesture = Gesture.PinchHold, Ray = _downRay, Magnitude = Time.time - _downAt, Moved = moved });
             }
             if (_downAt >= 0f && MouseUp())
             {
-                if (!_holdSent) Raise(Gesture.PinchTap, ray, 0f);
+                if (!_holdSent) Raise(Gesture.PinchTap, _downRay, 0f);
                 _downAt = -1f;
             }
 

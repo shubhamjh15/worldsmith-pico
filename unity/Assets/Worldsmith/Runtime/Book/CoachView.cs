@@ -14,7 +14,7 @@ namespace Worldsmith.Book
     {
         public Material paperMaterial;
         [Tooltip("Where the slip rests, relative to this transform (the Worldsmith anchor at the book).")]
-        public Vector3 restPosition = new Vector3(0f, 0.004f, -0.24f);
+        public Vector3 restPosition = new Vector3(0f, 0.004f, -0.245f);
 
         private Transform _slip;
         private TextMeshPro _text;
@@ -41,19 +41,21 @@ namespace Worldsmith.Book
             if (col != null) Destroy(col);
             paper.name = "Slip";
             paper.transform.SetParent(_slip, false);
-            paper.transform.localScale = new Vector3(0.3f, 0.055f, 0.0015f);
+            paper.transform.localScale = new Vector3(0.34f, 0.064f, 0.0015f);
             var r = paper.GetComponent<Renderer>();
             r.sharedMaterial = paperMaterial != null ? paperMaterial : FolioMaterials.Paper;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; // a slip in the air shouldn't shade the book
 
             _text = new GameObject("Hint").AddComponent<TextMeshPro>();
             _text.transform.SetParent(_slip, false);
             _text.transform.localPosition = new Vector3(0f, 0f, -0.0012f);
-            _text.rectTransform.sizeDelta = new Vector2(0.28f, 0.05f);
-            _text.fontSize = 0.13f;
+            _text.rectTransform.sizeDelta = new Vector2(0.32f, 0.058f);
+            _text.fontSize = 0.16f; // a 16 mm em: readable at arm's length
             _text.alignment = TextAlignmentOptions.Center;
             _text.color = FolioPalette.Ink;
             _text.fontStyle = FontStyles.Italic;
             _text.textWrappingMode = TextWrappingModes.Normal;
+            _text.overflowMode = TextOverflowModes.Ellipsis;
             _text.Voice();
             Apply(0f);
         }

@@ -10,7 +10,7 @@ namespace Worldsmith.World
     /// <summary>
     /// One villager on the island. Follows the simulation's cell with damped motion so steps read as a walk,
     /// bobs a little while moving, stands up like a paper cut-out during creation, and shows what it says
-    /// in a small ink caption that always faces the player.
+    /// in a small ink caption on a paper slip that always faces the player.
     /// </summary>
     public sealed class VillagerView : MonoBehaviour
     {
@@ -20,6 +20,9 @@ namespace Worldsmith.World
         private IslandBuilder _island;
         private Transform _body;
         private TextMeshPro _caption;
+        private Transform _slip;
+        private Vector3 _slipSize;
+        private bool _captionShown = true;
         private float _bob;
         private float _stand = 1f;
         private float _speechUntil;
@@ -70,7 +73,20 @@ namespace Worldsmith.World
             caption.Voice();
             view._caption = caption;
 
-            root.transform.localPosition = island.CellToLocal(state.Cell) + Vector3.up * 0.012f;
+            // Words sit on paper, never on nothing: a thin paper slip behind the caption, sized to the text.
+            var slip = new GameObject("Slip");
+            slip.transform.SetParent(caption.transform, false);
+            slip.AddComponent<MeshFilter>().sharedMesh = PaperMeshes.Box;
+            var slipRenderer = slip.AddComponent<MeshRenderer>();
+            slipRenderer.sharedMaterial = r.sharedMaterial;
+            slipRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            var slipBlock = new MaterialPropertyBlock();
+            slipBlock.SetColor("_BaseColor", FolioPalette.Paper);
+            slipRenderer.SetPropertyBlock(slipBlock);
+            view._slip = slip.transform;
+            view.ShowCaption(false);
+
+            root.transform.localPosition = island.CellToLocal(state.Cell) + Vector3.up * IslandBuilder.SurfaceY;
             return view;
         }
 
@@ -80,7 +96,14 @@ namespace Worldsmith.World
         public void Speak(string words)
         {
             if (string.IsNullOrWhiteSpace(words) || _caption == null) return;
+            ShowCaption(true);
             _caption.text = words.Trim();
+            _caption.ForceMeshUpdate();
+            // Fit the slip to the words: the text's own bounds plus a small paper margin, just behind it.
+            var b = _caption.textBounds;
+            var pad = 0.008f;
+            _slipSize = new Vector3(Mathf.Max(0.02f, b.size.x + pad * 2f), Mathf.Max(0.015f, b.size.y + pad * 1.6f), 0.0008f);
+            if (_slip != null) _slip.localPosition = new Vector3(b.center.x, b.center.y, 0.0015f);
             _speechUntil = Time.time + SpeechSeconds;
         }
 
@@ -94,11 +117,19 @@ namespace Worldsmith.World
         private bool _watched;
         private float _lookUp;
 
+        /// <summary>The caption and its slip only exist on screen while there are words to show.</summary>
+        private void ShowCaption(bool on)
+        {
+            if (_caption == null || on == _captionShown) return;
+            _captionShown = on;
+            _caption.gameObject.SetActive(on);
+        }
+
         private void Update()
         {
             if (State == null || _island == null) return;
             float dt = Mathf.Min(Time.deltaTime, CoreMotion.MaxDeltaTime);
-            var target = _island.CellToLocal(State.Cell) + Vector3.up * 0.012f;
+            var target = _island.CellToLocal(State.Cell) + Vector3.up * IslandBuilder.SurfaceY;
             var p = transform.localPosition;
             p.x = CoreMotion.Damp(p.x, target.x, 8f, dt);
             p.z = CoreMotion.Damp(p.z, target.z, 8f, dt);
@@ -135,8 +166,14 @@ namespace Worldsmith.World
             {
                 var visible = Time.time < _speechUntil && _stand > 0.99f;
                 var a = visible ? Mathf.Clamp01((_speechUntil - Time.time) / 0.5f) : 0f;
-                _caption.alpha = a;
-                if (cam != null) _caption.transform.rotation = Quaternion.LookRotation(_caption.transform.position - cam.transform.position);
+                ShowCaption(a > 0f);
+                if (a > 0f)
+                {
+                    _caption.alpha = a;
+                    // The slip can't fade (it is opaque paper), so it rolls up as the words fade.
+                    if (_slip != null) _slip.localScale = new Vector3(_slipSize.x, _slipSize.y * Mathf.SmoothStep(0f, 1f, a * 2f), _slipSize.z);
+                    if (cam != null) _caption.transform.rotation = Quaternion.LookRotation(_caption.transform.position - cam.transform.position);
+                }
             }
         }
     }

@@ -11,7 +11,8 @@ namespace Worldsmith.Net
 {
     /// <summary>
     /// Talks to the Worldsmith Relay. Every call reports failure through onError instead of throwing,
-    /// so the experience can fall back to Showcase content and never breaks live.
+    /// so the experience can fall back to Showcase content and never breaks live. After a run of failures
+    /// it stays offline for a while (a circuit breaker), so a dead network costs one timeout, not one per turn.
     /// </summary>
     public sealed class RelayClient
     {
@@ -19,17 +20,48 @@ namespace Worldsmith.Net
         [Serializable] private class WorldResponse { public WorldSpec world; public string[] issues; }
         [Serializable] private class TickEnvelope { public List<VillagerIntent> intents; public string chronicle; public string[] issues; }
 
+        /// <summary>A village turn that takes longer than this (seconds) is dropped and the offline brain decides.</summary>
+        public const float TickTimeoutSeconds = 6f;
+        /// <summary>Consecutive failures that open the breaker.</summary>
+        public const int FailuresToTrip = 3;
+        /// <summary>Seconds the relay is left alone once the breaker opens.</summary>
+        public const float OfflineSeconds = 60f;
+
         private readonly RelaySettings _settings;
+        private readonly List<UnityWebRequest> _inFlight = new List<UnityWebRequest>();
+        private int _failures;
+        private float _offlineUntil = float.NegativeInfinity;
 
         public RelayClient(RelaySettings settings)
         {
             _settings = settings;
         }
 
-        public bool IsAvailable => _settings != null && _settings.IsConfigured;
+        /// <summary>A relay address is set at all.</summary>
+        public bool IsConfigured => _settings != null && _settings.IsConfigured;
+
+        /// <summary>The breaker opened after repeated failures and has not yet cooled down.</summary>
+        public bool IsResting => Time.realtimeSinceStartup < _offlineUntil;
+
+        /// <summary>Worth calling now: configured and not resting after repeated failures.</summary>
+        public bool IsAvailable => IsConfigured && !IsResting;
+
+        /// <summary>Aborts and releases every request still waiting, e.g. when the world is cleared or the app closes.</summary>
+        public void Cancel()
+        {
+            // Copy first: disposing never re-enters this list, but a coroutine resuming later must find its request gone.
+            var pending = _inFlight.ToArray();
+            _inFlight.Clear();
+            foreach (var req in pending)
+            {
+                try { req.Abort(); req.Dispose(); }
+                catch (Exception e) { Debug.LogWarning($"[Worldsmith] Could not cancel a relay request: {e.Message}"); }
+            }
+        }
 
         public IEnumerator CreateWorld(string seed, Action<WorldSpec> onWorld, Action<string> onError)
         {
+            if (!IsAvailable) { onError?.Invoke(IsConfigured ? "The relay is resting after repeated failures." : "Relay not configured."); yield break; }
             var body = JsonUtility.ToJson(new WorldRequest { seed = seed });
             string text = null;
             string error = null;
@@ -41,7 +73,7 @@ namespace Worldsmith.Net
             catch (Exception e) { error = "Could not read the world: " + e.Message; }
             if (error == null && (parsed == null || parsed.world == null || parsed.world.villagers == null || parsed.world.villagers.Count == 0))
                 error = "The world came back empty.";
-            if (error != null) { onError?.Invoke(error); yield break; }
+            if (error != null) { Failed(); onError?.Invoke(error); yield break; }
 
             if (parsed.issues != null && parsed.issues.Length > 0)
                 Debug.Log($"[Worldsmith] Relay repaired the world: {string.Join("; ", parsed.issues)}");
@@ -50,17 +82,19 @@ namespace Worldsmith.Net
 
         public IEnumerator Tick(VillageSimulation sim, IList<string> recentEvents, Action<TickResponse> onTick, Action<string> onError)
         {
+            if (!IsAvailable) { onError?.Invoke(IsConfigured ? "The relay is resting after repeated failures." : "Relay not configured."); yield break; }
+            if (sim == null) { onError?.Invoke("No village to send."); yield break; }
             var body = TickRequestJson.Build(sim, recentEvents);
             string text = null;
             string error = null;
-            yield return Post("/v1/tick", body, _settings.tickTimeoutSeconds, t => text = t, e => error = e);
+            yield return Post("/v1/tick", body, Mathf.Min(_settings.tickTimeoutSeconds, TickTimeoutSeconds), t => text = t, e => error = e);
             if (error != null) { onError?.Invoke(error); yield break; }
 
             TickEnvelope parsed = null;
             try { parsed = JsonUtility.FromJson<TickEnvelope>(text); }
             catch (Exception e) { error = "Could not read the village turn: " + e.Message; }
             if (error == null && parsed == null) error = "The village turn came back empty.";
-            if (error != null) { onError?.Invoke(error); yield break; }
+            if (error != null) { Failed(); onError?.Invoke(error); yield break; }
 
             onTick?.Invoke(new TickResponse
             {
@@ -71,28 +105,49 @@ namespace Worldsmith.Net
 
         private IEnumerator Post(string path, string json, float timeoutSeconds, Action<string> onText, Action<string> onError)
         {
-            if (!IsAvailable) { onError("Relay not configured."); yield break; }
+            if (!IsConfigured) { onError("Relay not configured."); yield break; }
 
             var url = _settings.baseUrl.TrimEnd('/') + path;
-            using (var req = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST))
+            var req = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST);
+            _inFlight.Add(req);
+            try
             {
-                req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
+                req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json ?? ""));
                 req.downloadHandler = new DownloadHandlerBuffer();
                 req.SetRequestHeader("content-type", "application/json");
                 req.SetRequestHeader("x-worldsmith-key", _settings.clientKey ?? "");
-                req.timeout = Mathf.CeilToInt(timeoutSeconds);
+                req.timeout = Mathf.Max(1, Mathf.CeilToInt(timeoutSeconds));
 
                 yield return req.SendWebRequest();
 
+                // Cancel() already aborted and released it: report quietly, it is not the relay's fault.
+                if (!_inFlight.Contains(req)) { onError("Cancelled."); yield break; }
+
                 if (req.result != UnityWebRequest.Result.Success)
                 {
+                    Failed();
                     onError(req.responseCode == 429
                         ? "The world is busy. Try again in a moment."
                         : $"Relay error {req.responseCode}: {req.error}");
                     yield break;
                 }
+                _failures = 0;
                 onText(req.downloadHandler.text);
             }
+            finally
+            {
+                // Runs when the request finishes or its coroutine is disposed; a cancelled one is gone already.
+                if (_inFlight.Remove(req)) req.Dispose();
+            }
+        }
+
+        private void Failed()
+        {
+            _failures++;
+            if (_failures < FailuresToTrip) return;
+            _failures = 0;
+            _offlineUntil = Time.realtimeSinceStartup + OfflineSeconds;
+            Debug.Log($"[Worldsmith] Relay failed {FailuresToTrip} times in a row; staying offline for {OfflineSeconds:0} s.");
         }
     }
 }

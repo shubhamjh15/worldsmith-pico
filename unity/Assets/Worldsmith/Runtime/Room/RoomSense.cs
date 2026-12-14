@@ -30,6 +30,7 @@ namespace Worldsmith.World
         public RoomMap Map { get; private set; }
 
         private bool _started;
+        private bool _providerRunning;
 
         /// <summary>Find the room around a book lying at <paramref name="bookTopWorld"/>.</summary>
         public void Sense(Vector3 bookTopWorld)
@@ -54,8 +55,27 @@ namespace Worldsmith.World
             return new Vec3(p.x, p.y, p.z);
         }
 
+        private void OnDisable() => StopProvider();
+
+        /// <summary>
+        /// The scene provider is only needed while anchors are read; left running it keeps the headset's
+        /// scene service busy for nothing. Stopping it needs PXR_MixedReality.StopSenseDataProvider, which
+        /// could not be checked against the SDK sources here, so it is compiled only when the project
+        /// defines WS_PXR_EXTRAS (Player Settings > Scripting Define Symbols) after confirming the call exists.
+        /// </summary>
+        private void StopProvider()
+        {
+            if (!_providerRunning) return;
+            _providerRunning = false;
+#if WS_PICO_XR && WS_PXR_EXTRAS && UNITY_ANDROID && !UNITY_EDITOR
+            try { PXR_MixedReality.StopSenseDataProvider(PxrSenseDataProviderType.SceneCapture); }
+            catch (Exception e) { Debug.LogWarning($"[Worldsmith] Could not stop the scene provider: {e.Message}"); }
+#endif
+        }
+
         private void Finish(RoomMap map, string why)
         {
+            StopProvider(); // every path that reads the room ends here, with or without a scan
             if (Map != null) return;
             Map = map;
             Debug.Log($"[Worldsmith] Room: {(map.IsRealRoom ? "real room" : "fallback")} with {map.Surfaces.Count} surfaces ({why}).");
@@ -70,6 +90,7 @@ namespace Worldsmith.World
             {
                 var timeout = Task.Delay(TimeSpan.FromSeconds(timeoutSeconds));
                 var start = PXR_MixedReality.StartSenseDataProvider(PxrSenseDataProviderType.SceneCapture);
+                _providerRunning = true;
                 if (await Task.WhenAny(start, timeout) != start || start.Result != PxrResult.SUCCESS)
                 {
                     Finish(fallback, "scene provider did not start");

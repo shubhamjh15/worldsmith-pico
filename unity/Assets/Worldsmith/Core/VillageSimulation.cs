@@ -166,6 +166,7 @@ namespace Worldsmith.Core
             if (!string.IsNullOrWhiteSpace(response.chronicle))
             {
                 _chronicle.Add($"Day {Day}. {response.chronicle.Trim()}");
+                if (_chronicle.Count > 60) _chronicle.RemoveRange(0, _chronicle.Count - 60);
                 AddHistory(response.chronicle);
             }
         }

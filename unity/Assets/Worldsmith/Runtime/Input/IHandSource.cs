@@ -13,6 +13,8 @@ namespace Worldsmith.Input
         /// <summary>Seconds held, metres stretched, as GestureRouter expects.</summary>
         public float Magnitude;
         public bool PalmUp;
+        /// <summary>For PinchHold: metres the hand (or pointed spot) drifted since the pinch began.</summary>
+        public float Moved;
     }
 
     /// <summary>Anything that can produce gestures: PICO hand tracking, controllers, or mouse in the editor.</summary>

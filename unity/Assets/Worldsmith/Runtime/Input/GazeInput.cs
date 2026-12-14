@@ -17,6 +17,8 @@ namespace Worldsmith.Input
         [Tooltip("Villagers are tiny, so the gaze ray is a thin cone rather than a line.")]
         public float gazeRadius = 0.025f;
         public float maxDistance = 3f;
+        [Tooltip("Layers the gaze can land on. Put villagers on their own layer and pick only it to skip everything else.")]
+        public LayerMask layers = ~0;
 
         public event Action<GazeEvent> Moment;
         /// <summary>True while real eye tracking (not head direction) drives the gaze.</summary>
@@ -25,7 +27,11 @@ namespace Worldsmith.Input
 
         private readonly GazeAttention _attention = new GazeAttention();
         private readonly List<InputDevice> _devices = new List<InputDevice>();
-        private readonly RaycastHit[] _hits = new RaycastHit[8];
+        // Big enough that the island, buildings and cards in the way never crowd a villager out of the results.
+        private readonly RaycastHit[] _hits = new RaycastHit[16];
+        // Collider to villager id (null for anything that isn't a villager), so the hierarchy is searched
+        // once per collider rather than for every hit on every frame. Cleared when it grows stale.
+        private readonly Dictionary<Collider, string> _villagerOf = new Dictionary<Collider, string>();
         private float _nextDeviceScan;
         private InputDevice _eyes;
 
@@ -64,14 +70,22 @@ namespace Worldsmith.Input
 
         private string VillagerUnder(Ray ray)
         {
-            var n = Physics.SphereCastNonAlloc(ray, gazeRadius, _hits, maxDistance, ~0, QueryTriggerInteraction.Collide);
+            var n = Physics.SphereCastNonAlloc(ray, gazeRadius, _hits, maxDistance, layers, QueryTriggerInteraction.Collide);
+            if (_villagerOf.Count > 512) _villagerOf.Clear(); // worlds come and go; never let the cache grow without bound
             string best = null;
             var bestDistance = float.MaxValue;
             for (var i = 0; i < n; i++)
             {
-                var t = _hits[i].collider != null ? _hits[i].collider.GetComponentInParent<HandTargetable>() : null;
-                if (t == null || t.kind != TargetKind.Villager) continue;
-                if (_hits[i].distance < bestDistance) { bestDistance = _hits[i].distance; best = t.id; }
+                var c = _hits[i].collider;
+                if (c == null) continue;
+                if (!_villagerOf.TryGetValue(c, out var id))
+                {
+                    var t = c.GetComponentInParent<HandTargetable>();
+                    id = t != null && t.kind == TargetKind.Villager ? t.id : null;
+                    _villagerOf[c] = id;
+                }
+                if (id == null) continue;
+                if (_hits[i].distance < bestDistance) { bestDistance = _hits[i].distance; best = id; }
             }
             return best;
         }

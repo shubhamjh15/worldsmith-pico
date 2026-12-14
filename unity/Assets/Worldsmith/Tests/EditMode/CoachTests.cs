@@ -85,5 +85,36 @@ namespace Worldsmith.Tests
             Assert.IsTrue(Coach.Teachable(CoachStep.Rain, ExperienceState.Living));
             Assert.IsFalse(Coach.Teachable(CoachStep.Rain, ExperienceState.Creating));
         }
+
+        [Test]
+        public void MissingHandsTakeTheSlipUntilTheyAppear()
+        {
+            var c = new Coach();
+            Wait(c, 4f);
+            Assert.AreEqual(Coach.Text(CoachStep.PickCard), c.Showing);
+            c.SetHandsMissing(true);
+            Assert.AreEqual(Coach.HandsHint, c.Showing);
+            Wait(c, 4f, canTeach: false);
+            Assert.AreEqual(Coach.HandsHint, c.Showing, "shown even when no lesson can be taught");
+            c.Observe(IntentKind.PickCard);
+            Assert.AreEqual(Coach.HandsHint, c.Showing, "a lesson learned does not hide the hands hint");
+            c.SetHandsMissing(false);
+            Assert.IsNull(c.Showing);
+            Wait(c, 4f);
+            Assert.AreEqual(Coach.Text(CoachStep.Whisper), c.Showing, "the next lesson returns after the idle pause");
+        }
+
+        [Test]
+        public void TheHandsHintShowsAfterEveryLessonIsLearned()
+        {
+            var c = new Coach(new[] { CoachStep.PickCard, CoachStep.Whisper, CoachStep.Rain, CoachStep.Look, CoachStep.TimeScrub });
+            Assert.AreEqual(CoachStep.Done, c.Step);
+            c.SetHandsMissing(true);
+            Wait(c, 1f);
+            Assert.AreEqual(Coach.HandsHint, c.Showing);
+            c.SetHandsMissing(false);
+            Wait(c, 1f);
+            Assert.IsNull(c.Showing);
+        }
     }
 }

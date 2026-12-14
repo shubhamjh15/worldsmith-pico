@@ -3,6 +3,7 @@ using TMPro;
 using UnityEngine;
 using Worldsmith.Core.Design;
 using Worldsmith.Core.Room;
+using Worldsmith.Net;
 
 namespace Worldsmith.World
 {
@@ -20,6 +21,9 @@ namespace Worldsmith.World
         public float buildSeconds = 6f;
 
         private readonly Dictionary<Expansion, Crossing> _crossings = new Dictionary<Expansion, Crossing>();
+        // The crossings still moving (span being drawn, porter walking, outpost unfolding). Update touches
+        // only these, and switches itself off when there are none, so a settled village costs nothing per frame.
+        private readonly List<Crossing> _moving = new List<Crossing>();
         private readonly List<GameObject> _plateaus = new List<GameObject>();
 
         private sealed class Crossing
@@ -31,6 +35,15 @@ namespace Worldsmith.World
             public float Started;
             public Transform Outpost;
             public float Founded = -1f;
+            public bool Moving;
+        }
+
+        private void Awake() => enabled = false; // nothing to animate until the first crossing
+
+        private void Wake(Crossing c)
+        {
+            if (!c.Moving) { c.Moving = true; _moving.Add(c); }
+            enabled = true;
         }
 
         /// <summary>Show the paper plateaus a fallback room invents, so the village has somewhere to go.</summary>
@@ -60,6 +73,7 @@ namespace Worldsmith.World
             c.Span.localScale = new Vector3(1f, 1f, 0.0001f);
             c.Porter = MakePorter(c.Root);
             _crossings[e] = c;
+            Wake(c);
         }
 
         public void Found(Expansion e)
@@ -73,35 +87,51 @@ namespace Worldsmith.World
                 c.Founded = Time.time;
             }
             if (c.Porter != null) c.Porter.gameObject.SetActive(false);
+            Wake(c);
         }
 
         public void Clear()
         {
             foreach (var c in _crossings.Values) if (c.Root != null) Destroy(c.Root.gameObject);
             _crossings.Clear();
+            _moving.Clear();
+            enabled = false;
             ShowRoom(null);
         }
 
         private void Update()
         {
-            foreach (var c in _crossings.Values)
+            for (var i = _moving.Count - 1; i >= 0; i--)
             {
-                var built = CubicBezier.EaseOut.Evaluate(Mathf.Clamp01((Time.time - c.Started) / Mathf.Max(0.01f, buildSeconds)));
-                if (c.Span != null) c.Span.localScale = new Vector3(1f, 1f, Mathf.Max(0.0001f, built));
-                if (c.Porter != null && c.Porter.gameObject.activeSelf)
-                {
-                    // Walks out to the end of what is built and back, carrying the next fold.
-                    var along = Mathf.PingPong(Time.time * 0.35f, 1f) * built;
-                    c.Porter.position = Vector3.Lerp(c.A, c.B, along) + Vector3.up * 0.012f;
-                    var dir = c.B - c.A; dir.y = 0f;
-                    if (dir.sqrMagnitude > 1e-6f) c.Porter.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
-                }
-                if (c.Outpost != null && c.Founded >= 0f)
-                {
-                    var u = Mathf.Clamp01((Time.time - c.Founded) / 0.9f);
-                    c.Outpost.localScale = Vector3.one * Mathf.Max(0.0001f, CubicBezier.EaseOut.Evaluate(u));
-                }
+                var c = _moving[i];
+                if (c.Root == null || !Animate(c)) { c.Moving = false; _moving.RemoveAt(i); }
             }
+            if (_moving.Count == 0) enabled = false;
+        }
+
+        /// <summary>Moves one crossing on; returns false once it has nothing left to animate.</summary>
+        private bool Animate(Crossing c)
+        {
+            var progress = Mathf.Clamp01((Time.time - c.Started) / Mathf.Max(0.01f, buildSeconds));
+            var built = CubicBezier.EaseOut.Evaluate(progress);
+            if (c.Span != null) c.Span.localScale = new Vector3(1f, 1f, Mathf.Max(0.0001f, built));
+            var walking = c.Porter != null && c.Porter.gameObject.activeSelf;
+            if (walking)
+            {
+                // Walks out to the end of what is built and back, carrying the next fold.
+                var along = Mathf.PingPong(Time.time * 0.35f, 1f) * built;
+                c.Porter.position = Vector3.Lerp(c.A, c.B, along) + Vector3.up * 0.012f;
+                var dir = c.B - c.A; dir.y = 0f;
+                if (dir.sqrMagnitude > 1e-6f) c.Porter.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
+            }
+            var unfolding = false;
+            if (c.Outpost != null && c.Founded >= 0f)
+            {
+                var u = Mathf.Clamp01((Time.time - c.Founded) / 0.9f);
+                c.Outpost.localScale = Vector3.one * Mathf.Max(0.0001f, CubicBezier.EaseOut.Evaluate(u));
+                unfolding = u < 1f;
+            }
+            return progress < 1f || walking || unfolding;
         }
 
         /// <summary>Where the crossing leaves the near edge of one surface and lands on the other.</summary>
@@ -174,7 +204,7 @@ namespace Worldsmith.World
             var label = new GameObject("Name").AddComponent<TextMeshPro>();
             label.transform.SetParent(root, false);
             label.transform.localPosition = new Vector3(0f, 0.09f, -0.01f);
-            label.text = e.OutpostName;
+            label.text = ModelText.Safe(e.OutpostName);
             label.fontSize = 0.12f;
             label.alignment = TextAlignmentOptions.Center;
             label.color = FolioPalette.Ink;
