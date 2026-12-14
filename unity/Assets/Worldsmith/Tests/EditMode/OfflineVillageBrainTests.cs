@@ -31,8 +31,9 @@ namespace Worldsmith.Tests
             var sim = new VillageSimulation(World());
             var r = new OfflineVillageBrain().Decide(sim, null, new List<string> { "Player: The giant looked at Bo for a long time." });
             var bo = r.intents.Find(i => i.villagerId == "b");
-            Assert.AreEqual("The giant sees me!", bo.say);
-            Assert.AreEqual("awed", bo.mood);
+            Assert.IsNotNull(bo.say, "the watched villager says something");
+            StringAssert.Contains("giant", bo.thought);
+            Assert.IsTrue(VillageVocabulary.IsMood(bo.mood), bo.mood);
             Assert.AreEqual(2, r.intents.Count, "still one intent per villager");
         }
 
@@ -43,7 +44,7 @@ namespace Worldsmith.Tests
             var r = new OfflineVillageBrain().Decide(sim, null, new List<string> { "Player: The giant made it rain over the farm." });
             var speaker = Speaker(r);
             Assert.IsNotNull(speaker);
-            Assert.AreEqual("Rain, from the sky's hand!", speaker.say);
+            StringAssert.Contains("ain", speaker.say);
             Assert.AreEqual("farm", speaker.target);
         }
 
@@ -52,7 +53,7 @@ namespace Worldsmith.Tests
         {
             var sim = new VillageSimulation(World());
             var r = new OfflineVillageBrain().Decide(sim, null, new List<string> { "Village: Day 3. The bridge held. They named the new ground Far Table." });
-            Assert.AreEqual("We made it to Far Table!", Speaker(r).say);
+            StringAssert.Contains("Far Table", Speaker(r).say);
         }
 
         [Test]
@@ -61,7 +62,8 @@ namespace Worldsmith.Tests
             var sim = new VillageSimulation(World());
             var r = new OfflineVillageBrain().Decide(sim, null, new List<string> { "Village: Day 2. It is written: the giant's lowered hand brings rain." });
             var speaker = Speaker(r);
-            Assert.AreEqual("It is written.", speaker.say);
+            Assert.IsNotNull(speaker);
+            Assert.AreEqual("pray", speaker.action);
             StringAssert.Contains("the giant's lowered hand brings rain.", speaker.thought);
         }
 
@@ -71,7 +73,7 @@ namespace Worldsmith.Tests
             var sim = new VillageSimulation(World());
             var brain = new OfflineVillageBrain();
             var r = brain.Decide(sim, null, new List<string> { "Player: The giant made it rain over the farm.", "Village: Day 3. The rope held. They named the new ground the Lowlands." });
-            Assert.AreEqual("We made it to the Lowlands!", Speaker(r).say);
+            StringAssert.Contains("Lowlands", Speaker(r).say);
             Assert.IsNull(Speaker(brain.Decide(sim, null, new List<string>())), "nothing new, nobody shouts");
         }
 

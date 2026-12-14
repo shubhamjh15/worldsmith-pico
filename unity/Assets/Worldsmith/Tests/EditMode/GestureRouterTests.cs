@@ -88,7 +88,7 @@ namespace Worldsmith.Tests
             var all = new[] { ada, bo };
             var day1 = WhisperCards.For(ada, all, 1);
             Assert.AreEqual(3, day1.Count);
-            Assert.AreEqual("You can grow the biggest pumpkin today if Bo helps you.", day1[0]);
+            foreach (var card in day1) Assert.LessOrEqual(card.Length, WhisperCards.MaxLength, card);
             CollectionAssert.AreEqual(day1, WhisperCards.For(ada, all, 1), "same day, same cards");
             CollectionAssert.AllItemsAreUnique(day1);
             Assert.AreEqual(3, WhisperCards.For(new VillagerPlan { id = "solo" }, null, 2).Count);

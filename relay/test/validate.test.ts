@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { validateTick, validateWorldSpec } from "../src/validate.ts";
+import { validateTick, validateTickRequest, validateWorldSpec } from "../src/validate.ts";
+import { EVENT_KINDS } from "../src/schema.ts";
+import { WORLD_TOOL } from "../src/prompts.ts";
 
 const good = {
   title: "Emberhook Bay",
@@ -81,4 +83,66 @@ test("tick: every villager gets exactly one intent", () => {
 test("tick: unknown enums fall back safely", () => {
   const { value } = validateTick({ intents: [{ villagerId: "tobi", action: "explode", mood: "hangry", thought: 4 }] }, ["tobi"]);
   assert.deepEqual(value.intents[0], { villagerId: "tobi", action: "rest", mood: "calm", thought: "…" });
+});
+
+test("model text cannot inject rich text tags or control characters", () => {
+  const { value } = validateWorldSpec({
+    ...good,
+    title: "<color=red>Doom</color> Isle",
+    openingLine: "Hi\u0000 <b>giant</b>\u0007‮!",
+    villagers: [{ ...good.villagers[0], name: "<sprite=0>Mira", personality: "warm\u0085 <size=200>LOUD" }, good.villagers[1]],
+  }, "seed <i>x</i>");
+  assert.equal(value.title, "color=redDoom/color Isle");
+  assert.equal(value.openingLine, "Hi bgiant/b!");
+  assert.equal(value.villagers[0].name, "sprite=0Mira");
+  assert.equal(value.villagers[0].personality, "warm size=200LOUD");
+  assert.equal(value.seed, "seed ix/i");
+  const tick = validateTick({ intents: [{ villagerId: "mira", action: "talk", mood: "calm", thought: "<link=x>hi</link>", say: "<<>>" }],
+    chronicle: "<u>Day</u>\u001b[31m" }, ["mira"]);
+  assert.equal(tick.value.intents[0].thought, "link=xhi/link");
+  assert.equal(tick.value.intents[0].say, undefined, "a say that is only brackets is dropped");
+  assert.equal(tick.value.chronicle, "uDay/u[31m");
+  for (const s of [value.title, value.openingLine, tick.value.intents[0].thought]) assert.doesNotMatch(s, /[<>\u0000-\u001f]/);
+});
+
+test("event kinds have one source of truth", () => {
+  assert.deepEqual(WORLD_TOOL.input_schema.properties.events.items.properties.kind.enum, [...EVENT_KINDS]);
+  const { value } = validateWorldSpec({ ...good, events: EVENT_KINDS.map((kind, i) => ({ day: i + 1, kind, description: "d" })) }, "s");
+  assert.deepEqual(value.events.map((e) => e.kind), [...EVENT_KINDS]);
+});
+
+test("tick request: a valid body is normalised with defaults", () => {
+  const r = validateTickRequest({
+    world: { title: "Isle", biome: "MEADOW", structures: [{ id: "well", kind: "castle", name: "Well", cell: { x: 1, y: 2 } }],
+      villagers: [{ id: "ana", name: "Ana" }] },
+    day: 3, hour: 8.5,
+  });
+  assert.ok(r.ok);
+  assert.equal(r.value.world.biome, "meadow");
+  assert.equal(r.value.world.structures[0].kind, "house");
+  assert.deepEqual(r.value.world.villagers[0], { id: "ana", name: "Ana", role: "", personality: "", goal: "", home: "" });
+  assert.deepEqual(r.value.recentEvents, []);
+  assert.deepEqual(r.value.memories, {});
+  assert.equal("faith" in r.value, false);
+});
+
+test("tick request: errors are short and never echo client text", () => {
+  const r = validateTickRequest({
+    world: { title: "t", biome: "meadow", structures: [], villagers: [{ id: "ana", name: "Ana" }] },
+    day: 1, hour: 1, memories: { "<script>": ["x".repeat(201)] },
+  });
+  assert.ok(!r.ok);
+  assert.doesNotMatch(r.error, /script/);
+  assert.ok(r.error.length < 120);
+  const dup = validateTickRequest({ world: { structures: [], villagers: [{ id: "a", name: "A" }, { id: "a", name: "B" }] }, day: 1, hour: 1 });
+  assert.ok(!dup.ok);
+  const cell = validateTickRequest({ world: { structures: [], villagers: [{ id: "a", name: "A", cell: { x: 16, y: 0 } }] }, day: 1, hour: 1 });
+  assert.ok(!cell.ok);
+});
+
+test("tick request: memories for unknown villagers are dropped", () => {
+  const r = validateTickRequest({ world: { structures: [], villagers: [{ id: "a", name: "A" }] }, day: 1, hour: 1,
+    memories: { a: ["one"], ghost: ["two"] } });
+  assert.ok(r.ok);
+  assert.deepEqual(r.value.memories, { a: ["one"] });
 });

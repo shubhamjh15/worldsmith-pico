@@ -1,6 +1,8 @@
 // Builds the JSON body for POST /v1/tick (relay/src/schema.ts TickRequest).
 // Unity's JsonUtility cannot write dictionaries, and memories are keyed by villager id,
 // so this writes the JSON by hand. Pure C#, unit tested.
+// Two optional fields ride along when there is something to say: "faith" (Faith.Summary(): the village's
+// stance toward the giant and its tenets) and "recent" (up to six recent chronicle lines, oldest first).
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -9,7 +11,17 @@ namespace Worldsmith.Core.Net
 {
     public static class TickRequestJson
     {
-        public static string Build(VillageSimulation sim, IList<string> recentEvents)
+        /// <summary>Most chronicle lines sent as "recent".</summary>
+        public const int MaxRecent = 6;
+        /// <summary>The relay rejects any single text over this many characters, so optional texts are clipped to it.</summary>
+        public const int MaxText = 200;
+
+        /// <summary>Request body; "faith" comes from sim.Faith when one is attached.</summary>
+        public static string Build(VillageSimulation sim, IList<string> recentEvents) =>
+            Build(sim, recentEvents, sim?.Faith?.Summary());
+
+        /// <summary>Request body with an explicit faith summary (null or blank leaves the field out).</summary>
+        public static string Build(VillageSimulation sim, IList<string> recentEvents, string faith)
         {
             var w = sim.World;
             var sb = new StringBuilder(1024);
@@ -53,7 +65,17 @@ namespace Worldsmith.Core.Net
                 sb.Append(Quote(pair.Key)).Append(':');
                 AppendArray(sb, pair.Value);
             }
-            sb.Append("}}");
+            sb.Append('}');
+            if (!string.IsNullOrWhiteSpace(faith))
+                sb.Append(",\"faith\":").Append(Quote(VillageText.Clip(faith.Trim(), MaxText)));
+            var history = sim.RecentHistory(MaxRecent);
+            for (var i = 0; i < history.Count; i++) history[i] = VillageText.Clip(history[i], MaxText);
+            if (history.Count > 0)
+            {
+                sb.Append(",\"recent\":");
+                AppendArray(sb, history);
+            }
+            sb.Append('}');
             return sb.ToString();
         }
 

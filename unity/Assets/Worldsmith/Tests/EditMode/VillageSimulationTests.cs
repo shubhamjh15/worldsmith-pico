@@ -80,7 +80,8 @@ namespace Worldsmith.Tests
             var sim = new VillageSimulation(SampleWorld());
             for (int i = 0; i < 20; i++)
             {
-                sim.ApplyTick(new TickResponse { intents = new List<VillagerIntent> { new VillagerIntent { villagerId = "tobi", action = "rest" } } });
+                var target = i % 2 == 0 ? "forge" : "dock";
+                sim.ApplyTick(new TickResponse { intents = new List<VillagerIntent> { new VillagerIntent { villagerId = "tobi", action = "rest", target = target } } });
             }
             Assert.AreEqual(VillageSimulation.MaxMemories, sim.Find("tobi").Memory.Count);
         }

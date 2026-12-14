@@ -65,6 +65,8 @@ namespace Worldsmith.Core
         public int day;
         public string kind;
         public string description;
+        /// <summary>Optional: nobody speaks aloud while this event runs (e.g. a festival of silence).</summary>
+        public bool silent;
     }
 
     [Serializable]
@@ -78,6 +80,8 @@ namespace Worldsmith.Core
         public List<VillagerPlan> villagers = new List<VillagerPlan>();
         public List<WorldEvent> events = new List<WorldEvent>();
         public string openingLine;
+        /// <summary>Optional: the village sleeps by day and lives by night. See WorldBehaviour for keyword rules.</summary>
+        public bool nocturnal;
 
         public StructurePlan FindStructure(string id) => structures.Find(s => s.id == id);
         public VillagerPlan FindVillager(string id) => villagers.Find(v => v.id == id);

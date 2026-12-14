@@ -10,13 +10,14 @@
     { "id": "ash-farm", "kind": "farm", "name": "Ash Terraces", "cell": { "x": 6, "y": 5 } },
     { "id": "pier", "kind": "dock", "name": "Long Pier", "cell": { "x": 8, "y": 14 } },
     { "id": "smithy", "kind": "workshop", "name": "Obsidian Smithy", "cell": { "x": 10, "y": 6 } },
+    { "id": "smokehouse", "kind": "workshop", "name": "The Smokehouse", "cell": { "x": 6, "y": 13 } },
     { "id": "watch", "kind": "tower", "name": "Ember Watch", "cell": { "x": 9, "y": 2 }, "heroPrompt": "a slender stone watchtower with a brass bell, papercraft style, warm red roof" }
   ],
   "villagers": [
-    { "id": "mara", "name": "Mara", "role": "fisher", "personality": "patient, dry humour", "goal": "Fill the smokehouse before the storm season", "home": "net-house" },
-    { "id": "tobin", "name": "Tobin", "role": "smith", "personality": "loud, generous", "goal": "Forge a bell loud enough to warn the whole cove", "home": "salt-house" },
-    { "id": "ilsa", "name": "Ilsa", "role": "farmer", "personality": "careful, superstitious", "goal": "Coax figs out of volcanic soil", "home": "net-house" },
-    { "id": "pell", "name": "Pell", "role": "lookout", "personality": "curious, restless", "goal": "Be the first to read the mountain's moods", "home": "salt-house" }
+    { "id": "mara", "name": "Mara", "role": "fisher", "personality": "Patient as the tide, with a joke so dry that you only notice it an hour later.", "goal": "Fill the smokehouse before the storm season", "home": "net-house" },
+    { "id": "tobin", "name": "Tobin", "role": "smith", "personality": "Booms every word like a hammer on the anvil and would give away the last coal in the forge to a neighbour.", "goal": "Forge a bell loud enough to warn the whole cove", "home": "smithy" },
+    { "id": "ilsa", "name": "Ilsa", "role": "farmer", "personality": "Whispers to the figs, knocks on wood before every promise, and never plants on a day the mountain smokes.", "goal": "Coax figs out of volcanic soil", "home": "salt-house" },
+    { "id": "pell", "name": "Pell", "role": "lookout", "personality": "Can't sit still for a breath, asks three questions at once, and swears the mountain has moods like a person.", "goal": "Be the first to read the mountain's moods", "home": "watch" }
   ],
   "events": [
     { "day": 2, "kind": "festival", "description": "The first catch of the season is shared at the Warm Well." },

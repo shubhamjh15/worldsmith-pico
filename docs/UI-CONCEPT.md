@@ -1,6 +1,6 @@
 # Worldsmith UI concept
 
-Adapted from the hackathon-crazy-ui process for a Unity spatial app: tokens live in a C# `DesignTokens` asset instead of CSS, type is TextMeshPro, and motion uses our own easing and spring code.
+Worked out with a structured UI design process (competing concepts, a signature moment, a demo arc, a design system), adapted for a Unity spatial app: tokens live in a C# `DesignTokens` asset instead of CSS, type is TextMeshPro, and motion uses our own easing and spring code.
 
 ## 1. What it does, and who is in the room
 
@@ -106,9 +106,10 @@ Implemented in `Worldsmith.Core.Design` (pure C#, unit tested).
 
 ## 9. Never break live
 
-- Showcase mode: three finished worlds and two days of recorded village turns bundled in the APK, played back when the relay is unreachable or the hidden demo toggle is on.
-- Every network call has a timeout, a retry and a designed fallback state.
-- Generated models are cached on device after the first load.
+- Showcase mode (built): three finished worlds and an offline village brain bundled in the APK, used whenever no relay is set or the relay is unreachable.
+- Planned, not built: two days of recorded village turns played back in Showcase mode, and a hidden demo toggle.
+- Every network call has a timeout and a designed fallback state.
+- Planned, not built: generated hero models cached on device after the first load (the app doesn't load generated models yet).
 
 ## 10. Self-review (score 0 to 10 before every milestone; under 7 gets fixed)
 

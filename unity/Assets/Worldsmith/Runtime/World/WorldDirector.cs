@@ -230,6 +230,7 @@ namespace Worldsmith.World
 
             Simulation = sim;
             Faith = new Faith();
+            sim.Faith = Faith;
             expansion?.Clear();
             StartRoom();
             ChronicleLine?.Invoke(world.openingLine);

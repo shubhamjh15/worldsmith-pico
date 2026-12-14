@@ -148,7 +148,7 @@ namespace Worldsmith.App
                     var view = director.FindVillager(intent.Target.Id);
                     if (view == null) return;
                     _whisperFor = intent.Target.Id;
-                    var cards = WhisperCards.For(view.State.Plan, director.Simulation.World.villagers, day);
+                    var cards = WhisperCards.For(view.State.Plan, director.Simulation.World.villagers, day, director.Simulation.World);
                     book.ShowCards(cards, view.transform, new Vector3(0f, director.island.CellSize * 4f, 0f), stack: true);
                     break;
                 }

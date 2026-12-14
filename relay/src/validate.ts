@@ -4,22 +4,31 @@
 // can't, and report every change in `issues` so it shows up in logs and tests.
 
 import {
-  ACTIONS, BIOMES, GRID, MOODS, STRUCTURE_KINDS,
-  type Action, type Biome, type Mood, type StructureKind, type StructurePlan,
-  type TickResponse, type VillagerIntent, type VillagerPlan, type WorldEvent, type WorldSpec,
+  ACTIONS, BIOMES, EVENT_KINDS, GRID, MAX_STRUCTURES, MAX_VILLAGERS, MOODS, STRUCTURE_KINDS,
+  type Action, type Biome, type Cell, type EventKind, type Mood, type StructureKind, type StructurePlan,
+  type TickRequest, type TickResponse, type TickVillager, type VillagerIntent, type VillagerPlan,
+  type WorldEvent, type WorldSpec,
 } from "./schema.ts";
 
 export interface Validated<T> { value: T; issues: string[] }
 
-const MAX_STRUCTURES = 14;
-const MAX_VILLAGERS = 8;
 const MAX_EVENTS = 6;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const DEFAULT_PALETTE = ["#2B2D42", "#8D99AE", "#EDF2F4", "#EF233C", "#F4A261"];
 
+// C0 and C1 control characters, DEL, zero-width and bidi overrides, and the angle brackets that
+// open rich text tags on the client (Unity TextMeshPro) and the data tags in our prompts.
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069<>]/g;
+
+/** Collapse whitespace and remove control characters and angle brackets. */
+export function cleanText(s: string): string {
+  return s.replace(/\s+/g, " ").replace(UNSAFE, "").trim();
+}
+
 function str(v: unknown, max: number, fallback = ""): string {
   if (typeof v !== "string") return fallback;
-  const s = v.replace(/\s+/g, " ").trim();
+  const s = cleanText(v);
+  if (!s) return fallback;
   return s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s;
 }
 
@@ -107,13 +116,12 @@ export function validateWorldSpec(raw: unknown, seed: string): Validated<WorldSp
     });
   }
 
-  const KINDS: WorldEvent["kind"][] = ["storm", "eruption", "festival", "drought", "visitor", "discovery"];
   const events: WorldEvent[] = [];
   for (const e of Array.isArray(o.events) ? o.events : []) {
     if (events.length >= MAX_EVENTS) break;
     const eo = (e ?? {}) as Record<string, unknown>;
     const day = Math.max(1, Math.min(30, Math.round(Number(eo.day) || 1)));
-    const kind = oneOf(eo.kind, KINDS, "visitor");
+    const kind = oneOf<EventKind>(eo.kind, EVENT_KINDS, "visitor");
     const description = str(eo.description, 160);
     if (description) events.push({ day, kind, description });
   }
@@ -159,4 +167,147 @@ export function validateTick(raw: unknown, knownVillagers: string[]): Validated<
   }
   const chronicle = str(o.chronicle, 200) || undefined;
   return { value: { intents, ...(chronicle ? { chronicle } : {}) }, issues };
+}
+
+// Validation of client requests.
+// Unlike model output, a bad request is rejected outright (400) rather than repaired: the client
+// is ours, so anything malformed or oversized is a bug or abuse, and the model never sees it.
+
+export const TICK_LIMITS = {
+  villagers: MAX_VILLAGERS,
+  structures: MAX_STRUCTURES,
+  memoriesPerVillager: 12,
+  recentEvents: 16,
+  recentChronicle: 8,
+  text: 200,
+  maxDay: 100_000,
+} as const;
+
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+export type Checked<T> = { ok: true; value: T } | { ok: false; error: string };
+
+class RequestError extends Error {}
+
+function fail(message: string): never { throw new RequestError(message); }
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function text(v: unknown, path: string, optional = false): string {
+  if (v === undefined && optional) return "";
+  if (typeof v !== "string") fail(`${path} must be a string`);
+  if (v.length > TICK_LIMITS.text) fail(`${path} is longer than ${TICK_LIMITS.text} characters`);
+  return v;
+}
+
+function id(v: unknown, path: string): string {
+  if (typeof v !== "string" || !ID.test(v)) fail(`${path} must be a short id (letters, digits, - or _)`);
+  return v;
+}
+
+function list(v: unknown, path: string, max: number): unknown[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) fail(`${path} must be an array`);
+  if (v.length > max) fail(`${path} has more than ${max} entries`);
+  return v;
+}
+
+function texts(v: unknown, path: string, max: number): string[] {
+  return list(v, path, max).map((t, i) => text(t, `${path}[${i}]`));
+}
+
+function cell(v: unknown, path: string): Cell {
+  if (!isObject(v)) fail(`${path} must be an object`);
+  const n = (k: "x" | "y") => {
+    const c = v[k];
+    if (typeof c !== "number" || !Number.isInteger(c) || c < 0 || c >= GRID) fail(`${path}.${k} must be 0 to ${GRID - 1}`);
+    return c;
+  };
+  return { x: n("x"), y: n("y") };
+}
+
+/** Check a /v1/tick body. Returns a normalised copy with defaults filled in, or a short error. */
+export function validateTickRequest(raw: unknown): Checked<TickRequest> {
+  try {
+    if (!isObject(raw)) fail("body must be a JSON object");
+    const w = raw.world;
+    if (!isObject(w)) fail("world must be an object");
+
+    if (!Array.isArray(w.structures)) fail("world.structures must be an array");
+    if (!Array.isArray(w.villagers)) fail("world.villagers must be an array");
+    if (w.villagers.length === 0) fail("world.villagers must not be empty");
+
+    const structures: StructurePlan[] = list(w.structures, "world.structures", MAX_STRUCTURES).map((s, i) => {
+      const p = `world.structures[${i}]`;
+      if (!isObject(s)) fail(`${p} must be an object`);
+      return {
+        id: id(s.id, `${p}.id`),
+        kind: oneOf<StructureKind>(text(s.kind, `${p}.kind`), STRUCTURE_KINDS, "house"),
+        name: text(s.name, `${p}.name`),
+        cell: cell(s.cell, `${p}.cell`),
+      };
+    });
+
+    const ids = new Set<string>();
+    const villagers: TickVillager[] = list(w.villagers, "world.villagers", MAX_VILLAGERS).map((v, i) => {
+      const p = `world.villagers[${i}]`;
+      if (!isObject(v)) fail(`${p} must be an object`);
+      const vid = id(v.id, `${p}.id`);
+      if (ids.has(vid)) fail(`${p}.id is a duplicate`);
+      ids.add(vid);
+      const home = text(v.home, `${p}.home`, true);
+      if (home) id(home, `${p}.home`);
+      const at = v.cell ?? v.position;
+      const thought = text(v.thought, `${p}.thought`, true);
+      return {
+        id: vid,
+        name: text(v.name, `${p}.name`),
+        role: text(v.role, `${p}.role`, true),
+        personality: text(v.personality, `${p}.personality`, true),
+        goal: text(v.goal, `${p}.goal`, true),
+        home,
+        ...(at !== undefined && at !== null ? { cell: cell(at, `${p}.${v.cell != null ? "cell" : "position"}`) } : {}),
+        ...(thought ? { thought } : {}),
+      };
+    });
+
+    const day = raw.day;
+    if (typeof day !== "number" || !Number.isFinite(day) || day < 0 || day > TICK_LIMITS.maxDay) {
+      fail(`day must be a number from 0 to ${TICK_LIMITS.maxDay}`);
+    }
+    const hour = raw.hour;
+    if (typeof hour !== "number" || !Number.isFinite(hour) || hour < 0 || hour > 24) fail("hour must be a number from 0 to 24");
+
+    const memories: Record<string, string[]> = {};
+    if (raw.memories !== undefined) {
+      if (!isObject(raw.memories)) fail("memories must be an object");
+      const keys = Object.keys(raw.memories);
+      if (keys.length > MAX_VILLAGERS) fail(`memories has more than ${MAX_VILLAGERS} villagers`);
+      for (const k of keys) {
+        const lines = texts(raw.memories[k], "memories[villager]", TICK_LIMITS.memoriesPerVillager);
+        if (ids.has(k)) memories[k] = lines;
+      }
+    }
+
+    const faith = text(raw.faith, "faith", true);
+    const recent = texts(raw.recent, "recent", TICK_LIMITS.recentChronicle);
+    const value: TickRequest = {
+      world: {
+        title: text(w.title, "world.title", true),
+        biome: oneOf<Biome>(text(w.biome, "world.biome", true), BIOMES, "meadow"),
+        structures,
+        villagers,
+      },
+      day, hour, memories,
+      recentEvents: texts(raw.recentEvents, "recentEvents", TICK_LIMITS.recentEvents),
+      ...(faith ? { faith } : {}),
+      ...(recent.length ? { recent } : {}),
+    };
+    return { ok: true, value };
+  } catch (e) {
+    if (e instanceof RequestError) return { ok: false, error: e.message };
+    throw e;
+  }
 }

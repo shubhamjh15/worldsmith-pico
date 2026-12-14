@@ -1,6 +1,7 @@
 // What the village comes to believe about the giant (the player). Every deed done with the hands
 // is counted; repeated deeds become tenets written into the chronicle, and the village's stance
-// toward the giant drifts with them. The relay sends Stance and Tenets to the village mind so the
+// toward the giant drifts with them. Attach a Faith to VillageSimulation.Faith and TickRequestJson sends
+// Summary() (stance and tenets) as the tick request's optional "faith" field, so the village mind has the
 // villagers talk about you the way their own history says they should.
 using System;
 using System.Collections.Generic;

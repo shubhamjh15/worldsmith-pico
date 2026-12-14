@@ -2,6 +2,7 @@
   "title": "Lanterns of the Long Dune",
   "seed": "A desert caravan town that only wakes at night",
   "biome": "desert",
+  "nocturnal": true,
   "palette": ["#F2EBDD", "#1F1B24", "#E0472B", "#FFC870", "#D9CDB4"],
   "structures": [
     { "id": "lantern-well", "kind": "well", "name": "Lantern Well", "cell": { "x": 8, "y": 8 } },
@@ -9,12 +10,13 @@
     { "id": "date-farm", "kind": "farm", "name": "Date Grove", "cell": { "x": 4, "y": 6 } },
     { "id": "dune-house", "kind": "house", "name": "Dune House", "cell": { "x": 6, "y": 11 } },
     { "id": "kiln", "kind": "workshop", "name": "Lantern Kiln", "cell": { "x": 12, "y": 5 } },
+    { "id": "star-roof", "kind": "house", "name": "Stargazer's Roof", "cell": { "x": 6, "y": 3 } },
     { "id": "star-stone", "kind": "monument", "name": "The Star Stone", "cell": { "x": 8, "y": 2 }, "heroPrompt": "a tall sandstone monolith carved with star maps, papercraft style, warm lantern glow" }
   ],
   "villagers": [
-    { "id": "nadi", "name": "Nadi", "role": "lantern maker", "personality": "bright, impatient", "goal": "Light the whole square before the caravan comes", "home": "dune-house" },
-    { "id": "kesh", "name": "Kesh", "role": "grove keeper", "personality": "quiet, stubborn", "goal": "Save water for the dry week", "home": "dune-house" },
-    { "id": "aru", "name": "Aru", "role": "star reader", "personality": "dreamy, honest", "goal": "Finish carving the year's map into the Star Stone", "home": "dune-house" }
+    { "id": "nadi", "name": "Nadi", "role": "lantern maker", "personality": "Talks fast, laughs faster, and would set the whole dune alight if it meant one more lantern was lit.", "goal": "Light the whole square before the caravan comes", "home": "kiln" },
+    { "id": "kesh", "name": "Kesh", "role": "grove keeper", "personality": "Says little and means all of it, counts water in sips, and never forgives a wasted drop.", "goal": "Save water for the dry week", "home": "dune-house" },
+    { "id": "aru", "name": "Aru", "role": "star reader", "personality": "Speaks softly and mostly in questions, and would rather be honest than kind, though usually manages both.", "goal": "Finish carving the year's map into the Star Stone", "home": "star-roof" }
   ],
   "events": [
     { "day": 2, "kind": "drought", "description": "The well drops by a hand's width overnight." },

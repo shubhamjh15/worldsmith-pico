@@ -13,14 +13,14 @@
     { "id": "quiet-well", "kind": "well", "name": "Quiet Well", "cell": { "x": 3, "y": 5 } }
   ],
   "villagers": [
-    { "id": "oren", "name": "Oren", "role": "echo trader", "personality": "charming, a little vain", "goal": "Buy the oldest echo on the reef", "home": "prism-house" },
-    { "id": "sela", "name": "Sela", "role": "lens grinder", "personality": "precise, shy", "goal": "Grind a lens that can see sound", "home": "shard-house" },
-    { "id": "bram", "name": "Bram", "role": "keeper of chimes", "personality": "solemn, kind", "goal": "Keep every chime in tune through the cold", "home": "shard-house" }
+    { "id": "oren", "name": "Oren", "role": "echo trader", "personality": "All charm and compliments, talks like a showman at a fair, and never passes polished crystal without a glance.", "goal": "Buy the oldest echo on the reef", "home": "prism-house" },
+    { "id": "sela", "name": "Sela", "role": "lens grinder", "personality": "Measures twice and speaks once, in short careful sentences that trail off when anyone looks too closely.", "goal": "Grind a lens that can see sound", "home": "shard-house" },
+    { "id": "bram", "name": "Bram", "role": "keeper of chimes", "personality": "Solemn and slow-spoken, with a kindness that turns up as a mended chime left quietly on your doorstep.", "goal": "Keep every chime in tune through the cold", "home": "chime-temple" }
   ],
   "events": [
     { "day": 1, "kind": "discovery", "description": "A new crystal grows overnight beside the Quiet Well." },
     { "day": 3, "kind": "storm", "description": "Wind makes every chime on the reef ring at once." },
-    { "day": 5, "kind": "festival", "description": "The Night of Held Notes, when nobody speaks until dawn." }
+    { "day": 5, "kind": "festival", "description": "The Night of Held Notes, when nobody speaks until dawn.", "silent": true }
   ],
   "openingLine": "Every stone here remembers the last thing said near it."
 }

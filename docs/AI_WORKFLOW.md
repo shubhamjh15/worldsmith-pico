@@ -54,14 +54,14 @@ This project is built with an AI coding agent (Claude Code) working alongside th
 
 - Followed PICO's official Unity setup prompt end to end with the agent: resolved and installed the latest
   pico-cli (1.0.0), the Unity CLI (1.3.0) and Unity 6000.6.12f1 with Android SDK, NDK and OpenJDK, ran
-  `pico-cli setup` for Claude Code, and fixed its one broken dependency (uv too old for the PICO knowledge
-  service). The human only signed in and accepted licences.
+  `pico-cli setup` for Claude Code, and updated the laptop's outdated local `uv`, which the PICO knowledge
+  service needs (the service itself was fine). The human only signed in and accepted licences.
 - Made `unity/` a PICO OS 6 XR project from the official PICOXR template: hands only, video see-through and
   scene capture on. Dropped the template's Spatial-mode packages (SpatialAdapter, glTF and USD exporters) that XR
   mode does not use, and moved XR Interaction Toolkit from 3.4.0 to 3.7.0 because 3.4.0 does not compile on Unity
   6.6. First Unity compile: one obsolete TextMeshPro call to fix; EditMode tests 100/100.
 - Researched the judging criteria (innovation rewards passthrough, hand and eye input and scene understanding)
-  and audited the project against them (docs/WIN-PLAN.md). The audit found the app would have looked like grey
+  and audited the project against them. The audit found the app would have looked like grey
   primitives: no fonts, no paper material, capsule villagers.
 - Built "the world escapes the book": RoomMap, ExpansionPlanner and Faith in the engine-free Core (26 tests), then
   RoomSense, which reads PICO scene anchors exactly as the SDK's own scene capture manager does, and
@@ -69,8 +69,8 @@ This project is built with an AI coding agent (Claude Code) working alongside th
 - Added eye input: GazeAttention (7 tests) and GazeInput, so villagers notice where the player looks.
 - Gave everything the Folio look: a URP paper shader (single-pass instanced for PICO), paper cut-out villagers,
   folded gable roofs, and the Fraunces and Hanken Grotesk typefaces as runtime TextMeshPro fonts.
-- Worked around a pico-cli 1.0.0 bug found on the way: the 6.3.1 emulator bundle labels itself 6.3.0 in one file
-  and 6.3.1 in another, so `pico-cli emulator start` cannot match it. Reported in the setup notes.
+- Found a pico-cli 1.0.0 bug on the way: the 6.3.1 emulator bundle labels itself 6.3.0 in one file
+  and 6.3.1 in another, so `pico-cli emulator start` cannot match it. Written up as a known issue in [SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label).
 
 ## Dec 14, cloud build and the production audit (Claude Code, cloud session)
 

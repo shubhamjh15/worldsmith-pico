@@ -1,35 +1,53 @@
 # Demo video: script and shot list
 
-Target length 2:45 (the limit is 3:00). Public on YouTube. Every app shot is real capture from the PICO Emulator,
-as the rules require. Record each shot separately with `pico-cli` screen recording or OBS on the emulator window,
-then cut them together. Use music you have the rights to (YouTube Audio Library, for example) or none.
+Target length 2:55 at most (the limit is 3:00). Public on YouTube. Use music you have the rights to (YouTube Audio
+Library, for example) or none. Voiceover is optional; the lines below work read aloud or as captions.
 
-Voiceover is optional; on-screen text alone works. The lines below can be read aloud or used as captions.
+App shots come from the PICO Emulator when it runs (see the known issue in [SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label)).
+If it doesn't run in time, use the fallback plan at the end. Label every shot honestly on screen: "PICO Emulator",
+"in-engine render, no passthrough" or "screen recording".
 
 ## Before recording
 - Use the release APK in Showcase mode, so every take is the same.
 - Turn on the emulator's webcam hand simulation, sit in good light, plain background behind your hands.
 - 1920x1080, 30 or 60 fps. Hide the desktop and notifications.
-- Do a full dry run once: open, Ember Cove, whisper, rain, chronicle, new page.
+- Do one full dry run: open, Ember Cove, whisper, rain, gaze, time to day 2, chronicle, new page.
+- To reach day 2 quickly, pull both hands apart about 70 cm in total, or wait about 30 seconds ([TESTING.md](TESTING.md)).
 
 ## Shot list
 
-| # | Time | Shot (emulator capture) | Words (voiceover or caption) |
+| # | Time | Shot | Words (voiceover or caption) |
 | --- | --- | --- | --- |
-| 1 | 0:00 to 0:08 | Close on the open atlas on the table. A hand pinches the first seed card. Cut just as the ink starts writing | "One sentence." |
-| 2 | 0:08 to 0:20 | The whole ink-to-island sequence, uncut: ink writes, bleeds into coast, three paper layers fold up, houses unfold, villagers stand, one waves | "A world." |
-| 3 | 0:20 to 0:28 | Title card over a slow pan of the living island: WORLDSMITH, "a living world that grows in your hands" | "Worldsmith. Built for PICO." |
-| 4 | 0:28 to 0:45 | Wide shot, villagers walking their paths. Pinch-hold Tobin: his thought appears in italics | "Every villager is an AI agent with a goal, a home and a memory." |
-| 5 | 0:45 to 1:05 | Pinch Mara. Three whisper cards appear. Pick "You can fill the smokehouse today if ..." She speaks and walks off | "You're the giant in the sky. Whisper to them, and they act on it." |
-| 6 | 1:05 to 1:25 | Palm down over the Ash Terraces (the farm). Rain falls there. Villagers react and speak | "Bring rain. They notice." |
-| 7 | 1:25 to 1:35 | Both hands pinch and pull apart. Time jumps; the village moves on | "Move time forward." |
-| 8 | 1:35 to 1:55 | Pinch the atlas. The chronicle opens; scroll over the day headings and the red lines for your deeds. Swipe a page | "And they write their own history, including you." |
-| 9 | 1:55 to 2:15 | Swipe across the book. New blank page. Pick "Islands of singing crystal..." Glass Reef rises with its own coast, buildings and villagers | "Turn the page, and grow something completely different." |
-| 10 | 2:15 to 2:35 | Diagram: headset, relay, Claude; then the test counts and "runs offline in Showcase mode" | "Claude designs each world and runs the villagers through a relay that keeps keys off the headset. The simulation checks every move." |
-| 11 | 2:35 to 2:45 | Back to the island at dusk, a villager waves. End card: repo link and #PICOSpaceProgram | "Worldsmith. Open source on GitHub." |
+| 1 | 0:00 to 0:03 | Open mid-fold: Ember Cove's paper island is already rising off the page, houses unfolding | (none, paper sound only) |
+| 2 | 0:03 to 0:14 | Cut back to the start: a hand pinches "A fishing village built on the slopes of a sleeping volcano". The whole ink-to-island moment, uncut, ending on the wave | "One sentence. A world." |
+| 3 | 0:14 to 0:19 | Title card over the living island: WORLDSMITH, "a living world that grows in your hands" | "Worldsmith, for PICO." |
+| 4 | 0:19 to 0:36 | Pinch and hold Tobin: his thought in italics. Pinch Mara: three whisper cards appear; pick one, she speaks and walks off | "Every villager has a goal, a home and a memory. Whisper, and they act on it." |
+| 5 | 0:36 to 0:50 | Palm down over the Ash Terraces: rain falls there and the villagers react. Palm up: sun | "Bring rain. They notice." |
+| 6 | 0:50 to 1:05 | Look straight at one villager. They stop, turn and lean back to look up. Hold the look until the village talks about the giant's eye | "They notice where you look." |
+| 7 | 1:05 to 1:32 | The room escape. Pull both hands apart to reach day 2. A paper bridge grows to a new surface, a porter walks it, a rope lowers to the floor, an outpost unfolds with a red pennant and its name | "And then they leave the book." |
+| 8 | 1:32 to 1:45 | Pinch the atlas. The chronicle: day headings, your deeds in red ink, a line that begins "It is written" | "They write their own history, and their faith in you." |
+| 9 | 1:45 to 2:05 | **Needs relay deployed.** Pinch the quill, type a new sentence, and a world Claude designed rises. Caption the sentence on screen. Without a relay, replace with: swipe the page and pick "Islands of singing crystal where people trade in echoes" (The Glass Reef), captioned "bundled Showcase world" | "Any sentence, a new world." (relay) or "Turn the page for a different world." (fallback) |
+| 10 | 2:05 to 2:29 | The agentic build, about 24 seconds: Claude Code in a terminal running the setup and the tests; `docs/AI_WORKFLOW.md` scrolling; green core-ci and relay-ci runs; the Build PICO APKs run finishing and the v0.1.0 release page with `Worldsmith.apk` | "Built by one person directing Claude Code with the PICO CLI: setup, code, tests, the cloud APK build, all logged." |
+| 11 | 2:29 to 2:43 | Diagram: headset, relay, Claude, validator, simulation, offline brain. Then "136 + 40 tests in CI" | "Claude proposes, the simulation decides. Keys stay off the headset, and it runs offline." |
+| 12 | 2:43 to 2:55 | The island at dusk, lanterns glowing through paper, a villager waves. End card: repo link and #PICOSpaceProgram | "Worldsmith. Open source on GitHub." |
+
+## Fallback plan: no emulator capture
+
+If the app still can't be captured in the PICO Emulator by recording day:
+
+1. Run the **Film in-engine footage** workflow (`.github/workflows/capture.yml`) from the Actions tab. It plays the
+   real scene in a PlayMode test and outputs a 1080p landscape cut, a vertical cut and 4K stills: the open atlas,
+   the island folding up, the living village, rain, sun, night with lanterns, villagers close up and the chronicle.
+2. Use it for shots 1 to 3, 5, 8 and 12. Caption each one "in-engine render, no passthrough".
+3. Shots 4, 6 and 7 need hands, gaze and the room escape, which the capture doesn't show. Either extend the capture
+   test to include them, or cut those shots and describe the features in one captioned diagram, keeping the video
+   around 2:20.
+4. Shot 9 uses the fallback line unless the relay is deployed. Shots 10 and 11 are screen recordings and don't
+   change.
+5. Before uploading, re-read the rules on what the video must show. The original plan assumed real emulator capture
+   is required; if it is, say plainly in the Devpost text which shots are in-engine renders.
 
 ## After recording
 - Check the length is under 3:00 and the audio is clean.
 - Upload to YouTube as Public, title "Worldsmith: a living world that grows in your hands (PICO Space Program)".
 - Put the link in the Devpost form and in the README.
-- The same video can be added on the portal's Share page as a demo video (+40, once checked).

@@ -16,8 +16,15 @@ export type Action = (typeof ACTIONS)[number];
 export const MOODS = ["joyful", "calm", "curious", "worried", "afraid", "angry", "proud"] as const;
 export type Mood = (typeof MOODS)[number];
 
+export const EVENT_KINDS = ["storm", "eruption", "festival", "drought", "visitor", "discovery"] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
 /** Island grid is GRID x GRID cells; positions are integer cell coordinates. */
 export const GRID = 16;
+
+/** Size limits shared by the world validator and the tick request check. */
+export const MAX_STRUCTURES = 14;
+export const MAX_VILLAGERS = 8;
 
 export interface Cell { x: number; y: number }
 
@@ -42,7 +49,7 @@ export interface VillagerPlan {
 export interface WorldEvent {
   /** Simulation day on which the event starts. */
   day: number;
-  kind: "storm" | "eruption" | "festival" | "drought" | "visitor" | "discovery";
+  kind: EventKind;
   description: string;
 }
 
@@ -66,14 +73,26 @@ export interface VillagerIntent {
   say?: string; // speech bubble, short
 }
 
+/** A villager as the client sends it on a tick: the plan plus optional live state. */
+export interface TickVillager extends VillagerPlan {
+  /** Where the villager stands now. Clients may send it as "cell" or "position". */
+  cell?: Cell;
+  /** The thought from the villager's previous intent. */
+  thought?: string;
+}
+
 export interface TickRequest {
-  world: Pick<WorldSpec, "title" | "biome" | "structures" | "villagers">;
+  world: Pick<WorldSpec, "title" | "biome" | "structures"> & { villagers: TickVillager[] };
   day: number;
   hour: number;
   /** Things that happened since the last tick, newest last. Includes player god-actions. */
   recentEvents: string[];
   /** Short per-villager memory summaries kept by the client. */
   memories: Record<string, string[]>;
+  /** Optional one-line summary of what the village believes about the giant. */
+  faith?: string;
+  /** Optional recent lines from the world's chronicle, newest last. */
+  recent?: string[];
 }
 
 export interface TickResponse {
