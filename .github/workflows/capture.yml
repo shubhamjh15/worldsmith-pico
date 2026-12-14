@@ -52,7 +52,7 @@ jobs:
           UNITY_SERIAL=$(printf '%s' "$UNITY_LICENSE" | python3 -c 'import sys,re,base64; m=re.search(r"<DeveloperData Value=\"([^\"]+)\"",sys.stdin.read()); print(base64.b64decode(m.group(1))[4:].decode())')
           echo "::add-mask::$UNITY_SERIAL"
           export UNITY_SERIAL
-          docker run --rm --cpus=4 \
+          docker run --rm --cpus=4 --shm-size=2g \
             -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
             -v "$GITHUB_WORKSPACE:/ws" -w /ws \
             "$IMAGE" bash -c '
