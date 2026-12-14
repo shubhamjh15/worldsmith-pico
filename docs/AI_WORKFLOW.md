@@ -69,8 +69,13 @@ This project is built with an AI coding agent (Claude Code) working alongside th
 - Added eye input: GazeAttention (7 tests) and GazeInput, so villagers notice where the player looks.
 - Gave everything the Folio look: a URP paper shader (single-pass instanced for PICO), paper cut-out villagers,
   folded gable roofs, and the Fraunces and Hanken Grotesk typefaces as runtime TextMeshPro fonts.
-- Found a pico-cli 1.0.0 bug on the way: the 6.3.1 emulator bundle labels itself 6.3.0 in one file
-  and 6.3.1 in another, so `pico-cli emulator start` cannot match it. Written up as a known issue in [SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label).
+- Launched an early build in the PICO Emulator. The screenshots showed three problems, all fixed the same day:
+  every TextMeshPro text threw because the template has no TMP Essential Resources (now committed with their
+  original GUIDs, and the scene builder refuses to run without them), the open cover hid the left page, and the seed
+  cards were stacked in one spot. The book is also placed in view at launch now.
+- After that run, found a pico-cli 1.0.0 bug: the 6.3.1 emulator bundle labels itself 6.3.0 in one file and 6.3.1
+  in another, so `pico-cli emulator start` cannot match it. No later build has run in the emulator. Written up as a
+  known issue in [SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label).
 
 ## Dec 14, cloud build and the production audit (Claude Code, cloud session)
 
@@ -95,4 +100,37 @@ This project is built with an AI coding agent (Claude Code) working alongside th
   frame at a locked 30 fps from a slow camera move, run in CI under a virtual display, with ffmpeg cutting a
   1080p and a vertical version. This footage has no passthrough, and is labelled that way wherever it is used.
 - Rewrote the Devpost text in depth from the code and tests as they are, and removed a claim that the app had
-  already been tested in the PICO Emulator, which hasn't happened yet because of the pico-cli bug above.
+  been tested in the PICO Emulator: only an early build had run there, before the pico-cli bug above.
+
+## Dec 14, evening: hardening and an honesty pass (Claude Code, cloud session)
+
+- Hardened the relay: tick requests validated and capped, a 32 KB body limit, a 40 second upstream timeout, no error
+  details sent to clients, model text stripped of tags and control characters, player text delimited as data, a
+  bounded rate limiter and a constant-time key check. Relay tests: 40 passing.
+- Rewrote the offline village voice in natural first-person lines. Core tests: 136 passing.
+- Went through every doc claim against what had been verified, and removed internal plan notes from the public repo.
+
+## Dec 14, night: polish rounds 1 and 2 (Claude Code, cloud session)
+
+- Round 1: the island sized to the right page, colours from each world's washes, buildings that hinge up with an
+  overshoot, captions on paper slips, a synthesised page turn. Hands: the tap ray taken at pinch start, a still hold
+  that counts as a tap, guarded stretch and swipe, hover feedback, a controller fallback through Unity XR input, a
+  hands hint and a New page ribbon. Runtime: a relay circuit breaker, timeouts and cancellation, foveated rendering
+  on, mixed reality capture off, near and far clip planes set. Core tests: 143 passing.
+- Round 2: whispers become errands (help, mischief, wonder), goals fill and finish with a chronicle line, rain names
+  where it fell and breaks a drought, sun after rain makes a rainbow, gifts are found, and each tick sends the
+  villagers' errand and progress to the relay (`agenda` and `progress`). The island lifts 6 cm off the page on paper
+  struts; a Chronicle ribbon joins the New page ribbon, which now needs two presses within 3 seconds so nothing
+  wipes by accident. No phantom swipe on the first tracked frame, swipes measured across the book, a gaze-assisted
+  villager tap, a creation watchdog, re-placement after a recenter and a pause on focus loss. Core tests: 186
+  passing; relay tests: 45 passing.
+
+## Dec 14, scored reviews, round 1 and round 2
+
+- Round 1: six independent reviewer agents each scored one of six areas of the project and said what cost points.
+  The overall score was 5.2 out of 10. The fixes went into polish round 1 above, and scoring again after it put the
+  overall at 6.3.
+- Round 2 is in progress. Its code fixes are polish round 2 above. The submission materials scored 6.4 because the
+  docs lagged the code and had no visuals, so the docs were brought in line with the latest commit, two diagrams
+  were drawn by hand in SVG (`docs/media/`), and the in-engine capture was extended to film a gaze, a whisper, rain
+  over a building, days 2 and 3 and the chronicle. Round 2 has not been re-scored yet.

@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="580" viewBox="0 0 960 580" role="img" aria-labelledby="title desc">
+  <title id="title">Worldsmith gestures</title>
+  <desc id="desc">Six hand gestures and what each does: pinch, pinch and hold, palm down, palm up, stretch and swipe, with the controller button that does the same.</desc>
+  <defs>
+    <marker id="ink-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#1F1B24"/>
+    </marker>
+    <marker id="red-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#D9452B"/>
+    </marker>
+  </defs>
+  <style>
+    .h { font-family: Georgia, 'Times New Roman', serif; font-size: 19px; fill: #1F1B24; }
+    .t { font-family: Georgia, 'Times New Roman', serif; font-size: 18px; font-weight: bold; fill: #1F1B24; }
+    .b { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; fill: #1F1B24; }
+    .c { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 12px; fill: #D9452B; }
+    .card { fill: #F4EDE0; stroke: #1F1B24; stroke-width: 1.5; }
+    .ink { fill: none; stroke: #1F1B24; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .wash { fill: none; stroke: #8FB8B0; stroke-width: 4; stroke-linecap: round; }
+    .red { fill: none; stroke: #D9452B; stroke-width: 3; stroke-linecap: round; }
+  </style>
+
+  <rect width="960" height="580" fill="#F4EDE0"/>
+  <text class="h" x="40" y="40">Six gestures, one meaning each</text>
+  <line x1="40" y1="50" x2="320" y2="50" stroke="#D9452B" stroke-width="2"/>
+
+  <g transform="translate(40 70)">
+    <rect class="card" x="0" y="0" width="280" height="230" rx="10"/>
+    <g>
+    <path class="ink" d="M100 116 Q98 58 150 46"/>
+    <path class="ink" d="M100 116 Q134 104 150 54"/>
+    <path class="ink" d="M84 124 L116 124"/>
+    <circle cx="152" cy="50" r="6" fill="#D9452B"/>
+    </g>
+    <text class="t" x="20" y="160">Pinch</text>
+    <text class="b" x="20" y="182">Whisper to a villager, pick a card,</text>
+    <text class="b" x="20" y="199">pinch a ribbon or a building</text>
+    <text class="c" x="20" y="219">Controller: trigger</text>
+  </g>
+  <g transform="translate(340 70)">
+    <rect class="card" x="0" y="0" width="280" height="230" rx="10"/>
+    <g>
+    <path class="ink" d="M100 116 Q98 58 150 46"/>
+    <path class="ink" d="M100 116 Q134 104 150 54"/>
+    <path class="ink" d="M84 124 L116 124"/>
+    <circle cx="152" cy="50" r="6" fill="#D9452B"/>
+    <path class="wash" d="M152 28 A22 22 0 1 1 130 50"/>
+    </g>
+    <text class="t" x="20" y="160">Pinch and hold</text>
+    <text class="b" x="20" y="182">On the ground: leave a gift.</text>
+    <text class="b" x="20" y="199">On a villager: read their thought.</text>
+    <text class="c" x="20" y="219">Controller: hold the trigger</text>
+  </g>
+  <g transform="translate(640 70)">
+    <rect class="card" x="0" y="0" width="280" height="230" rx="10"/>
+    <g>
+    <rect class="ink" x="84" y="40" width="112" height="24" rx="12"/>
+    <path class="ink" d="M104 40 Q112 26 124 40"/>
+    <path class="wash" d="M104 80 L96 104"/>
+    <path class="wash" d="M134 80 L126 104"/>
+    <path class="wash" d="M164 80 L156 104"/>
+    <path class="wash" d="M119 98 L113 118"/>
+    <path class="wash" d="M149 98 L143 118"/>
+    </g>
+    <text class="t" x="20" y="160">Palm down</text>
+    <text class="b" x="20" y="182">Hold it over the island for a</text>
+    <text class="b" x="20" y="199">second: rain falls under your hand.</text>
+    <text class="c" x="20" y="219">Controller: grip over the island</text>
+  </g>
+  <g transform="translate(40 320)">
+    <rect class="card" x="0" y="0" width="280" height="230" rx="10"/>
+    <g>
+    <path class="ink" d="M86 96 Q140 136 194 96"/>
+    <path class="ink" d="M86 96 L80 86"/>
+    <path class="ink" d="M194 96 L200 86"/>
+    <circle cx="140" cy="48" r="13" fill="none" stroke="#D9452B" stroke-width="3"/>
+    <path class="red" d="M140 24 L140 16 M140 72 L140 80 M116 48 L108 48 M164 48 L172 48 M123 31 L117 25 M157 31 L163 25 M123 65 L117 71 M157 65 L163 71"/>
+    </g>
+    <text class="t" x="20" y="160">Palm up</text>
+    <text class="b" x="20" y="182">Hold it over the island:</text>
+    <text class="b" x="20" y="199">sunlight breaks through.</text>
+    <text class="c" x="20" y="219">Controller: grip and A or X</text>
+  </g>
+  <g transform="translate(340 320)">
+    <rect class="card" x="0" y="0" width="280" height="230" rx="10"/>
+    <g>
+    <path class="ink" d="M78 100 Q76 70 96 62"/>
+    <path class="ink" d="M78 100 Q94 92 98 68"/>
+    <circle cx="98" cy="64" r="5" fill="#D9452B"/>
+    <path class="ink" d="M202 100 Q204 70 184 62"/>
+    <path class="ink" d="M202 100 Q186 92 182 68"/>
+    <circle cx="182" cy="64" r="5" fill="#D9452B"/>
+    <path class="ink" d="M112 88 L168 88" marker-start="url(#ink-arrow)" marker-end="url(#ink-arrow)"/>
+    </g>
+    <text class="t" x="20" y="160">Stretch</text>
+    <text class="b" x="20" y="182">Pinch with both hands and pull</text>
+    <text class="b" x="20" y="199">them apart: time runs forward.</text>
+    <text class="c" x="20" y="219">Controller: both triggers, pull apart</text>
+  </g>
+  <g transform="translate(640 320)">
+    <rect class="card" x="0" y="0" width="280" height="230" rx="10"/>
+    <g>
+    <path class="ink" d="M80 112 L140 120 L200 112"/>
+    <path class="ink" d="M80 112 L80 100 L140 108 L200 100 L200 112"/>
+    <path class="ink" d="M140 108 L140 120"/>
+    <path class="red" d="M88 74 Q140 40 192 74" marker-end="url(#red-arrow)"/>
+    <path class="red" d="M96 84 Q140 58 184 84" stroke-opacity="0.45"/>
+    </g>
+    <text class="t" x="20" y="160">Swipe</text>
+    <text class="b" x="20" y="182">Across the book, twice within</text>
+    <text class="b" x="20" y="199">3 seconds: a new page.</text>
+    <text class="c" x="20" y="219">Controller: B or Y, twice</text>
+  </g>
+</svg>

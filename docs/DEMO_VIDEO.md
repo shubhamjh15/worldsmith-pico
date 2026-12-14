@@ -3,7 +3,8 @@
 Target length 2:55 at most (the limit is 3:00). Public on YouTube. Use music you have the rights to (YouTube Audio
 Library, for example) or none. Voiceover is optional; the lines below work read aloud or as captions.
 
-App shots come from the PICO Emulator when it runs (see the known issue in [SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label)).
+App shots come from the PICO Emulator when it runs again (an early build ran there on Dec 13; see the known issue in
+[SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label)).
 If it doesn't run in time, use the fallback plan at the end. Label every shot honestly on screen: "PICO Emulator",
 "in-engine render, no passthrough" or "screen recording".
 
@@ -11,7 +12,7 @@ If it doesn't run in time, use the fallback plan at the end. Label every shot ho
 - Use the release APK in Showcase mode, so every take is the same.
 - Turn on the emulator's webcam hand simulation, sit in good light, plain background behind your hands.
 - 1920x1080, 30 or 60 fps. Hide the desktop and notifications.
-- Do one full dry run: open, Ember Cove, whisper, rain, gaze, time to day 2, chronicle, new page.
+- Do one full dry run: open, Ember Cove, whisper, rain, gaze, time to day 2, chronicle, new page (two presses).
 - To reach day 2 quickly, pull both hands apart about 70 cm in total, or wait about 30 seconds ([TESTING.md](TESTING.md)).
 
 ## Shot list
@@ -25,10 +26,10 @@ If it doesn't run in time, use the fallback plan at the end. Label every shot ho
 | 5 | 0:36 to 0:50 | Palm down over the Ash Terraces: rain falls there and the villagers react. Palm up: sun | "Bring rain. They notice." |
 | 6 | 0:50 to 1:05 | Look straight at one villager. They stop, turn and lean back to look up. Hold the look until the village talks about the giant's eye | "They notice where you look." |
 | 7 | 1:05 to 1:32 | The room escape. Pull both hands apart to reach day 2. A paper bridge grows to a new surface, a porter walks it, a rope lowers to the floor, an outpost unfolds with a red pennant and its name | "And then they leave the book." |
-| 8 | 1:32 to 1:45 | Pinch the atlas. The chronicle: day headings, your deeds in red ink, a line that begins "It is written" | "They write their own history, and their faith in you." |
-| 9 | 1:45 to 2:05 | **Needs relay deployed.** Pinch the quill, type a new sentence, and a world Claude designed rises. Caption the sentence on screen. Without a relay, replace with: swipe the page and pick "Islands of singing crystal where people trade in echoes" (The Glass Reef), captioned "bundled Showcase world" | "Any sentence, a new world." (relay) or "Turn the page for a different world." (fallback) |
+| 8 | 1:32 to 1:45 | Pinch the Chronicle ribbon. The chronicle: day headings, your deeds in red ink, a line that begins "It is written" | "They write their own history, and their faith in you." |
+| 9 | 1:45 to 2:05 | **Needs relay deployed.** Pinch the quill, type a new sentence, and a world Claude designed rises. Caption the sentence on screen. Without a relay, replace with: pinch the New page ribbon twice and pick "Islands of singing crystal where people trade in echoes" (The Glass Reef), captioned "bundled Showcase world" | "Any sentence, a new world." (relay) or "Turn the page for a different world." (fallback) |
 | 10 | 2:05 to 2:29 | The agentic build, about 24 seconds: Claude Code in a terminal running the setup and the tests; `docs/AI_WORKFLOW.md` scrolling; green core-ci and relay-ci runs; the Build PICO APKs run finishing and the v0.1.0 release page with `Worldsmith.apk` | "Built by one person directing Claude Code with the PICO CLI: setup, code, tests, the cloud APK build, all logged." |
-| 11 | 2:29 to 2:43 | Diagram: headset, relay, Claude, validator, simulation, offline brain. Then "136 + 40 tests in CI" | "Claude proposes, the simulation decides. Keys stay off the headset, and it runs offline." |
+| 11 | 2:29 to 2:43 | Diagram ([media/architecture.svg](media/architecture.svg)): headset, relay, Claude, validator, simulation, offline brain. Then "186 + 45 tests in CI" | "Claude proposes, the simulation decides. Keys stay off the headset, and it runs offline." |
 | 12 | 2:43 to 2:55 | The island at dusk, lanterns glowing through paper, a villager waves. End card: repo link and #PICOSpaceProgram | "Worldsmith. Open source on GitHub." |
 
 ## Fallback plan: no emulator capture
@@ -36,12 +37,15 @@ If it doesn't run in time, use the fallback plan at the end. Label every shot ho
 If the app still can't be captured in the PICO Emulator by recording day:
 
 1. Run the **Film in-engine footage** workflow (`.github/workflows/capture.yml`) from the Actions tab. It plays the
-   real scene in a PlayMode test and outputs a 1080p landscape cut, a vertical cut and 4K stills: the open atlas,
-   the island folding up, the living village, rain, sun, night with lanterns, villagers close up and the chronicle.
-2. Use it for shots 1 to 3, 5, 8 and 12. Caption each one "in-engine render, no passthrough".
-3. Shots 4, 6 and 7 need hands, gaze and the room escape, which the capture doesn't show. Either extend the capture
-   test to include them, or cut those shots and describe the features in one captioned diagram, keeping the video
-   around 2:20.
+   real scene in a PlayMode test (about 65 seconds of film) and outputs a 1080p landscape cut, a vertical cut and 4K
+   stills: the open atlas, the island folding up, the living village, a villager turning to the viewer's gaze, the
+   whisper cards and the villager's reply, rain over a building, sun, night with lanterns, the paper bridge on day 2,
+   the outpost on day 3 and the chronicle. Pinches and palms go in through the same input path as a tracked hand;
+   no hands are drawn.
+2. Use it for shots 1 to 8 (shot 4 without the held thought) and 12. Caption each one "in-engine render, no passthrough".
+3. The capture shows what the gestures do, not the hands doing them. If that reads unclearly, cut in the gestures
+   diagram ([media/gestures.svg](media/gestures.svg)) for a second before shots 4, 5 and 7. The longer capture has
+   not run in CI yet: check its stills before planning around them.
 4. Shot 9 uses the fallback line unless the relay is deployed. Shots 10 and 11 are screen recordings and don't
    change.
 5. Before uploading, re-read the rules on what the video must show. The original plan assumed real emulator capture

@@ -1,8 +1,9 @@
 # Worldsmith design direction
 
 > **Superseded by [UI-CONCEPT.md](UI-CONCEPT.md); kept for history.** The gestures, look and onboarding that shipped
-> are described in UI-CONCEPT.md and [TESTING.md](TESTING.md), and some ideas below (Tripo hero models, a ribbon
-> bookmark, a music bed) were not built.
+> are described in UI-CONCEPT.md and [TESTING.md](TESTING.md). Some ideas below (Tripo hero models, a music bed)
+> were not built. The ribbon bookmark was built as two ribbons, "New page" and "Chronicle", rather than a time
+> scrubber.
 >
 > The visual concept is **Folio**: worlds are written in ink in an open atlas on your table and rise from the page as paper pop-ups. See [UI-CONCEPT.md](UI-CONCEPT.md) for the full concept, tokens, motion and states. Where the two differ, UI-CONCEPT.md wins.
 
@@ -46,8 +47,9 @@ The goal is a piece that feels hand-crafted and confident, like an award site tu
 | Pull the ribbon bookmark | Scrub time forward |
 | Tap a seed card | Start a new world |
 
-A mouse fallback exists for the Editor and the emulator. A controller fallback (ray and trigger) is planned and not
-built yet.
+Built: a controller fallback (point and trigger to pinch, grip for weather, both triggers to stretch time, B or Y
+for a new page) that takes over whenever no hands are tracked, and a mouse fallback for the Unity Editor only. See
+[TESTING.md](TESTING.md#gestures).
 
 ## Onboarding
 

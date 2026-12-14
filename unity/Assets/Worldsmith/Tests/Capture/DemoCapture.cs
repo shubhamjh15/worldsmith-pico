@@ -8,14 +8,21 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Worldsmith.App;
+using Worldsmith.Book;
+using Worldsmith.Core.Flow;
+using Worldsmith.Core.Interaction;
+using Worldsmith.Input;
 using Worldsmith.World;
 
 namespace Worldsmith.Tests
 {
     /// <summary>
     /// Films the real app, not a mock-up: loads the Worldsmith scene in play mode, runs the same demo a
-    /// judge would (open the atlas, pick a Showcase seed, watch the island fold up, rain, sun, night, the
-    /// chronicle) and writes every frame from a slow camera move to disk, plus 4K stills at the key moments.
+    /// judge would (open the atlas, pick a Showcase seed, watch the island fold up, look at a villager,
+    /// whisper to them, rain over a building, sun, night, day 2 and 3 with the bridge and the outpost,
+    /// the chronicle) and writes every frame from a slow camera move to disk, plus 4K stills at the key
+    /// moments. Pinches and palms go in through GestureInput.Inject, the same path a tracked hand takes,
+    /// and the gaze comes from a tiny "viewer" camera that GazeInput reads as the player's head.
     /// Time is locked to 30 frames a second, so the footage is smooth however slow the machine renders.
     /// What it can't show is passthrough: the island sits on a plain dark table instead of a real room,
     /// and every frame is labelled an in-engine render where it is used.
@@ -36,6 +43,9 @@ namespace Worldsmith.Tests
         private string _frames, _stills;
         private int _frame;
         private Transform _anchor;
+        private WorldsmithApp _app;
+        private Camera _viewer;        // stands in for the player's head: Camera.main for gaze, cards and labels
+        private Transform _lookAt;     // what the viewer looks at; null looks up into empty air
 
         [UnityTest, Category("Capture"), Timeout(3600000)]
         public IEnumerator FilmTheDemo()
@@ -58,6 +68,7 @@ namespace Worldsmith.Tests
             Assert.IsNotNull(boot, "The Worldsmith scene has no WorldsmithBootstrap.");
             var app = boot.App;
             Assert.IsNotNull(app, "The bootstrap did not build the app.");
+            _app = app;
 
             // The bootstrap moves the atlas in front of the head after up to two seconds; let it settle first.
             for (var i = 0; i < Fps * 2 + 10; i++) yield return null;
@@ -81,32 +92,71 @@ namespace Worldsmith.Tests
             Still("03-island-risen");
 
             // 4. Living: a slow half orbit while the villagers go about their day.
-            yield return Shot(9f, t => Orbit(-6f + 70f * Ease(t), 0.68f, 0.34f + 0.04f * Mathf.Sin(t * Mathf.PI), 0.05f), at: 5f, still: "04-village-living");
+            yield return Shot(7f, t => Orbit(-6f + 56f * Ease(t), 0.68f, 0.34f + 0.04f * Mathf.Sin(t * Mathf.PI), 0.05f), at: 4f, still: "04-village-living");
 
-            // 5. Rain over the fields, then the sun breaking through.
             var director = app.director;
             var island = director.island;
-            var farm = director.CurrentWorld?.structures?.Find(s => s.kind == "farm");
-            var rainAt = farm != null ? island.transform.TransformPoint(island.CellToLocal(farm.cell)) : island.transform.position;
-            app.weather?.Rain(rainAt);
-            yield return Shot(4f, t => Orbit(64f - 10f * t, 0.6f, 0.3f, 0.05f), at: 1.5f, still: "05-rain");
-            app.weather?.Sun();
-            yield return Shot(3f, t => Orbit(54f - 12f * t, 0.6f - 0.04f * t, 0.3f, 0.05f));
+            var gestures = app.gestures;
+            Assert.IsNotNull(gestures, "The app has no GestureInput.");
+            var hero = director.Villagers.Count > 0 ? director.Villagers[0] : null;
 
-            // 6. Time runs forward to night: lanterns and windows light up from inside the paper.
+            if (hero != null)
+            {
+                // 5. The gaze: the viewer looks at one villager; they stop, turn and look up at the giant.
+                //    Four seconds of looking is a stare, which the village writes down.
+                _lookAt = hero.transform;
+                yield return Shot(5f, t => OrbitAt(Head(hero.transform), -8f + 10f * t, 0.3f - 0.04f * t, 0.16f), at: 4.5f, still: "05-gaze");
+
+                // 6. A whisper: a pinch on the villager brings three cards; a pinch on one, and they act on it.
+                Tap(hero.transform);
+                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.2f, 2f + 4f * t, 0.7f, 0.1f), at: 2f, still: "06-whisper-cards");
+                var card = LowestWhisperCard(island.transform);
+                if (card != null) Tap(card.transform);
+                else Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
+                _lookAt = null; // look away, so the villager goes back to work
+                yield return Shot(5f, t => OrbitAt(Head(hero.transform), 6f + 18f * t, 0.34f, 0.17f), at: 2.5f, still: "07-whisper-reply");
+            }
+
+            // 7. Rain over a named building, as a palm held over it brings it; then the sun once the weather
+            //    can change again. Rain into a drought breaks it, and sun after rain leaves a rainbow line.
+            var farm = director.CurrentWorld?.structures?.Find(s => s.kind == "farm")
+                       ?? (director.CurrentWorld?.structures != null && director.CurrentWorld.structures.Count > 0 ? director.CurrentWorld.structures[0] : null);
+            var place = farm != null ? island.FindStructure(farm.id) : null;
+            var palmAt = place != null ? place.position : island.transform.position;
+            if (director.Simulation?.Drought != null) Debug.Log("[DemoCapture] The rain falls into a drought.");
+            Palm(palmAt, palmUp: false);
+            var rainedAt = Time.time;
+            yield return Shot(5f, t => Orbit(64f - 12f * t, 0.6f, 0.3f, 0.05f), at: 2f, still: "08-rain");
+
+            // 8. Close in on the villagers, low, at their eye level, while the rain passes.
+            yield return Shot(4f, t => Orbit(2f - 14f * t, 0.42f, 0.14f, 0.03f), at: 2f, still: "09-villagers-close");
+            while (Time.time - rainedAt < GestureRouter.WeatherCooldown + 0.1f)
+                yield return Shot(0.5f, t => Orbit(-12f, 0.42f, 0.14f, 0.03f));
+            Palm(palmAt, palmUp: true);
+            yield return Shot(3f, t => Orbit(40f - 12f * t, 0.6f - 0.04f * t, 0.3f, 0.05f));
+
+            // 9. Time runs forward to night: lanterns and windows light up from inside the paper.
             if (director.Simulation != null)
             {
                 var hours = Mathf.Repeat(21f - director.Simulation.Hour, 24f);
                 director.FastForward(hours);
             }
-            yield return Shot(6f, t => Orbit(42f - 40f * Ease(t), 0.58f, 0.26f + 0.06f * t, 0.05f), at: 3f, still: "06-night-lanterns");
+            yield return Shot(5f, t => Orbit(28f - 30f * Ease(t), 0.58f, 0.26f + 0.06f * t, 0.05f), at: 3f, still: "10-night-lanterns");
 
-            // 7. Close in on the villagers, low, at their eye level.
-            yield return Shot(4f, t => Orbit(2f - 14f * t, 0.42f, 0.14f, 0.03f), at: 2f, still: "07-villagers-close");
+            // 10. Day 2: the village leaves the book. A paper bridge grows to a plateau beside it (with no room
+            //     scan the room is the paper fallback), then on day 3 the outpost unfolds with its pennant.
+            if (director.Simulation != null)
+                director.FastForward(Mathf.Repeat(8f - director.Simulation.Hour, 24f) + 0.25f);
+            yield return Shot(7f, t => Wide(-10f + 20f * t, 0.12f), at: 5.5f, still: "11-bridge");
+            director.FastForward(24f);
+            yield return Shot(5f, t => Wide(10f + 10f * t, 0.1f), at: 4f, still: "12-outpost");
 
-            // 8. The chronicle: the atlas keeps the history of everything the giant did.
-            app.Flow.OpenChronicle();
-            yield return Shot(5f, t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f), at: 3.5f, still: "08-chronicle");
+            // 11. The chronicle: a pinch on the Chronicle ribbon opens the village's history.
+            var ribbon = Ribbon(BookView.ChronicleId);
+            if (ribbon != null) Tap(ribbon.transform, fromAbove: false);
+            // A ribbon hidden from this angle is opened the way the ribbon would open it.
+            if (app.Flow.State != ExperienceState.Reading) app.Flow.OpenChronicle();
+            yield return Shot(5f, t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f), at: 3.5f, still: "13-chronicle");
 
             Time.captureFramerate = 0;
             Debug.Log($"[DemoCapture] Wrote {_frame} frames to {_frames} and stills to {_stills}.");
@@ -138,6 +188,16 @@ namespace Worldsmith.Tests
             _cam.allowMSAA = true;
             _cam.enabled = false; // rendered by hand, once per captured frame
 
+            // The player's head, as the app sees it: Camera.main. It renders nothing worth keeping (a tiny
+            // texture, no layers), but gaze, cards and labels turn to it, so it rides along with the film camera.
+            var head = new GameObject("Capture viewer") { tag = "MainCamera" };
+            _viewer = head.AddComponent<Camera>();
+            _viewer.cullingMask = 0;
+            _viewer.clearFlags = CameraClearFlags.SolidColor;
+            _viewer.nearClipPlane = 0.01f;
+            _viewer.farClipPlane = 20f;
+            _viewer.targetTexture = new RenderTexture(32, 32, 16);
+
             _frameRt = new RenderTexture(FrameW, FrameH, 24, RenderTextureFormat.ARGB32) { antiAliasing = 8 };
             _stillRt = new RenderTexture(StillW, StillH, 24, RenderTextureFormat.ARGB32) { antiAliasing = 8 };
             _frameTex = new Texture2D(FrameW, FrameH, TextureFormat.RGB24, false);
@@ -151,7 +211,8 @@ namespace Worldsmith.Tests
             var stillFrame = at >= 0f ? Mathf.RoundToInt(at * Fps) : -1;
             for (var i = 0; i < frames; i++)
             {
-                move(i / (float)(frames - 1));
+                move(frames > 1 ? i / (float)(frames - 1) : 1f);
+                Follow();
                 // Let the app run its frame first (WaitForEndOfFrame never fires in a batch-mode editor).
                 yield return null;
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
@@ -178,13 +239,100 @@ namespace Worldsmith.Tests
         /// Places the camera on a circle around the island: yaw in degrees from straight in front of the
         /// player, horizontal distance and height in metres, and how far above the page to look.
         /// </summary>
-        private void Orbit(float yaw, float distance, float height, float lookUp)
+        private void Orbit(float yaw, float distance, float height, float lookUp) =>
+            OrbitAt(_anchor.position + _anchor.up * lookUp, yaw, distance, height);
+
+        /// <summary>The same circle around any point, such as a villager's head.</summary>
+        private void OrbitAt(Vector3 target, float yaw, float distance, float height)
         {
-            var target = _anchor.position + _anchor.up * lookUp;
             // Yaw 0 is where the player sits: on the anchor's -z side, looking along +z.
             var dir = Quaternion.AngleAxis(yaw, _anchor.up) * -_anchor.forward;
             _cam.transform.position = target + dir * distance + _anchor.up * height;
             _cam.transform.LookAt(target, _anchor.up);
+        }
+
+        /// <summary>A wide view that takes in the book and everything the village has built beside it.</summary>
+        private void Wide(float yaw, float lookUp)
+        {
+            var bounds = new Bounds(_anchor.position, Vector3.one * 0.4f);
+            var built = _app.director.expansion;
+            if (built != null)
+                foreach (var r in built.GetComponentsInChildren<Renderer>())
+                    if (r.enabled && r.bounds.size.sqrMagnitude < 25f) bounds.Encapsulate(r.bounds);
+            var reach = Mathf.Clamp(bounds.extents.magnitude * 2.2f, 0.9f, 2.2f);
+            OrbitAt(bounds.center + _anchor.up * lookUp, yaw, reach, reach * 0.55f);
+        }
+
+        /// <summary>Keeps the viewer at the film camera, looking at _lookAt, or up into empty air when there is none.</summary>
+        private void Follow()
+        {
+            if (_viewer == null) return;
+            var from = _cam.transform.position;
+            _viewer.transform.position = from;
+            var to = _lookAt != null ? Centre(_lookAt) - from : _anchor.up;
+            if (to.sqrMagnitude > 1e-6f) _viewer.transform.rotation = Quaternion.LookRotation(to.normalized, _lookAt != null ? _anchor.up : _anchor.forward);
+        }
+
+        /// <summary>Just above a villager's feet, where the camera looks when it frames them.</summary>
+        private Vector3 Head(Transform t) => t.position + _anchor.up * 0.02f;
+
+        /// <summary>The middle of what a pinch would land on: the collider's centre, or the transform.</summary>
+        private static Vector3 Centre(Transform t)
+        {
+            var c = t.GetComponentInChildren<Collider>();
+            return c != null && c.enabled ? c.bounds.center : t.position;
+        }
+
+        /// <summary>
+        /// A pinch on something, sent the way a tracked hand sends one. The ray runs from the film camera;
+        /// if something else is in the way it comes straight down from above instead, or, when fromAbove is
+        /// false, is not sent at all (a stray tap on the page could land on a villager).
+        /// </summary>
+        private void Tap(Transform target, bool fromAbove = true)
+        {
+            var aim = Centre(target);
+            var ray = new Ray(_cam.transform.position, (aim - _cam.transform.position).normalized);
+            if (!Hits(ray, target))
+            {
+                if (!fromAbove) return;
+                ray = new Ray(aim + _anchor.up * 0.3f, -_anchor.up);
+            }
+            _app.gestures.Inject(new RawGesture { Gesture = Gesture.PinchTap, Ray = ray });
+        }
+
+        /// <summary>A palm held over a point long enough to count: face down for rain, face up for sun.</summary>
+        private void Palm(Vector3 over, bool palmUp)
+        {
+            var ray = new Ray(over + _anchor.up * 0.4f, -_anchor.up);
+            _app.gestures.Inject(new RawGesture { Gesture = Gesture.PalmOver, Ray = ray, Magnitude = GestureRouter.PalmSeconds + 0.1f, PalmUp = palmUp });
+        }
+
+        /// <summary>Whether the first thing a ray meets belongs to the target.</summary>
+        private static bool Hits(Ray ray, Transform target)
+        {
+            Physics.SyncTransforms(); // colliders that moved this frame, as the app's own casts see them
+            if (!Physics.Raycast(ray, out var hit, 3f, ~0, QueryTriggerInteraction.Collide)) return false;
+            return hit.collider.transform == target || hit.collider.transform.IsChildOf(target);
+        }
+
+        /// <summary>The bottom card of the whisper stack hung on the island (the first of the three).</summary>
+        private static CardView LowestWhisperCard(Transform island)
+        {
+            CardView best = null;
+            foreach (var c in UnityEngine.Object.FindObjectsByType<CardView>())
+            {
+                if (c == null || string.IsNullOrEmpty(c.Text) || c.transform.parent != island) continue;
+                if (best == null || c.transform.localPosition.y < best.transform.localPosition.y) best = c;
+            }
+            return best;
+        }
+
+        /// <summary>A ribbon of the book by its id, such as BookView.ChronicleId.</summary>
+        private static HandTargetable Ribbon(string id)
+        {
+            foreach (var t in UnityEngine.Object.FindObjectsByType<HandTargetable>())
+                if (t != null && t.kind == TargetKind.Book && t.id == id) return t;
+            return null;
         }
 
         private static float Ease(float t) => t * t * (3f - 2f * t);

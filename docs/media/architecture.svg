@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
+  <title id="title">How Worldsmith fits together</title>
+  <desc id="desc">The headset app runs the Core simulation and the offline village brain. An optional relay calls Claude and validates every answer. GitHub Actions tests the code and builds the APK.</desc>
+  <defs>
+    <marker id="ink-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#1F1B24"/>
+    </marker>
+    <marker id="red-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#D9452B"/>
+    </marker>
+  </defs>
+  <style>
+    .h { font-family: Georgia, 'Times New Roman', serif; font-size: 19px; fill: #1F1B24; }
+    .t { font-family: Georgia, 'Times New Roman', serif; font-size: 16px; font-weight: bold; fill: #1F1B24; }
+    .b { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; fill: #1F1B24; }
+    .s { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 12px; fill: #1F1B24; fill-opacity: 0.7; }
+    .r { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 12px; fill: #D9452B; }
+    .box { fill: #F4EDE0; stroke: #1F1B24; stroke-width: 1.5; }
+    .wash { fill: #8FB8B0; fill-opacity: 0.35; stroke: #1F1B24; stroke-width: 1.5; }
+    .line { stroke: #1F1B24; stroke-width: 1.8; fill: none; }
+    .red { stroke: #D9452B; stroke-width: 1.8; fill: none; }
+  </style>
+
+  <rect width="960" height="600" fill="#F4EDE0"/>
+  <text class="h" x="30" y="40">How Worldsmith fits together</text>
+  <line x1="30" y1="50" x2="300" y2="50" stroke="#D9452B" stroke-width="2"/>
+
+  <!-- On the headset -->
+  <rect x="30" y="70" width="600" height="340" rx="10" fill="none" stroke="#1F1B24" stroke-width="2"/>
+  <text class="t" x="48" y="96">On the headset (the APK, works offline)</text>
+
+  <rect class="box" x="50" y="115" width="150" height="110" rx="8"/>
+  <text class="t" x="66" y="142">Player</text>
+  <text class="b" x="66" y="166">hands, controllers</text>
+  <text class="b" x="66" y="186">gaze, room scan</text>
+  <text class="b" x="66" y="206">quill, seed cards</text>
+
+  <rect class="box" x="230" y="115" width="380" height="110" rx="8"/>
+  <text class="t" x="246" y="142">Unity app (URP, PICO OS 6 SDK)</text>
+  <text class="b" x="246" y="166">book, paper island, villagers, weather, sound</text>
+  <text class="b" x="246" y="186">gesture router, ribbons, chronicle pages</text>
+  <text class="b" x="246" y="206">foveated rendering, passthrough</text>
+
+  <rect class="wash" x="230" y="265" width="185" height="125" rx="8"/>
+  <text class="t" x="246" y="292">Worldsmith.Core</text>
+  <text class="b" x="246" y="316">paths, clock, memory</text>
+  <text class="b" x="246" y="336">errands, goals, faith</text>
+  <text class="s" x="246" y="370">plain C#, 186 tests</text>
+
+  <rect class="wash" x="445" y="265" width="165" height="125" rx="8"/>
+  <text class="t" x="461" y="292">Offline village</text>
+  <text class="t" x="461" y="312">brain</text>
+  <text class="b" x="461" y="336">lines, errands,</text>
+  <text class="b" x="461" y="354">gifts, rainbows</text>
+  <text class="s" x="461" y="378">3 bundled worlds</text>
+
+  <line class="line" x1="200" y1="170" x2="226" y2="170" marker-end="url(#ink-arrow)"/>
+  <line class="line" x1="322" y1="229" x2="322" y2="261" marker-start="url(#ink-arrow)" marker-end="url(#ink-arrow)"/>
+  <line class="line" x1="419" y1="327" x2="441" y2="327" marker-start="url(#ink-arrow)" marker-end="url(#ink-arrow)"/>
+  <text class="s" x="66" y="300">The AI proposes,</text>
+  <text class="s" x="66" y="318">the simulation decides.</text>
+
+  <!-- Optional relay -->
+  <rect x="660" y="70" width="270" height="340" rx="10" fill="none" stroke="#1F1B24" stroke-width="1.5" stroke-dasharray="6 5"/>
+  <text class="t" x="678" y="96">Optional, not deployed yet</text>
+
+  <rect class="box" x="680" y="115" width="230" height="120" rx="8"/>
+  <text class="t" x="696" y="142">Worldsmith Relay</text>
+  <text class="b" x="696" y="166">API keys stay here</text>
+  <text class="b" x="696" y="186">validate and repair</text>
+  <text class="b" x="696" y="206">rate limit, 32 KB, 40 s</text>
+
+  <rect class="box" x="680" y="275" width="230" height="115" rx="8"/>
+  <text class="t" x="696" y="302">Claude</text>
+  <text class="b" x="696" y="326">director: a world</text>
+  <text class="b" x="696" y="346">from one sentence</text>
+  <text class="b" x="696" y="366">village mind: each turn</text>
+
+  <line class="red" x1="612" y1="178" x2="676" y2="178" marker-start="url(#red-arrow)" marker-end="url(#red-arrow)"/>
+  <text class="r" x="644" y="168" text-anchor="middle" style="font-size:11px">seed, turns</text>
+  <line class="red" x1="795" y1="239" x2="795" y2="271" marker-start="url(#red-arrow)" marker-end="url(#red-arrow)"/>
+  <text class="r" x="806" y="259">forced tool use</text>
+  <text class="s" x="640" y="432">Any relay error: the offline brain takes over.</text>
+
+  <!-- CI -->
+  <rect x="30" y="455" width="900" height="120" rx="10" fill="none" stroke="#1F1B24" stroke-width="2"/>
+  <text class="t" x="48" y="481">GitHub Actions, on every push that touches them</text>
+  <rect class="wash" x="48" y="500" width="200" height="54" rx="27"/>
+  <text class="b" x="72" y="523">Core tests on .NET 8</text>
+  <text class="s" x="72" y="541">186 passing</text>
+  <rect class="wash" x="266" y="500" width="200" height="54" rx="27"/>
+  <text class="b" x="290" y="523">Relay tests on Node</text>
+  <text class="s" x="290" y="541">45 passing</text>
+  <rect class="box" x="484" y="500" width="200" height="54" rx="27"/>
+  <text class="b" x="508" y="523">GameCI build</text>
+  <text class="s" x="508" y="541">Worldsmith.apk, arm64</text>
+  <rect class="box" x="702" y="500" width="210" height="54" rx="27"/>
+  <text class="b" x="726" y="523">PlayMode capture</text>
+  <text class="s" x="726" y="541">film and 4K stills</text>
+  <line class="line" x1="584" y1="496" x2="584" y2="414" marker-end="url(#ink-arrow)"/>
+  <text class="s" x="592" y="448">APK</text>
+</svg>

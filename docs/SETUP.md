@@ -15,7 +15,9 @@ so this is the one stretch that happens on your laptop. It takes two prompts.
    - sign in to Unity and accept the Unity, PICO and Android terms;
    - allow camera access for the emulator's webcam hand tracking;
    - hold your hands in front of the webcam when it asks.
-5. You're done when the sample Cup Toss game is running in the PICO Emulator and responds to your hands.
+5. The guide's own last check is its sample Cup Toss game running in the PICO Emulator. Cup Toss is PICO's
+   sample, not part of this repo. With pico-cli 1.0.0 that check can stop at the emulator version-label bug
+   described below; the rest of the toolchain is installed by then.
 
 What it installs: Unity 6.6 (6000.6.x) with Android Build Support, `pico-cli`, the Unity CLI, the
 PICO OS 6 Unity SDK (`com.bytedance.pico.xr`) and the standalone PICO Emulator.
@@ -27,7 +29,7 @@ In the same Claude Code chat, paste the prompt below. It reuses everything Step 
 ```text
 Clone https://github.com/shubhamjh15/worldsmith-pico into the SpaceProgram folder you set up.
 
-Make unity/ inside that clone a Unity 6.6 project in XR Mode, the same way you made Cup Toss:
+Make unity/ inside that clone a Unity 6.6 project in XR Mode, the same way the setup made the Cup Toss sample:
 use the official PICOXR template, the same PICO OS 6 SDK packages, XR Interaction Toolkit,
 Input System and XR Hands, passthrough on, hands only. Keep everything already in unity/Assets
 (Worldsmith/ and StreamingAssets/Showcase/) exactly as it is.
@@ -61,10 +63,16 @@ CLI signed in to your account.
 
 ## Known issue: pico-cli 1.0.0 emulator version label
 
-Found on Dec 13, 2026 while setting up the laptop. With pico-cli 1.0.0, the PICO Emulator 6.3.1 bundle labels
-its own version 6.3.0 in one file and 6.3.1 in another, so `pico-cli emulator start` can't match the bundle and won't
-start the emulator. This blocked the emulator run: Worldsmith has not yet been tested end to end in the emulator or
-on a headset.
+What happened on the laptop on Dec 13, 2026, in order:
+
+1. An early Worldsmith build launched in the PICO Emulator. Its screenshots showed three problems: every
+   TextMeshPro text threw a NullReferenceException because the template lacks TMP Essential Resources, the open
+   cover lay over the left page, and the seed cards were stacked in one spot. All three were fixed (commits
+   `a7fc750` and `63c1085`), and the book is now placed in view at launch (`d9b2c36`).
+2. After that, pico-cli 1.0.0 would no longer start the emulator: the PICO Emulator 6.3.1 bundle labels its own
+   version 6.3.0 in one file and 6.3.1 in another, so `pico-cli emulator start` can't match the bundle.
+
+So no build after those fixes has run in the emulator, and none has run on a headset.
 What to check: whether a newer pico-cli or emulator bundle fixes the label, or whether PICO's setup guide gives
 another way to start the emulator.
 
@@ -73,26 +81,16 @@ service needs and was updated. The PICO service itself was fine.
 
 ## Controls
 
-| Hands | Mouse fallback (Editor) | What happens |
-| --- | --- | --- |
-| Pinch a seed card | Click a card | That world rises from the book |
-| Pinch the quill | Click the quill | Write your own sentence (system keyboard) |
-| Pinch a villager | Click a villager | Three whisper cards appear above them |
-| Pinch and hold a villager | Hold click on a villager | They show what they're thinking |
-| Pinch a building | Click a building | A card with its name and who lives there |
-| Palm down over the island for about a second | Hold R | Rain over that spot; the villagers notice |
-| Palm up over the island | Hold Shift+R | Sunlight |
-| Pinch and hold on the ground | Hold click on the ground | Leave a gift there |
-| Both hands pinch and pull apart | Scroll up | Time moves forward |
-| Pinch the atlas | Click the book | Open or close the chronicle |
-| Swipe across the book | N | Turn the page: a new world (in the chronicle: earlier pages) |
+Hands, the PICO controllers and, in the Unity Editor only, the mouse and keyboard all drive the same gestures. The
+full table is in [TESTING.md](TESTING.md#gestures). In the Editor: click = pinch, hold click = pinch and hold, hold R
+= rain (Shift+R = sun), scroll = pull hands apart, N = swipe.
 
 ## Building the APKs in the cloud (no laptop)
 
 `.github/workflows/apk.yml` builds `Worldsmith.apk` and Pocket Orbit's `PocketOrbit.apk` on GitHub Actions
 with GameCI's Unity builder (Unity 6000.6.12f1, Android), using each app's own build script, so both APKs
 are arm64 builds for the headset. Unity 6.6 removed the x86_64 Android target, so the PICO Emulator is meant to
-run the same arm64 APK (not yet tested, see the known issue above). The APKs appear as downloads on the run's page.
+run the same arm64 APK. A cloud-built APK has not run in the emulator yet (see the known issue above). The APKs appear as downloads on the run's page.
 
 It needs a Unity Personal licence as three repository secrets (Settings > Secrets and variables > Actions):
 `UNITY_LICENSE` (the whole text of `C:\ProgramData\Unity\Unity_lic.ulf` from a PC signed in to Unity Hub),
