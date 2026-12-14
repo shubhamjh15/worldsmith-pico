@@ -102,6 +102,9 @@ jobs:
         with:
           targetPlatform: Android
           unityVersion: 6000.6.12f1
+          # unity-builder@v4 asks for the -android-3 image by default, which GameCI never made for
+          # Unity 6.6; the image series that has 6000.6.12f1 is -android-4.
+          customImage: unityci/editor:ubuntu-6000.6.12f1-android-4
           projectPath: ${{ matrix.project }}
           buildMethod: ${{ matrix.method }}
           buildName: ${{ matrix.app }}
