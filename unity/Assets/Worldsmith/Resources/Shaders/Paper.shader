@@ -1,7 +1,11 @@
 // Folio paper: everything in Worldsmith is made of it. Warm paper with fibre grain, a soft two-band
 // light (folded paper has crisp light and shade, not plastic gradients), edges that darken where
 // the paper turns away, and light that glows through thin paper when it is lit from behind (night
-// lanterns). URP, single-pass instanced stereo for PICO, SRP Batcher compatible.
+// lanterns). URP, single-pass instanced stereo for PICO.
+// Every piece of the world is tinted per renderer (a MaterialPropertyBlock), which the SRP Batcher can't
+// take. So the tint and the lantern glow are per-instance properties instead: pieces that share a mesh
+// draw together through GPU instancing, and a village of a few hundred paper cubes costs a handful of
+// draw calls per eye rather than one each.
 Shader "Worldsmith/Paper"
 {
     Properties
@@ -38,8 +42,12 @@ Shader "Worldsmith/Paper"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
+            UNITY_INSTANCING_BUFFER_START(PaperPerInstance)
+                UNITY_DEFINE_INSTANCED_PROP(half4, _BaseColor)
+                UNITY_DEFINE_INSTANCED_PROP(half, _Glow)
+            UNITY_INSTANCING_BUFFER_END(PaperPerInstance)
+
             CBUFFER_START(UnityPerMaterial)
-                half4 _BaseColor;
                 half4 _ShadeColor;
                 half4 _InkColor;
                 float _FibreScale;
@@ -48,7 +56,6 @@ Shader "Worldsmith/Paper"
                 half _EdgeDarken;
                 half _Translucency;
                 half4 _GlowColor;
-                half _Glow;
             CBUFFER_END
 
             // Set once per frame by DayCycleView: 0 by day, 1 at night. Only lanterns (_Glow > 0) light up.
@@ -99,6 +106,9 @@ Shader "Worldsmith/Paper"
                 UNITY_SETUP_INSTANCE_ID(i);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
 
+                half3 baseColor = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _BaseColor).rgb;
+                half glow = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Glow);
+
                 float3 n = normalize(i.normalWS);
                 float3 viewDir = GetWorldSpaceNormalizeViewDir(i.positionWS);
 
@@ -111,9 +121,9 @@ Shader "Worldsmith/Paper"
                 // Two-band light: lit paper and folded-away paper, with a soft crease between.
                 half ndl = dot(n, light.direction);
                 half lit = smoothstep(-_BandSoftness, _BandSoftness, ndl) * light.shadowAttenuation;
-                half3 paper = lerp(_ShadeColor.rgb, _BaseColor.rgb, lit);
+                half3 paper = lerp(_ShadeColor.rgb, baseColor, lit);
                 paper *= lerp(0.55h, 1.0h, saturate(light.color.r * 0.3 + light.color.g * 0.59 + light.color.b * 0.11));
-                paper += SampleSH(n) * _BaseColor.rgb * 0.35h;
+                paper += SampleSH(n) * baseColor * 0.35h;
 
                 // Fibres: fine grain stretched along the world x axis, so every sheet has texture.
                 float3 fp = i.positionWS * _FibreScale;
@@ -126,7 +136,7 @@ Shader "Worldsmith/Paper"
 
                 // Light from behind shows through thin paper; lanterns glow from within at night.
                 half back = saturate(-ndl) * _Translucency;
-                paper += _BaseColor.rgb * light.color * back * 0.5h + _GlowColor.rgb * (_Glow * _WorldsmithNight);
+                paper += baseColor * light.color * back * 0.5h + _GlowColor.rgb * (glow * _WorldsmithNight);
 
                 half4 col = half4(paper, 1.0h);
                 col.rgb = MixFog(col.rgb, i.fogFactor);

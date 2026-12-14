@@ -1,7 +1,7 @@
 # Builds the PICO APKs in the cloud, so no laptop is needed:
 #   - Worldsmith (this repo)
 #   - Pocket Orbit (github.com/shubhamjh15/pocket-orbit-pico, the second PICO Space Program app)
-# Each APK holds arm64 for the PICO headset and x86_64 for the PICO Emulator.
+# Each APK is arm64 for the PICO headset (Unity 6.6 has no x86_64 Android target; the emulator runs arm64).
 #
 # Needs three repository secrets (Settings > Secrets and variables > Actions), from a Unity Personal licence:
 #   UNITY_LICENSE   the whole text of C:\ProgramData\Unity\Unity_lic.ulf on a PC where Unity Hub is signed in

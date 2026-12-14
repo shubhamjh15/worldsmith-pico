@@ -5,7 +5,8 @@ namespace Worldsmith.World
     /// <summary>
     /// The Folio paper material, built from the Worldsmith/Paper shader in Resources so it is always in
     /// the build. Every view tints it per object with a MaterialPropertyBlock (_BaseColor), so one
-    /// material serves the whole world. Falls back to URP Lit if the shader is unavailable.
+    /// material serves the whole world; the shader takes that tint per instance, so tinted pieces still batch.
+    /// Falls back to URP Lit if the shader is unavailable.
     /// </summary>
     public static class FolioMaterials
     {

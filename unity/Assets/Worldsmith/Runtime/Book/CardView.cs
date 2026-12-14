@@ -31,7 +31,6 @@ namespace Worldsmith.Book
             if (material != null) r.sharedMaterial = material;
             var block = new MaterialPropertyBlock();
             block.SetColor("_BaseColor", FolioPalette.Paper);
-            block.SetColor("_Color", FolioPalette.Paper);
             r.SetPropertyBlock(block);
 
             var view = go.AddComponent<CardView>();

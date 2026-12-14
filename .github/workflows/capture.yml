@@ -1,0 +1,102 @@
+# Films Worldsmith in the real engine, so every screenshot and video frame on the Devpost page and in the
+# devlogs is the app itself, not a mock-up. Runs the PlayMode test Worldsmith.Tests.DemoCapture in the
+# same Unity 6000.6.12f1 image the APK build uses, under a virtual display with software OpenGL, then
+# joins the frames into a 1080p landscape cut and a 1080x1920 vertical cut with ffmpeg.
+# Passthrough can't be filmed this way: the island sits on a plain dark table, and the footage is
+# labelled an in-engine render wherever it is used.
+#
+# Uses the same three Unity licence secrets as apk.yml. Run it from the Actions tab.
+name: Film in-engine footage
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: capture-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  film:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      IMAGE: unityci/editor:ubuntu-6000.6.12f1-android-4
+    steps:
+      - name: Free disk space for the Unity image
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: false
+
+      - uses: actions/checkout@v4
+
+      - name: Cache the Unity Library folder
+        uses: actions/cache@v4
+        with:
+          path: unity/Library
+          key: library-capture-${{ hashFiles('unity/Packages/packages-lock.json', 'unity/ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: library-capture-
+
+      - name: Run the capture test in Unity
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          mkdir -p capture "$RUNNER_TEMP/lic"
+          printf '%s' "$UNITY_LICENSE" > "$RUNNER_TEMP/lic/Unity_lic.ulf"
+          docker run --rm --cpus=4 \
+            -e UNITY_EMAIL -e UNITY_PASSWORD \
+            -v "$GITHUB_WORKSPACE:/ws" -v "$RUNNER_TEMP/lic:/lic:ro" -w /ws \
+            "$IMAGE" bash -c '
+              set -e
+              apt-get update -qq && apt-get install -y -qq --no-install-recommends xvfb libgl1-mesa-dri libglu1-mesa >/dev/null
+              mkdir -p /root/.local/share/unity3d/Unity
+              cp /lic/Unity_lic.ulf /root/.local/share/unity3d/Unity/Unity_lic.ulf
+              UNITY=$(dirname "$(readlink -f "$(command -v unity-editor 2>/dev/null || echo /opt/unity/Editor/Unity)")")
+              [ -x "$UNITY/Unity" ] || UNITY=/opt/unity/Editor
+              echo "Editor: $UNITY/Unity"
+              "$UNITY/Unity" -batchmode -nographics -quit -logFile - -manualLicenseFile /lic/Unity_lic.ulf || true
+              set +e
+              xvfb-run -a -s "-screen 0 1920x1080x24" "$UNITY/Unity" -batchmode -force-glcore -logFile /ws/capture/editor.log \
+                -projectPath /ws/unity -runTests -testPlatform PlayMode -testCategory Capture \
+                -testResults /ws/capture/results.xml
+              code=$?
+              chmod -R a+rwX /ws/capture /ws/unity/Library || true
+              exit $code
+            '
+
+      - name: Show the end of the editor log
+        if: always()
+        run: |
+          grep -E "DemoCapture|Shader error|error CS|Exception|GfxDevice|Renderer:|OpenGL" capture/editor.log | tail -n 80 || true
+          tail -n 40 capture/editor.log || true
+          ls capture/stills || true
+          ls capture/frames | wc -l || true
+
+      - name: Join the frames into video
+        run: |
+          set -e
+          n=$(ls capture/frames | wc -l)
+          if [ "$n" -lt 300 ]; then echo "::error::Only $n frames were written"; exit 1; fi
+          ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg \
+            -vf "scale=1920:1080:flags=lanczos,format=yuv420p" -c:v libx264 -preset slow -crf 16 -movflags +faststart \
+            capture/worldsmith-in-engine-1080p.mp4
+          ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg \
+            -vf "crop=810:1440:(iw-810)/2:0,scale=1080:1920:flags=lanczos,format=yuv420p" -c:v libx264 -preset slow -crf 17 -movflags +faststart \
+            capture/worldsmith-in-engine-vertical.mp4
+          ls -la capture
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: worldsmith-in-engine
+          path: |
+            capture/*.mp4
+            capture/stills/
+            capture/results.xml
+            capture/editor.log
+          if-no-files-found: warn

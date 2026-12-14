@@ -265,7 +265,6 @@ namespace Worldsmith.Book
             var block = new MaterialPropertyBlock();
             r.GetPropertyBlock(block);
             block.SetColor("_BaseColor", c);
-            block.SetColor("_Color", c);
             r.SetPropertyBlock(block);
         }
     }

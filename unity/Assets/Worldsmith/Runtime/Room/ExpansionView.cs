@@ -221,7 +221,6 @@ namespace Worldsmith.World
             var block = new MaterialPropertyBlock();
             r.GetPropertyBlock(block);
             block.SetColor("_BaseColor", colour);
-            block.SetColor("_Color", colour);
             r.SetPropertyBlock(block);
             return go.transform;
         }

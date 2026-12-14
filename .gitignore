@@ -21,3 +21,4 @@ tools/core-tests/bin/
 tools/core-tests/obj/
 unity/.vscode/
 unity/*.slnx
+capture/

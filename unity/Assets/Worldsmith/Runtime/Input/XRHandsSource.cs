@@ -31,6 +31,9 @@ namespace Worldsmith.Input
         private readonly HandState _left = new HandState();
         private readonly HandState _right = new HandState();
         private float _stretchBase = -1f;
+        // Reused while waiting for hand tracking to start, so the search allocates nothing per frame.
+        private readonly List<XRHandSubsystem> _found = new List<XRHandSubsystem>();
+        private float _nextSearch;
 
         private sealed class HandState
         {
@@ -49,10 +52,15 @@ namespace Worldsmith.Input
         {
             if (_hands == null || !_hands.running)
             {
-                var list = new List<XRHandSubsystem>();
-                SubsystemManager.GetSubsystems(list);
-                _hands = list.Find(s => s.running);
-                if (_hands == null) { IsTracking = false; Pointer = null; return; }
+                _hands = null;
+                IsTracking = false; Pointer = null;
+                // Hands may start late (or never, with controllers); look twice a second, not every frame.
+                if (Time.unscaledTime < _nextSearch) return;
+                _nextSearch = Time.unscaledTime + 0.5f;
+                _found.Clear();
+                SubsystemManager.GetSubsystems(_found);
+                for (var i = 0; i < _found.Count; i++) if (_found[i].running) { _hands = _found[i]; break; }
+                if (_hands == null) return;
             }
             if (head == null && Camera.main != null) head = Camera.main.transform;
 

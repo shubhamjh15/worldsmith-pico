@@ -29,6 +29,9 @@ namespace Worldsmith.World
 
         private readonly Dictionary<string, Transform> _structures = new Dictionary<string, Transform>();
         private readonly List<Transform> _layers = new List<Transform>();
+        private readonly List<Transform> _decor = new List<Transform>();
+        private readonly List<Vector3> _decorScale = new List<Vector3>();
+        private Transform _plinth;
         private Transform _root;
 
         public float CellSize => islandSize / WorldLimits.Grid;
@@ -45,6 +48,9 @@ namespace Worldsmith.World
         {
             _structures.Clear();
             _layers.Clear();
+            _decor.Clear();
+            _decorScale.Clear();
+            _plinth = null;
             if (_root != null) Destroy(_root.gameObject);
             _root = null;
         }
@@ -59,11 +65,27 @@ namespace Worldsmith.World
             _root = new GameObject("Island").transform;
             _root.SetParent(transform, false);
 
-            // Three paper layers fold up in turn: rock, grass, paths. Each is a little smaller and higher.
+            // Every world cuts its own coastline from its seed.
+            var coast = IslandDressing.StableHash(world.seed ?? world.title ?? "worldsmith");
+
+            // A dark ink sheet under everything, a little wider than the island, so the diorama reads as
+            // one made object on any table or floor the passthrough shows.
+            var plinth = new GameObject("Plinth");
+            plinth.transform.SetParent(_root, false);
+            plinth.AddComponent<MeshFilter>().sharedMesh = PaperMeshes.Plinth;
+            plinth.AddComponent<MeshRenderer>();
+            Tint(plinth, Color.Lerp(FolioPalette.Ink, FolioPalette.InkDim, 0.35f));
+            _plinth = plinth.transform;
+            _plinth.localScale = new Vector3(islandSize * 1.08f, 0.003f, islandSize * 1.08f);
+            _plinth.localPosition = new Vector3(0f, -0.0015f, 0f);
+
+            // Three paper layers fold up in turn: rock, grass, paths. Each is a little smaller and higher,
+            // and each is cut by hand: a rounded sheet with its own wobbling edge, like a topographic model.
             for (int i = 0; i < CreationSequence.LayerCount; i++)
             {
                 var layer = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 layer.name = LayerNames[i];
+                layer.GetComponent<MeshFilter>().sharedMesh = PaperMeshes.Contour(coast + i * 7919, 0.04f - i * 0.01f);
                 layer.transform.SetParent(_root, false);
                 float inset = 1f - i * 0.06f;
                 layer.transform.localScale = new Vector3(islandSize * inset, 0.004f, islandSize * inset);
@@ -100,12 +122,20 @@ namespace Worldsmith.World
                 pieces.Add(piece);
             }
 
+            // Paths, pines and rocks: dressing from the world's seed, folded flat until the paths sheet lands.
+            foreach (var d in IslandDressing.Build(world, this, _root, paperMaterial != null ? paperMaterial : FolioMaterials.Paper))
+            {
+                _decor.Add(d);
+                _decorScale.Add(d.localScale);
+            }
+
             if (sequence != null)
             {
                 ApplyCreation(sequence, 0f);
                 yield break;
             }
             foreach (var l in _layers) l.localScale = new Vector3(l.localScale.x, 0.004f, l.localScale.z);
+            StartCoroutine(UnfoldDecor());
             yield return Unfold(pieces);
         }
 
@@ -124,6 +154,19 @@ namespace Worldsmith.World
                 l.localScale = new Vector3(size, Mathf.Lerp(0.0005f, 0.004f, k), size);
                 l.gameObject.SetActive(k > 0f);
             }
+            if (_plinth != null)
+            {
+                var k0 = sequence.Layer(0, t);
+                _plinth.gameObject.SetActive(k0 > 0f);
+                _plinth.localScale = new Vector3(islandSize * Mathf.Lerp(0.9f, 1.08f, k0), 0.003f, islandSize * Mathf.Lerp(0.9f, 1.08f, k0));
+            }
+            for (int i = 0; i < _decor.Count; i++)
+            {
+                if (_decor[i] == null) continue;
+                // Each piece pops up a beat after the one before, once the paths sheet is down.
+                var k = sequence.Layer(CreationSequence.LayerCount - 1, t - DecorStagger * i);
+                SetDecor(i, k);
+            }
             foreach (var pair in _structures)
             {
                 if (pair.Value == null) continue;
@@ -139,6 +182,32 @@ namespace Worldsmith.World
             int x = Mathf.Clamp(Mathf.FloorToInt((local.x + half) / CellSize), 0, WorldLimits.Grid - 1);
             int y = Mathf.Clamp(Mathf.FloorToInt((local.z + half) / CellSize), 0, WorldLimits.Grid - 1);
             return new Cell(x, y);
+        }
+
+        private const float DecorStagger = 0.018f;
+
+        private void SetDecor(int i, float k)
+        {
+            var d = _decor[i];
+            var s = _decorScale[i];
+            d.localScale = new Vector3(s.x * Mathf.Lerp(0.6f, 1f, k), s.y * Mathf.Max(0.0001f, k), s.z * Mathf.Lerp(0.6f, 1f, k));
+            d.gameObject.SetActive(k > 0f);
+        }
+
+        private IEnumerator UnfoldDecor()
+        {
+            float total = CoreMotion.PageTurn + DecorStagger * _decor.Count;
+            for (float t = 0f; t < total; t += Mathf.Min(Time.deltaTime, CoreMotion.MaxDeltaTime))
+            {
+                for (int i = 0; i < _decor.Count; i++)
+                {
+                    if (_decor[i] == null) continue;
+                    var local = Mathf.Clamp01((t - DecorStagger * i) / CoreMotion.PageTurn);
+                    SetDecor(i, CubicBezier.EaseOut.Evaluate(local));
+                }
+                yield return null;
+            }
+            for (int i = 0; i < _decor.Count; i++) if (_decor[i] != null) SetDecor(i, 1f);
         }
 
         private IEnumerator Unfold(List<Transform> pieces)
@@ -195,6 +264,8 @@ namespace Worldsmith.World
             body.transform.localPosition = new Vector3(0f, h * 0.5f, 0f);
             Tint(body, FolioPalette.Paper);
             Lantern(body, LanternFor(s.kind)); // lived-in buildings glow through their paper walls at night
+            if (LanternFor(s.kind) > 0f && s.kind != "monument") Openings(holder, w, h);
+            else if (s.kind == "farm") Furrows(holder, w, h, world, index);
 
             // A folded paper gable with a slight overhang, like a pop-up book roof.
             var roof = new GameObject("Roof");
@@ -207,6 +278,53 @@ namespace Worldsmith.World
             Tint(roof, FolioPalette.FromWorld(world.palette, 2 + index));
 
             return holder;
+        }
+
+        /// <summary>
+        /// A door and windows cut into the side that faces the player (-z) and the two flanks. Windows are
+        /// ink by day and light up from inside at night, so a village shows where people live after dark.
+        /// </summary>
+        private void Openings(Transform holder, float w, float h)
+        {
+            var inset = 0.0006f;
+            var doorH = Mathf.Min(h * 0.5f, w * 0.62f);
+            Slit(holder, new Vector3(w * 0.26f, doorH, 0.0012f), new Vector3(0f, doorH * 0.5f, -w * 0.5f - inset), FolioPalette.Ink, 0f);
+
+            var pane = w * 0.17f;
+            // The first row sits beside the door, the rest stack above it while they fit under the eaves.
+            for (var r = 0; r < 4; r++)
+            {
+                var y = Mathf.Max(pane * 1.2f, doorH * 0.7f) + r * pane * 2.2f;
+                if (y + pane * 0.8f > h) break;
+                Slit(holder, new Vector3(pane, pane, 0.0012f), new Vector3(-w * 0.3f, y, -w * 0.5f - inset), FolioPalette.Ink, 1.8f);
+                Slit(holder, new Vector3(pane, pane, 0.0012f), new Vector3(w * 0.3f, y, -w * 0.5f - inset), FolioPalette.Ink, 1.8f);
+                Slit(holder, new Vector3(0.0012f, pane, pane), new Vector3(-w * 0.5f - inset, y, 0f), FolioPalette.Ink, 1.8f);
+                Slit(holder, new Vector3(0.0012f, pane, pane), new Vector3(w * 0.5f + inset, y, 0f), FolioPalette.Ink, 1.8f);
+            }
+        }
+
+        /// <summary>Raised rows across a field, in the world's colours, so a farm reads as tilled land.</summary>
+        private void Furrows(Transform holder, float w, float h, WorldSpec world, int index)
+        {
+            var colour = Color.Lerp(FolioPalette.FromWorld(world.palette, 3 + index), FolioPalette.Ok, 0.5f);
+            for (var i = 0; i < 4; i++)
+            {
+                var x = -w * 0.36f + i * w * 0.24f;
+                Slit(holder, new Vector3(w * 0.1f, h * 0.9f, w * 0.86f), new Vector3(x, h + h * 0.45f, 0f), colour, 0f);
+            }
+        }
+
+        private void Slit(Transform parent, Vector3 size, Vector3 localPos, Color colour, float glow)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = glow > 0f ? "Window" : "Cut";
+            var col = go.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            go.transform.SetParent(parent, false);
+            go.transform.localScale = size;
+            go.transform.localPosition = localPos;
+            Tint(go, colour);
+            Lantern(go, glow);
         }
 
         private static float HeightFor(string kind)
@@ -257,7 +375,6 @@ namespace Worldsmith.World
             var block = new MaterialPropertyBlock();
             r.GetPropertyBlock(block);
             block.SetColor("_BaseColor", c);
-            block.SetColor("_Color", c);
             r.SetPropertyBlock(block);
         }
     }

@@ -11,7 +11,8 @@ using UnityEngine;
 ///   unity build unity --target Android --execute-method WorldsmithBuild.BuildAndroid -o Builds/Worldsmith.apk
 /// or, with the Editor directly:
 ///   Unity -batchmode -quit -projectPath unity -buildTarget Android -executeMethod WorldsmithBuild.BuildAndroid -outputPath Builds/Worldsmith.apk
-/// One APK for both the PICO headset (arm64) and the PICO Emulator (x86_64).
+/// One arm64 APK for the PICO headset. Unity 6.6 removed the x86_64 Android target, so the PICO Emulator
+/// runs this same arm64 build.
 /// </summary>
 public static class WorldsmithBuild
 {
@@ -27,7 +28,7 @@ public static class WorldsmithBuild
         if (scenes.Length == 0) throw new Exception("No scenes in Build Settings. Run WorldsmithSceneBuilder.Build first.");
 
         EditorUserBuildSettings.buildAppBundle = false;
-        PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64 | AndroidArchitecture.X86_64;
+        PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
 
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {

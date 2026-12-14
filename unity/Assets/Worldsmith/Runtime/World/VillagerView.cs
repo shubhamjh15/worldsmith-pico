@@ -54,7 +54,6 @@ namespace Worldsmith.World
             {
                 var block = new MaterialPropertyBlock();
                 block.SetColor("_BaseColor", colour);
-                block.SetColor("_Color", colour);
                 r.SetPropertyBlock(block);
             }
             view._body = body.transform;
