@@ -42,6 +42,15 @@ namespace Worldsmith.App
 
         private IEnumerator Start()
         {
+            // The bootstrap wires these three; without them nothing can happen, so say exactly which is
+            // missing once instead of throwing on every frame.
+            if (director == null || book == null || gestures == null)
+            {
+                Debug.LogError($"[Worldsmith] Not started: missing {(director == null ? "director " : "")}{(book == null ? "book " : "")}{(gestures == null ? "gestures" : "")}".TrimEnd());
+                enabled = false;
+                yield break;
+            }
+
             yield return ShowcaseLibrary.LoadAll(worlds => _showcase.AddRange(worlds));
 
             if (book != null && director != null && director.island != null && book.IslandAnchor != null)
@@ -64,6 +73,15 @@ namespace Worldsmith.App
 
             book.ShowClosed();
             if (openOnStart) Flow.OpenBook();
+        }
+
+        private void OnDestroy()
+        {
+            // Views can outlive the app on a scene reload; leave none of them holding this object.
+            Flow.Changed -= OnFlowChanged;
+            if (gestures != null) gestures.Intent -= OnIntent;
+            if (gaze != null) gaze.Moment -= OnGaze;
+            if (director != null) DropFirstFrameHandler();
         }
 
         private void OnFlowChanged(ExperienceState from, ExperienceState to)
