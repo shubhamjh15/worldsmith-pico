@@ -84,6 +84,7 @@ jobs:
       - name: Join the frames into video
         run: |
           set -e
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; }
           n=$(ls capture/frames | wc -l)
           if [ "$n" -lt 300 ]; then echo "::error::Only $n frames were written"; exit 1; fi
           ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg \
