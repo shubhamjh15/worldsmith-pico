@@ -111,8 +111,19 @@ namespace Worldsmith.Tests
             // The villager to follow: the first one a camera low over the island can see without a roof in the way.
             VillagerView hero = null;
             var heroYaw = 0f;
-            foreach (var v in director.Villagers)
-                if (v != null && ClearYaw(v.transform, GazeDistance, GazeHeight, out heroYaw)) { hero = v; break; }
+            // Villagers spend much of the day at their doors, so wait (unfilmed) for one to step into the
+            // open: a clear side and at least a hand's breadth from every house.
+            var waited = 0;
+            for (; waited < Fps * 40 && hero == null; waited += 5)
+            {
+                foreach (var v in director.Villagers)
+                    if (v != null && NearestBuilding(Head(v.transform)) > 0.03f && ClearYaw(v.transform, GazeDistance, GazeHeight, out heroYaw)) { hero = v; break; }
+                if (hero == null) for (var i = 0; i < 5; i++) yield return null;
+            }
+            Debug.Log($"[DemoCapture] Waited {waited / (float)Fps:F1} s for a villager in the open.");
+            if (hero == null)
+                foreach (var v in director.Villagers)
+                    if (v != null && ClearYaw(v.transform, GazeDistance, GazeHeight, out heroYaw)) { hero = v; break; }
             if (hero == null)
             {
                 // Nobody has a clear side: take the villager farthest from any building.
@@ -365,6 +376,13 @@ namespace Worldsmith.Tests
                 if (box.IntersectRay(ray, out var at) && at < d.magnitude) return false;
             }
             return true;
+        }
+
+        private float NearestBuilding(Vector3 p)
+        {
+            var near = float.MaxValue;
+            foreach (var b in BuildingBoxes()) near = Mathf.Min(near, Mathf.Sqrt(b.SqrDistance(p)));
+            return near;
         }
 
         private List<Bounds> _buildingBoxes;
