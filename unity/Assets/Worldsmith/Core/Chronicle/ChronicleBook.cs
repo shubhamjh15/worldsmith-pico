@@ -136,7 +136,11 @@ namespace Worldsmith.Core.Chronicle
             page.Lines.Add($"Day {day}");
         }
 
-        /// <summary>Greedy word wrap. Words longer than a line are hard-split.</summary>
+        /// <summary>
+        /// Greedy word wrap. Words longer than a line are hard-split. An entry never ends on one word alone (a widow):
+        /// when it would, the line before gives up its last word, as long as both still fit and that line keeps at
+        /// least two words.
+        /// </summary>
         public static List<string> Wrap(string text, int width)
         {
             var lines = new List<string>();
@@ -155,7 +159,22 @@ namespace Worldsmith.Core.Chronicle
                 else { lines.Add(line.ToString()); line.Clear(); line.Append(word); }
             }
             if (line.Length > 0) lines.Add(line.ToString());
+            AvoidWidow(lines, width);
             return lines;
+        }
+
+        private static void AvoidWidow(List<string> lines, int width)
+        {
+            if (lines.Count < 2) return;
+            var last = lines[lines.Count - 1];
+            var before = lines[lines.Count - 2];
+            if (last.IndexOf(' ') >= 0) return;
+            var cut = before.LastIndexOf(' ');
+            if (cut <= 0 || before.IndexOf(' ') == cut) return; // the line before would be left with one word
+            var moved = before.Substring(cut + 1);
+            if (moved.Length + 1 + last.Length > width) return;
+            lines[lines.Count - 2] = before.Substring(0, cut);
+            lines[lines.Count - 1] = moved + " " + last;
         }
     }
 }

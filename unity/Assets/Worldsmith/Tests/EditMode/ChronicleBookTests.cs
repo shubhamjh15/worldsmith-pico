@@ -15,6 +15,18 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void AnEntryNeverEndsOnOneWordAlone()
+        {
+            // Greedy wrapping would leave "seven" alone on the last line.
+            CollectionAssert.AreEqual(new[] { "one two three", "four five", "six seven" }, ChronicleBook.Wrap("one two three four five six seven", 14));
+            // Not when the line before would be left with one word itself, or the pair wouldn't fit.
+            CollectionAssert.AreEqual(new[] { "alpha beta", "gamma" }, ChronicleBook.Wrap("alpha beta gamma", 10));
+            CollectionAssert.AreEqual(new[] { "aa bb cc", "dddddddd" }, ChronicleBook.Wrap("aa bb cc dddddddd", 8));
+            CollectionAssert.AreEqual(new[] { "The bridge held.", "They named the new", "ground Far Table." },
+                                      ChronicleBook.Wrap("The bridge held. They named the new ground Far Table.", 20));
+        }
+
+        [Test]
         public void VeryLongWordsAreSplit()
         {
             var lines = ChronicleBook.Wrap("aaaaaaaaaaaaaaaaaaaa b", 8);
