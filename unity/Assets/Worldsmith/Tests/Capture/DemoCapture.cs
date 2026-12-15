@@ -118,7 +118,7 @@ namespace Worldsmith.Tests
 
                 // 6. A whisper: a pinch on the villager brings three cards; a pinch on one, and they act on it.
                 Tap(hero.transform);
-                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.2f, 2f + 4f * t, 0.7f, 0.1f), at: 2f, still: "06-whisper-cards", mark: "whisper");
+                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, 2f + 4f * t, 0.42f, 0.16f), at: 2f, still: "06-whisper-cards", mark: "whisper");
                 var card = LowestWhisperCard(island.transform);
                 if (card != null) Tap(card.transform);
                 else Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
@@ -157,6 +157,7 @@ namespace Worldsmith.Tests
             if (director.Simulation != null)
                 director.FastForward(Mathf.Repeat(8f - director.Simulation.Hour, 24f) + 0.25f);
             yield return Shot(7f, t => Wide(-10f + 20f * t, 0.12f), at: 5.5f, still: "11-bridge", mark: "bridge");
+            LogExpansion("bridge");
             director.FastForward(24f);
             yield return Shot(5f, t => Wide(10f + 10f * t, 0.1f), at: 4f, still: "12-outpost", mark: "outpost");
 
@@ -170,6 +171,22 @@ namespace Worldsmith.Tests
             Time.captureFramerate = 0;
             Debug.Log($"[DemoCapture] Wrote {_frame} frames to {_frames} and stills to {_stills}.");
             Assert.Greater(_frame, Fps * 30, "Too few frames were written.");
+        }
+
+        /// <summary>What the village has built beside the book, so a bridge that doesn't show can be explained.</summary>
+        private void LogExpansion(string when)
+        {
+            var built = _app.director.expansion;
+            if (built == null) { Debug.Log($"[DemoCapture] {when}: no expansion view."); return; }
+            var island = _app.director.island != null ? _app.director.island.transform.position : Vector3.zero;
+            Debug.Log($"[DemoCapture] {when}: island at {island.ToString("F3")}, {built.transform.childCount} crossings or plateaus");
+            foreach (Transform child in built.transform)
+            {
+                var b = new Bounds(child.position, Vector3.zero);
+                var n = 0;
+                foreach (var r in child.GetComponentsInChildren<Renderer>()) { if (n++ == 0) b = r.bounds; else b.Encapsulate(r.bounds); }
+                Debug.Log($"[DemoCapture]   {child.name}: active {child.gameObject.activeInHierarchy}, {n} renderers, centre {b.center.ToString("F3")}, size {b.size.ToString("F3")}");
+            }
         }
 
         /// <summary>Where the atlas, its pages and the island are, so a film that misses them can be explained.</summary>
@@ -326,8 +343,16 @@ namespace Worldsmith.Tests
             var ray = new Ray(_cam.transform.position, (aim - _cam.transform.position).normalized);
             if (!Hits(ray, target))
             {
-                if (!fromAbove) return;
-                ray = new Ray(aim + _anchor.up * 0.3f, -_anchor.up);
+                // A building in the way: the same pinch from just in front of the target, the way a hand
+                // reaching past the roofs would send it.
+                var near = new Ray(aim - ray.direction * 0.025f, ray.direction);
+                if (Hits(near, target)) ray = near;
+                else if (!fromAbove) return;
+                else
+                {
+                    ray = new Ray(aim + _anchor.up * 0.3f, -_anchor.up);
+                    if (!Hits(ray, target)) Debug.LogWarning($"[DemoCapture] No clear pinch on {target.name}.");
+                }
             }
             _app.gestures.Inject(new RawGesture { Gesture = Gesture.PinchTap, Ray = ray });
         }

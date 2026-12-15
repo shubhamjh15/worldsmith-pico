@@ -169,6 +169,11 @@ namespace Worldsmith.Book
             _help.fontStyle = FontStyles.Italic;
             _help.alignment = TextAlignmentOptions.BottomLeft;
             _help.textWrappingMode = TextWrappingModes.NoWrap;
+            // One line that shrinks to fit, so a long hint never stops mid-word at the page edge.
+            _help.enableAutoSizing = true;
+            _help.fontSizeMin = HelpSize * 0.7f;
+            _help.fontSizeMax = HelpSize;
+            _help.overflowMode = TextOverflowModes.Overflow;
 
             // A note shows on both pages' footers, so it's seen whichever page the player is looking at.
             _note = MakeText("Note", spine, new Vector3(-pageWidth * 0.5f, PageTop + TextLift, footerZ), new Vector2(textWidth, 0.06f), FooterSize);

@@ -189,8 +189,11 @@ Shader "Worldsmith/Paper"
                 // moonlight cools and dims, the player's sunshine brightens.
                 half3 lightColor = (half3)light.color;
                 half lum = dot(lightColor, half3(0.3h, 0.59h, 0.11h));
-                paper *= lerp(half3(1.0h, 1.0h, 1.0h), lightColor / max(lum, 0.001h), 0.5h) * lerp(0.55h, 1.25h, saturate(lum / 1.2h));
-                paper += i.ambient * baseColor * 0.35h;
+                half night = (half)_WorldsmithNight;
+                paper *= lerp(half3(1.0h, 1.0h, 1.0h), lightColor / max(lum, 0.001h), 0.5h) * lerp(0.55h - 0.25h * night, 1.25h, saturate(lum / 1.2h));
+                paper += i.ambient * baseColor * 0.35h * (1.0h - 0.7h * night);
+                // Night is blue: cool the paper so the warm lantern glow added below stands out.
+                paper = lerp(paper, paper * half3(0.55h, 0.65h, 0.95h), night * 0.6h);
 
                 // Fibres: fine grain, faded out where a noise cell is smaller than a pixel (it would only
                 // shimmer), and not computed at all once fully faded.
@@ -210,7 +213,7 @@ Shader "Worldsmith/Paper"
 
                 // Light from behind shows through thin paper; lanterns glow from within at night.
                 half back = saturate(-ndl) * _Translucency;
-                paper += baseColor * lightColor * back * 0.5h + _GlowColor.rgb * (glow * (half)_WorldsmithNight);
+                paper += baseColor * lightColor * back * 0.5h + _GlowColor.rgb * (glow * night * 1.4h);
 
                 return half4(paper, tint.a);
             }
