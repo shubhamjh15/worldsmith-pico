@@ -66,5 +66,32 @@ namespace Worldsmith.App
                 Debug.Log($"[Worldsmith] Passthrough ({why}): not available in this build (no PICO XR SDK on Android).");
 #endif
         }
+
+        /// <summary>
+        /// Asks the headset for a display refresh rate (90 Hz for a smoother world on the table) when it
+        /// offers that rate, and logs what it offers and what it runs at. Left at the PICO default (72 Hz)
+        /// otherwise. Uses PXR_Plugin.System's refresh-rate calls (checked against PICO-Unity-SDK 6.3.2).
+        /// Frame times at 90 Hz have not been measured on a headset yet.
+        /// </summary>
+        public static void RequestRefreshRate(float hz)
+        {
+#if WS_PICO_XR && UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                var offered = PXR_Plugin.System.UPxr_GetDisplayFrequenciesAvailable();
+                var supported = false;
+                foreach (var rate in offered) if (Mathf.Abs(rate - hz) < 0.5f) supported = true;
+                var list = string.Join(", ", System.Array.ConvertAll(offered, r => r.ToString("0")));
+                if (!supported)
+                {
+                    Debug.Log($"[Worldsmith] Display: {hz:0} Hz not offered (offers {list}); staying at {PXR_Plugin.System.UPxr_GetSystemDisplayFrequency():0} Hz.");
+                    return;
+                }
+                var result = PXR_Plugin.System.UPxr_SetSystemDisplayFrequency(hz);
+                Debug.Log($"[Worldsmith] Display: asked for {hz:0} Hz (offers {list}), result {result}, now {PXR_Plugin.System.UPxr_GetSystemDisplayFrequency():0} Hz.");
+            }
+            catch (System.Exception e) { Debug.LogWarning($"[Worldsmith] Could not set the display refresh rate: {e.Message}"); }
+#endif
+        }
     }
 }
