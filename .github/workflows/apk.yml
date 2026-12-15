@@ -82,6 +82,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: shubhamjh15/pocket-orbit-pico
+          # Pinned so a release build of Worldsmith is reproducible; move it on when Pocket Orbit changes.
+          ref: 2e39b72d6da2cdc918e8eba838a9990f0978df21
           path: pocket-orbit
 
       - name: Cache the Unity Library folder
