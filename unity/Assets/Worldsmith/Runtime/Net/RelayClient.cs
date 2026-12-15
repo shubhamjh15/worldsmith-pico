@@ -29,6 +29,9 @@ namespace Worldsmith.Net
 
         private readonly RelaySettings _settings;
         private readonly List<UnityWebRequest> _inFlight = new List<UnityWebRequest>();
+        // Village turns aborted by a pause while their coroutine still runs: aborted but not yet disposed, so
+        // the waiting coroutine wakes up normally and releases them itself (see Post's finally).
+        private readonly List<UnityWebRequest> _aborted = new List<UnityWebRequest>();
         private int _failures;
         private float _offlineUntil = float.NegativeInfinity;
 
@@ -49,27 +52,45 @@ namespace Worldsmith.Net
         private const string WorldPath = "/v1/world";
         private const string TickPath = "/v1/tick";
 
-        /// <summary>Aborts and releases every request still waiting, e.g. when the world is cleared or the app closes.</summary>
-        public void Cancel() => CancelWhere(null);
+        /// <summary>
+        /// Aborts and releases every request still waiting, e.g. when the world is cleared or the app closes.
+        /// The callers stop the coroutines that were waiting first, so nothing resumes on a disposed request.
+        /// </summary>
+        public void Cancel()
+        {
+            CancelWhere(null, dispose: true);
+            foreach (var req in _aborted.ToArray()) Release(req);
+            _aborted.Clear();
+        }
 
         /// <summary>
-        /// Aborts and releases only village turns still waiting (e.g. when the app pauses). A world being written
-        /// is left alone: dropping it would quietly open a Showcase world instead of the one the player wrote.
+        /// Aborts only village turns still waiting (e.g. when the app pauses). A world being written is left
+        /// alone: dropping it would quietly open a Showcase world instead of the one the player wrote.
+        /// The request is aborted but not disposed: its coroutine keeps running, so it must wake up (an aborted
+        /// request completes), report "Cancelled." and release the request itself.
         /// </summary>
-        public void CancelTicks() => CancelWhere(TickPath);
+        public void CancelTicks() => CancelWhere(TickPath, dispose: false);
 
-        private void CancelWhere(string pathSuffix)
+        private void CancelWhere(string pathSuffix, bool dispose)
         {
             if (_inFlight.Count == 0) return;
-            // Copy first: disposing never re-enters this list, but a coroutine resuming later must find its request gone.
+            // Copy first: a coroutine resuming later must find its request gone from _inFlight.
             var pending = _inFlight.ToArray();
             foreach (var req in pending)
             {
                 if (pathSuffix != null && (req.url == null || !req.url.EndsWith(pathSuffix, StringComparison.Ordinal))) continue;
                 _inFlight.Remove(req);
-                try { req.Abort(); req.Dispose(); }
+                if (dispose) { Release(req); continue; }
+                _aborted.Add(req);
+                try { req.Abort(); }
                 catch (Exception e) { Debug.LogWarning($"[Worldsmith] Could not cancel a relay request: {e.Message}"); }
             }
+        }
+
+        private static void Release(UnityWebRequest req)
+        {
+            try { req.Abort(); req.Dispose(); }
+            catch (Exception e) { Debug.LogWarning($"[Worldsmith] Could not cancel a relay request: {e.Message}"); }
         }
 
         public IEnumerator CreateWorld(string seed, Action<WorldSpec> onWorld, Action<string> onError)
@@ -133,7 +154,7 @@ namespace Worldsmith.Net
 
                 yield return req.SendWebRequest();
 
-                // Cancel() already aborted and released it: report quietly, it is not the relay's fault.
+                // CancelTicks() aborted it: report quietly, it is not the relay's fault.
                 if (!_inFlight.Contains(req)) { onError("Cancelled."); yield break; }
 
                 if (req.result != UnityWebRequest.Result.Success)
@@ -152,8 +173,8 @@ namespace Worldsmith.Net
                 // Runs when this iterator finishes, including on every yield break above. Unity does NOT run it when
                 // the coroutine is stopped (StopAllCoroutines never disposes the iterator), so a stopped request is
                 // released by Cancel() instead, which WorldDirector.StopWork calls; such a request is gone from
-                // the list already, so it is never disposed twice.
-                if (_inFlight.Remove(req)) req.Dispose();
+                // both lists already, so it is never disposed twice. A request CancelTicks() aborted is released here.
+                if (_inFlight.Remove(req) | _aborted.Remove(req)) req.Dispose(); // | not ||: leave neither list holding it
             }
         }
 
