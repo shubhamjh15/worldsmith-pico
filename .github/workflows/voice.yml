@@ -1,0 +1,49 @@
+name: Record the trailer narration
+
+# Reads tools/trailer/narration.txt with Kokoro-82M, an open-source (Apache-2.0) voice model, one WAV
+# per line for each voice, and puts the files in a draft release named "review-voice" for review.
+# A draft release is not public and makes no tag.
+on:
+  workflow_dispatch:
+    inputs:
+      voices:
+        description: 'Comma-separated Kokoro voices'
+        default: 'af_heart,bm_george,am_michael'
+      speed:
+        description: 'Speaking speed (1 is normal)'
+        default: '0.92'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: voice
+  cancel-in-progress: true
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/trailer
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Kokoro
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng >/dev/null
+          pip install -q "kokoro>=0.9.4" soundfile
+      - name: Read the lines
+        run: python tools/trailer/voice.py out "${{ inputs.voices }}" "${{ inputs.speed }}"
+      - name: Put the files in a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for id in $(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select(.draft and .name == "review-voice") | .id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/releases/$id"
+          done
+          cd out && zip -q ../voice.zip *.wav lines.json && cd ..
+          gh release create "review-voice-${{ github.run_id }}" --draft --title review-voice --notes "Narration takes for review." voice.zip out/lines.json
