@@ -14,6 +14,9 @@ namespace Worldsmith.World
     /// material (or, failing that, URP's unlit particles, or the paper in its see-through mode).
     /// Mobile-minded: two small particle systems, no collision queries (the landing height is known when a drop is
     /// made), a fixed ring buffer of pending splashes, a handful of shared cloud discs, no allocation per frame.
+    /// Rain ends with its cloud: once the cloud has folded away and the last drop could have landed, every streak and
+    /// ring still about is cleared (and at once if the island moves under a shower, or this is switched off), and the
+    /// particles simulate even off screen, so nothing is ever left hanging in the air after a shower.
     /// </summary>
     public sealed class WeatherView : MonoBehaviour
     {
@@ -52,6 +55,10 @@ namespace Worldsmith.World
         private RainbowView _rainbow;
         private float _night, _villageClock = float.NaN, _villagePace;
         private static Material _fallback;
+        private bool _wet;          // streaks or rings may still be about
+        private Vector3 _islandAt;  // where the island stood when the shower began
+        // The longest a drop can fall (MakeRain clamps a fall to 1.2 s) and a ring's life, after the cloud has gone.
+        private const float DrySeconds = 1.2f + 0.4f;
 
         private void Start()
         {
@@ -67,7 +74,34 @@ namespace Worldsmith.World
             _rain.transform.position = _rainAt;
             if (_cloud != null) _cloud.position = worldPoint + Vector3.up * (rainHeight + 0.012f);
             _rainUntil = Time.time + Mathf.Max(0.1f, seconds);
+            if (island != null) _islandAt = island.transform.position;
+            _wet = true;
             if (!_rain.isPlaying) _rain.Play();
+        }
+
+        /// <summary>Ends any shower now and clears every streak and ring still falling or spreading.</summary>
+        public void ClearRain()
+        {
+            _rainUntil = -1f;
+            Dry();
+        }
+
+        private void Dry()
+        {
+            if (_rain != null) _rain.Clear(true); // the rings are its child
+            else if (_splash != null) _splash.Clear(true);
+            _pendingCount = 0;
+            _dropDebt = 0f;
+            _wet = false;
+        }
+
+        private void OnDisable()
+        {
+            _rainUntil = -1f;
+            _cloudShown = 0f;
+            _cloudApplied = -1f;
+            if (_cloud != null) _cloud.gameObject.SetActive(false);
+            Dry();
         }
 
         /// <summary>True while the cloud is raining.</summary>
@@ -138,6 +172,18 @@ namespace Worldsmith.World
             var raining = Raining;
             if (raining) EmitDrops(dt);
             Splashes();
+            if (_wet)
+            {
+                // Drops and rings are in world space: if the island is moved under them they would hang where it was.
+                if (island != null && (island.transform.position - _islandAt).sqrMagnitude > 0.005f * 0.005f)
+                {
+                    _islandAt = island.transform.position;
+                    Dry();
+                    _wet = raining;
+                }
+                // The shower is over once its cloud has folded away and the last drop and ring are done.
+                else if (!raining && Time.time > _rainUntil + CloudSeconds + DrySeconds) Dry();
+            }
 
             // The cloud swells in while it rains and folds away after.
             if (_cloud == null) return;
@@ -185,6 +231,7 @@ namespace Worldsmith.World
             }
             main.maxParticles = 900;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate; // never frozen mid-fall off screen
             // Drops are emitted by hand (EmitDrops), only over the island.
             var emission = ps.emission;
             emission.enabled = false;
@@ -225,6 +272,7 @@ namespace Worldsmith.World
             main.startSizeZ = new ParticleSystem.MinMaxCurve(0.004f, 0.0058f);
             main.startColor = Splash;
             main.maxParticles = 420;
+            main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             var emission = ps.emission;
             emission.enabled = false; // rings are emitted where each drop lands (Splashes)

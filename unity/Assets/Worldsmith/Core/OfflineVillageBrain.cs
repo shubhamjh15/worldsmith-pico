@@ -326,7 +326,7 @@ namespace Worldsmith.Core
                     return Intent(w, V.Rest, null, w.Pick(V.Curious, V.Calm), Choose(w, VisitAftermathLines(w, o)), null);
                 if (a.Turns == 0)
                 {
-                    var say = a.Flavour == "share" ? w.ByTemper("All right, giant.", "On my way!", "I will, I will.", "Fine. Going.", "The sky said so!") : HeardSay(w);
+                    var say = HeardSay(w, a.Words);
                     return Intent(w, V.Walk, a.Target, a.Flavour == "share" ? V.Joyful : V.Curious, Choose(w, HeardVisitLines(w, q, o, a.Flavour)), say);
                 }
                 var mood = a.Flavour == "share" ? V.Joyful : a.Flavour == "suspect" ? V.Angry : a.Flavour == "boast" ? V.Proud : V.Curious;
@@ -336,9 +336,7 @@ namespace Worldsmith.Core
             if (a.Intent == WhisperIntent.Help)
             {
                 if (a.Turns == 0)
-                    return Intent(w, WorkAction(w, place), a.Target, V.Joyful, Choose(w, HeardHelpLines(w, q)),
-                        w.SayByTemper("Thank you. I know the way now.", "Thank you, giant. I'll start now.", "Thank you, giant! Watch me!", "Thanks, sky! Watch this!",
-                            "Thank you... I will.", "Thank you. Truly.", "Fine. I'm going. Thank you.", "Thanks. I suppose I needed that.", "Thank you, sky.", "I heard you. Thank you."));
+                    return Intent(w, WorkAction(w, place), a.Target, V.Joyful, Choose(w, HeardHelpLines(w, q)), HeardSay(w, a.Words));
                 return Intent(w, WorkAction(w, place), a.Target, w.Pick(V.Proud, V.Joyful), Choose(w, HelpLines(w, q)), null);
             }
             if (a.Stage == AgendaStage.Aftermath)
@@ -346,11 +344,48 @@ namespace Worldsmith.Core
                 var sayW = w.ByTemper("I saw it. I know what I saw.", "Everyone! You have to see this!", "I saw something... up there.", "Nobody will believe me. Fine.", "It was real. It was real!");
                 return Intent(w, V.Rest, a.Target, w.Pick(V.Joyful, V.Curious), Choose(w, WonderLines(w, place, a.Sight)), sayW);
             }
-            return Intent(w, V.Walk, a.Target, V.Curious, Choose(w, HeardWonderLines(w, q, place)), a.Turns == 0 ? HeardSay(w) : null);
+            return Intent(w, V.Walk, a.Target, V.Curious, Choose(w, HeardWonderLines(w, q, place)), a.Turns == 0 ? HeardSay(w, a.Words) : null);
         }
 
-        private static string HeardSay(Who w) =>
-            w.ByTemper("I heard you, giant.", "Did everyone hear that?", "Who said that?", "Wonderful. Now the sky talks.", "The sky spoke to me!");
+        /// <summary>
+        /// What a villager says out loud when the giant's whisper lands: an answer to those words, in their own temper
+        /// (WhisperReply), never a stock "I heard you" that could follow any whisper.
+        /// </summary>
+        private static string HeardSay(Who w, string words) =>
+            WhisperReply.For(words, w.State.Plan, w.World.villagers, w.World, w.Rng.Next(2));
+
+        /// <summary>
+        /// What a villager calls out when the giant's rain and sun make a rainbow. The rainbow stands out on the sea
+        /// behind the village (RainbowFeet), so the line places it behind a building the viewer can see in front of it
+        /// (or over the bay), in the speaker's own temper, rather than a stock "Over there!" that points nowhere.
+        /// </summary>
+        public static string RainbowCall(Temper temper, StructurePlan place, int pick)
+        {
+            var second = (pick & 1) == 1;
+            var p = place != null ? VillageText.Place(place, null) : null;
+            string line;
+            if (p == null)
+            {
+                switch (temper)
+                {
+                    case Temper.Bold: line = second ? "Everyone! A rainbow, over the bay!" : "A rainbow over the bay! I saw it first!"; break;
+                    case Temper.Gentle: line = second ? "Oh... a rainbow, out over the bay." : "Look, over the bay. A rainbow."; break;
+                    case Temper.Wry: line = second ? "A rainbow over the bay. Showing off." : "Rain, sun, rainbow. Over the bay, of course."; break;
+                    case Temper.Dreamy: line = second ? "The rainbow came down in the bay!" : "A rainbow over the bay. Make a wish!"; break;
+                    default: line = second ? "Look, a rainbow over the bay." : "A rainbow, out over the bay. Well, well."; break;
+                }
+                return line;
+            }
+            switch (temper)
+            {
+                case Temper.Bold: line = second ? $"Everyone! A rainbow, behind {p}!" : $"A rainbow behind {p}! I saw it first!"; break;
+                case Temper.Gentle: line = second ? $"Look, just behind {p}. A rainbow." : $"Oh... a rainbow, behind {p}."; break;
+                case Temper.Wry: line = second ? $"A rainbow behind {p}. Showing off." : $"Rain, sun, rainbow. Behind {p}, of course."; break;
+                case Temper.Dreamy: line = second ? $"The rainbow came down behind {p}!" : $"A rainbow behind {p}. Make a wish!"; break;
+                default: line = second ? $"Look, a rainbow behind {p}." : $"A rainbow, behind {p}. Well, well."; break;
+            }
+            return line.Length <= MaxSay ? line : RainbowCall(temper, null, pick);
+        }
 
         private static VillagerIntent AnswerVisit(Who w)
         {
@@ -428,8 +463,9 @@ namespace Worldsmith.Core
                     {
                         var w = At(whispered);
                         if (w.State.Agenda != null) { intent = FollowAgenda(w); return whispered; }
-                        var words = QuoteOf(Quoted(line)) ?? "something only I could hear.";
-                        intent = Intent(w, V.Rest, null, V.Curious, Line("heard", $"The giant whispered to me: \"{words}\" I can't stop thinking about it."), HeardSay(w));
+                        var heard = Quoted(line);
+                        var words = QuoteOf(heard) ?? "something only I could hear.";
+                        intent = Intent(w, V.Rest, null, V.Curious, Line("heard", $"The giant whispered to me: \"{words}\" I can't stop thinking about it."), HeardSay(w, heard));
                         return whispered;
                     }
 
@@ -460,7 +496,7 @@ namespace Worldsmith.Core
                         var who = place != null ? NearestIndex(sim, place.cell, pick) : pick;
                         var w = At(who);
                         intent = rainbow
-                            ? Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, RainbowLines(w, place)), w.Pick("A rainbow! Over there!", "Look, everyone! A rainbow!", "The giant made a rainbow!"))
+                            ? Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, RainbowLines(w, place)), RainbowCall(w.Temper, place, w.Rng.Next(2)))
                             : Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, SunLines(w, place)), w.Pick("The clouds opened for us!", "Sun! The giant's own sun!", "Look up! Sun!", "It's warm! Feel it!", "The giant parted the sky!"));
                         return who;
                     }

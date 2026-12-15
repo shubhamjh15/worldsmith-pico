@@ -5,6 +5,7 @@ using Worldsmith.Core;
 using Worldsmith.Core.Design;
 using Worldsmith.Core.Flow;
 using Worldsmith.Core.Interaction;
+using Worldsmith.Core.Room;
 using Worldsmith.Input;
 using CoreMotion = Worldsmith.Core.Design.Motion;
 using CubicBezier = Worldsmith.Core.Design.CubicBezier;
@@ -76,6 +77,7 @@ namespace Worldsmith.World
             public Transform Roof;
             public Vector3 RoofScale;
             public float Height; // above the top sheet, to about halfway up the roof: where rain lands on it
+            public float Peak;   // above the top sheet, to the top of the roof (the ridge, the cap): what a hand must clear
             public float HalfX, HalfZ; // the footprint from the cell's middle, walls and roof overhang: where nobody stands
         }
 
@@ -97,6 +99,8 @@ namespace Worldsmith.World
         private float _shadowApplied = -1f;
         private int _buildId;
         private float _liftApplied = -1f;
+        private WorldSpec _world;
+        private readonly List<Transform> _shrines = new List<Transform>();
 
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
@@ -175,6 +179,161 @@ namespace Worldsmith.World
 
         public Transform FindStructure(string id) => id != null && _structures.TryGetValue(id, out var t) ? t : null;
 
+        /// <summary>
+        /// The height (in this transform's space, lift included) of the highest roof standing within
+        /// <paramref name="reach"/> of a local x, z (its ridge or cap, not where rain lands), or the top sheet's when
+        /// there is none. A hand that points into the village hovers over this, never on the roofs.
+        /// </summary>
+        public float RoofTopNear(Vector3 local, float reach)
+        {
+            var top = 0f;
+            foreach (var pair in _folds)
+            {
+                var f = pair.Value;
+                if (f.Holder == null || !f.Holder.gameObject.activeSelf) continue;
+                var p = f.Holder.localPosition;
+                var dx = Mathf.Max(0f, Mathf.Abs(local.x - p.x) - f.HalfX);
+                var dz = Mathf.Max(0f, Mathf.Abs(local.z - p.z) - f.HalfZ);
+                if (dx * dx + dz * dz <= reach * reach) top = Mathf.Max(top, f.Peak);
+            }
+            return SurfaceY + top + Lift;
+        }
+
+        /// <summary>
+        /// Raises a small paper shrine for a deed the villagers have made a tenet of (Faith.TenetRaised): a two-step
+        /// stone plinth with a vermilion seal on its front and, on top, a cream paper hand in the deed's pose (palm down
+        /// for rain, palm up for sun, pinching for a gift, pointing for a watch, cupped for a whisper). It stands near the
+        /// place the deed was done (or the gathering place), on land and clear of every footprint, and pops up with a
+        /// puff of paper. Villagers keep out of it like any building.
+        /// </summary>
+        public void RaiseShrine(Tenet tenet)
+        {
+            if (tenet == null || _root == null || Shape == null) return;
+            var radius = CellSize * Shrine.RadiusInCells;
+            var prefer = ShrineSpot(tenet);
+            var margin = radius + CellSize * 0.3f;
+            if (!Shrine.Place(prefer.x, prefer.z, radius, CellSize * 0.6f, Footprints,
+                              (x, z) => Shape.OnLand(x / islandSize, z / islandSize, margin / islandSize), out var px, out var pz))
+                return;
+
+            var shrine = new GameObject("Shrine (" + tenet.Deed + ")").transform;
+            shrine.SetParent(_root, false);
+            shrine.localPosition = new Vector3(px, SurfaceY, pz);
+            BuildShrine(shrine, radius, Shrine.PoseFor(tenet.Deed));
+            _shrines.Add(shrine);
+            _footprintsDirty = true;
+            StartCoroutine(PopShrine(shrine, _buildId));
+        }
+
+        /// <summary>In front of the structure the deed's note names, else in front of the gathering place, else the middle.</summary>
+        private Vector3 ShrineSpot(Tenet tenet)
+        {
+            var named = VillagePlaces.Named(_world, tenet.Note) ?? VillagePlaces.Named(_world, tenet.Text);
+            var at = FindStructure(named != null ? named.id : VillagePlaces.Gathering(_world));
+            if (at == null) return Vector3.zero;
+            var p = at.localPosition;
+            return new Vector3(p.x, 0f, p.z - CellSize * 0.9f);
+        }
+
+        private void BuildShrine(Transform shrine, float u, ShrinePose pose)
+        {
+            // The plinth: a wide stone step, a narrower one, and the seal on the front of the upper.
+            Part("Step", shrine, PaperMeshes.Box, new Vector3(1.9f * u, 0.28f * u, 1.9f * u), new Vector3(0f, 0.14f * u, 0f), FolioPalette.PaperShade, castShadows: true);
+            Part("Step", shrine, PaperMeshes.Box, new Vector3(1.3f * u, 0.24f * u, 1.3f * u), new Vector3(0f, 0.4f * u, 0f), FolioPalette.Paper, castShadows: true);
+            var seal = Part("Seal", shrine, PaperMeshes.Box, new Vector3(0.34f * u, 0.34f * u, 0.03f * u), new Vector3(0f, 0.4f * u, -0.665f * u), FolioPalette.Accent, castShadows: false);
+            Lantern(seal.gameObject, 0.5f);
+            var top = 0.52f * u;
+
+            Quaternion turn;
+            float[] curl, yaw;
+            float thumbCurl, thumbYaw;
+            var upright = false;
+            switch (pose)
+            {
+                case ShrinePose.Point:
+                    turn = Quaternion.Euler(-90f, 0f, 0f); upright = true;
+                    curl = new[] { 0f, 100f, 100f, 100f }; yaw = new[] { 0f, 0f, 0f, 0f }; thumbCurl = 60f; thumbYaw = -20f;
+                    break;
+                case ShrinePose.Pinch:
+                    turn = Quaternion.Euler(-80f, 0f, 0f); upright = true;
+                    curl = new[] { 60f, 25f, 30f, 35f }; yaw = new[] { -4f, 0f, 2f, 4f }; thumbCurl = 35f; thumbYaw = -18f;
+                    break;
+                case ShrinePose.Cupped:
+                    turn = Quaternion.Euler(-20f, 180f, 0f);
+                    curl = new[] { 40f, 40f, 40f, 40f }; yaw = new[] { -3f, -1f, 1f, 3f }; thumbCurl = 30f; thumbYaw = -25f;
+                    break;
+                case ShrinePose.PalmUp:
+                    turn = Quaternion.Euler(-10f, 180f, 0f);
+                    curl = new[] { 8f, 8f, 8f, 8f }; yaw = new[] { -6f, -2f, 2f, 6f }; thumbCurl = 0f; thumbYaw = -45f;
+                    break;
+                case ShrinePose.PalmDown:
+                    turn = Quaternion.Euler(20f, 180f, 180f);
+                    curl = new[] { 12f, 12f, 12f, 12f }; yaw = new[] { -6f, -2f, 2f, 6f }; thumbCurl = 0f; thumbYaw = -40f;
+                    break;
+                default:
+                    turn = Quaternion.Euler(-90f, 0f, 0f); upright = true;
+                    curl = new[] { 0f, 0f, 0f, 0f }; yaw = new[] { -14f, -5f, 5f, 14f }; thumbCurl = 0f; thumbYaw = -55f;
+                    break;
+            }
+
+            // A hand held flat stands on a short post; an upright one stands on its own wrist.
+            var rise = upright ? 0.4f * u : 0.6f * u;
+            if (!upright)
+                Part("Post", shrine, PaperMeshes.Box, new Vector3(0.32f * u, rise, 0.32f * u), new Vector3(0f, top + 0.5f * rise, 0.2f * u), FolioPalette.PaperShade, castShadows: true);
+
+            // The hand is built flat, palm up (+y), fingers along +z from the wrist at its origin, then turned.
+            var hand = new GameObject("Hand").transform;
+            hand.SetParent(shrine, false);
+            hand.localPosition = new Vector3(0f, top + rise, 0f);
+            hand.localRotation = turn;
+            var paper = FolioPalette.Paper;
+            HandPiece(hand, "Wrist", 0.6f * u, 0.5f * u, 0.15f * u, 0.2f * u, new Vector3(0f, 0f, -0.15f * u), paper, u);
+            HandPiece(hand, "Palm", 0.8f * u, 0.9f * u, 0.16f * u, 0.3f * u, new Vector3(0f, 0f, 0.45f * u), paper, u);
+            float[] across = { -0.29f, -0.1f, 0.1f, 0.29f };
+            float[] length = { 0.58f, 0.66f, 0.62f, 0.48f };
+            for (var i = 0; i < 4; i++)
+            {
+                var knuckle = new GameObject("Knuckle").transform;
+                knuckle.SetParent(hand, false);
+                knuckle.localPosition = new Vector3(across[i] * u, 0f, 0.86f * u);
+                knuckle.localRotation = Quaternion.Euler(-curl[i], yaw[i], 0f); // curling brings the tip over the palm
+                HandPiece(knuckle, "Finger", 0.18f * u, length[i] * u, 0.15f * u, 0.09f * u, new Vector3(0f, 0f, 0.5f * length[i] * u), paper, u);
+            }
+            var thumb = new GameObject("Thumb root").transform;
+            thumb.SetParent(hand, false);
+            thumb.localPosition = new Vector3(-0.38f * u, 0f, 0.3f * u);
+            thumb.localRotation = Quaternion.Euler(-thumbCurl, thumbYaw, 0f);
+            HandPiece(thumb, "Thumb", 0.2f * u, 0.48f * u, 0.15f * u, 0.1f * u, new Vector3(0f, 0f, 0.24f * u), paper, u);
+        }
+
+        /// <summary>A rounded paper piece of the shrine's hand with a thin ink rim behind it (a back-face copy grown all round).</summary>
+        private void HandPiece(Transform parent, string name, float width, float length, float thickness, float radius, Vector3 at, Color colour, float u)
+        {
+            var piece = Part(name, parent, Worldsmith.Book.GhostHand.RoundedSlab(width, length, thickness, radius), Vector3.one, at, colour, castShadows: true);
+            var ink = FolioMaterials.BackFaces;
+            if (ink == null) return;
+            var e = Mathf.Max(0.0003f, 0.04f * u);
+            var rim = Part("Ink rim", piece, Worldsmith.Book.GhostHand.RoundedSlab(width + 2f * e, length + 2f * e, thickness + 2f * e, radius + e),
+                           Vector3.one, Vector3.zero, FolioPalette.Ink, castShadows: false);
+            var r = rim.GetComponent<Renderer>();
+            if (r != null) r.sharedMaterial = ink;
+        }
+
+        private IEnumerator PopShrine(Transform shrine, int build)
+        {
+            shrine.localScale = new Vector3(1f, 0.0001f, 1f);
+            if (_root != null) PaperPuff.At(shrine.position, transform.up, FolioPalette.Accent, 0.003f);
+            for (float t = 0f; t < CoreMotion.PageTurn; t += Mathf.Min(Time.deltaTime, CoreMotion.MaxDeltaTime))
+            {
+                if (build != _buildId || shrine == null) yield break;
+                var x = t / CoreMotion.PageTurn;
+                var s = Mathf.Max(0.0001f, Back(x));
+                shrine.localScale = new Vector3(Mathf.Lerp(0.8f, 1f, Clamp01(x * 2f)), s, Mathf.Lerp(0.8f, 1f, Clamp01(x * 2f)));
+                yield return null;
+            }
+            if (build == _buildId && shrine != null) shrine.localScale = Vector3.one;
+        }
+
         private readonly List<Footprint> _footprints = new List<Footprint>();
         private bool _footprintsDirty = true;
 
@@ -215,6 +374,12 @@ namespace Worldsmith.World
             }
             if (Shape != null && (Shape.Landmark == Landmark.Volcano || Shape.Landmark == Landmark.Peak || Shape.Landmark == Landmark.Crystals))
                 _footprints.Add(Footprint.Circle(Shape.LandmarkX * islandSize, Shape.LandmarkZ * islandSize, Shape.LandmarkRadius * islandSize * 0.9f));
+            foreach (var shrine in _shrines)
+            {
+                if (shrine == null) continue;
+                var p = shrine.localPosition;
+                _footprints.Add(Footprint.Circle(p.x, p.z, CellSize * Shrine.RadiusInCells));
+            }
         }
 
         public void Clear()
@@ -230,6 +395,7 @@ namespace Worldsmith.World
             _inkRings = null;
             _decor.Clear();
             _decorScale.Clear();
+            _shrines.Clear(); // they stand under the root, and go with it
             _footprints.Clear();
             _footprintsDirty = true;
             _plinth = null;
@@ -255,6 +421,7 @@ namespace Worldsmith.World
         public IEnumerator Build(WorldSpec world, CreationSequence sequence = null)
         {
             Clear();
+            _world = world;
             var build = ++_buildId;
             var frameStart = Time.realtimeSinceStartup;
             _root = new GameObject("Island").transform;
@@ -836,13 +1003,15 @@ namespace Worldsmith.World
                     // The art's own footprint: the holder stands at the world's origin until it is placed, so its
                     // renderers' bounds are already in its own space.
                     float hx = depth * 0.5f, hz = depth * 0.5f;
+                    var peak = CellSize * HeightFor(s.kind);
                     foreach (var r in go.GetComponentsInChildren<Renderer>())
                     {
                         var b = r.bounds;
                         hx = Mathf.Max(hx, Mathf.Max(Mathf.Abs(b.min.x), Mathf.Abs(b.max.x)));
                         hz = Mathf.Max(hz, Mathf.Max(Mathf.Abs(b.min.z), Mathf.Abs(b.max.z)));
+                        peak = Mathf.Max(peak, b.max.y);
                     }
-                    return new Folded { Holder = holder, Hinge = hinge, Height = CellSize * HeightFor(s.kind), HalfX = hx, HalfZ = hz };
+                    return new Folded { Holder = holder, Hinge = hinge, Height = CellSize * HeightFor(s.kind), Peak = peak, HalfX = hx, HalfZ = hz };
                 }
             }
             return MakePlaceholder(s, wash, index);
@@ -891,7 +1060,7 @@ namespace Worldsmith.World
             // The footprint is the roof's, which overhangs the walls: 1.25 w along the ridge, 1.12 w across it.
             return new Folded
             {
-                Holder = holder, Hinge = hinge, Roof = roof, RoofScale = roof.localScale, Height = h + w * 0.27f,
+                Holder = holder, Hinge = hinge, Roof = roof, RoofScale = roof.localScale, Height = h + w * 0.27f, Peak = h + w * 0.9f,
                 HalfX = w * (turned ? 1.12f : 1.25f) * 0.5f, HalfZ = w * (turned ? 1.25f : 1.12f) * 0.5f,
             };
         }
@@ -955,7 +1124,7 @@ namespace Worldsmith.World
             }
             // The footprint is the widest thing up the shaft: the lighthouse's gallery, or the plain tower's pyramid roof.
             var half = w * (lighthouse ? 1.35f : 1.3f) * 0.5f;
-            return new Folded { Holder = holder, Hinge = hinge, Roof = top, RoofScale = Vector3.one, Height = h + w * 0.5f, HalfX = half, HalfZ = half };
+            return new Folded { Holder = holder, Hinge = hinge, Roof = top, RoofScale = Vector3.one, Height = h + w * 0.5f, Peak = h + w * 1.1f, HalfX = half, HalfZ = half };
         }
 
         /// <summary>

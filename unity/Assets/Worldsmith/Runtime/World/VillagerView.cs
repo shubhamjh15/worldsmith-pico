@@ -293,6 +293,34 @@ namespace Worldsmith.World
         /// <summary>The side a speech slip hangs on: away from the island's middle, so it covers shore, not village.</summary>
         public static float SpeechSideFor(Vector3 from, Vector3 islandCentre, Transform viewer) => -SideToward(from, islandCentre, viewer);
 
+        /// <summary>
+        /// The side this villager's slip hangs on now: away from the island's middle, unless the paper rainbow is
+        /// showing, when it takes whichever side covers less of the arc (SlipSide.Choose). Measured as angles across
+        /// the viewer's view, so a near slip and a far rainbow compare as the viewer sees them.
+        /// </summary>
+        private float SlipSideFor(Camera cam)
+        {
+            var usual = SpeechSideFor(transform.position, _island.transform.position, cam != null ? cam.transform : null);
+            var rainbow = RainbowView.Latest;
+            if (cam == null || rainbow == null || !rainbow.Showing) return usual;
+            var eye = cam.transform.position;
+            var forward = cam.transform.forward;
+            var right = cam.transform.right;
+            var me = HeadTop;
+            var near = Mathf.Max(0.05f, Vector3.Dot(me - eye, forward));
+            var far = Mathf.Max(0.05f, Vector3.Dot(rainbow.Foot - eye, forward));
+            var side = SlipSide.Choose(Across(me, eye, forward, right), Across(_island.transform.position, eye, forward, right),
+                                       _slipSize.x / near, SlipAside / near, Across(rainbow.Foot, eye, forward, right), rainbow.OuterRadius / far);
+            return side;
+        }
+
+        /// <summary>How far across the view a point lies, in radians right of the view's middle.</summary>
+        private static float Across(Vector3 p, Vector3 eye, Vector3 forward, Vector3 right)
+        {
+            var d = p - eye;
+            return Mathf.Atan2(Vector3.Dot(d, right), Mathf.Max(1e-4f, Vector3.Dot(d, forward)));
+        }
+
         /// <summary>The top of the head (hat included) in world space: where threads are tied.</summary>
         public Vector3 HeadTop => transform.position + transform.up * (_top * Mathf.Max(0.001f, _stand));
 
@@ -353,9 +381,10 @@ namespace Worldsmith.World
             _slipBottom = b.center.y - _slipSize.y * 0.5f;
             _slipCentreX = b.center.x;
             _slipClear = RoofsAround();
-            // The slip hangs away from the middle of the island, and keeps that side while it shows.
+            // The slip hangs away from the middle of the island (or, while the rainbow shows, on whichever side covers
+            // less of it), and keeps that side while it shows.
             var cam = Camera.main;
-            _speechSide = SpeechSideFor(transform.position, _island.transform.position, cam != null ? cam.transform : null);
+            _speechSide = SlipSideFor(cam);
             _slipRollSet = -1f;
             _alphaSet = -1f;
             _speechUntil = Time.time + SpeechSeconds;

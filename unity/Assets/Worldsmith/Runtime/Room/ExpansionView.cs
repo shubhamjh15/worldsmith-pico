@@ -80,9 +80,14 @@ namespace Worldsmith.World
         private const float FlagPole = 0.06f;
         private static readonly Vector2 Pennant = new Vector2(0.024f, 0.015f);
         // The paper floor in an unscanned room: its margin round the desk and the tables, its thickness, and its colour
-        // (a warm grey of about a third of white, so the black of an unlit room never shows round the furniture).
-        private const float FloorMargin = 0.45f, FloorThick = 0.002f;
-        private static readonly Color FloorPaper = new Color(0.40f, 0.36f, 0.32f);
+        // (a warm grey a little under half of white). It gives off a light of its own (FloorLight, the paper shader's
+        // self light), so it reads at about a third of white even in the desk's shadow, where it rendered near black,
+        // and fades into the room through a few see-through bands (FloorFade) instead of stopping at a hard edge.
+        private const float FloorMargin = 1.2f, FloorThick = 0.002f, FloorLight = 0.75f;
+        private static readonly Color FloorPaper = new Color(0.46f, 0.41f, 0.37f);
+        private const int FloorFadeBands = 4;
+        private const float FloorFadeStep = 0.6f, FloorFadeAlpha = 0.35f;
+        private static readonly int EmissionId = Shader.PropertyToID("_Emission");
         private Transform _floor;
         private float _floorBorn = -1f;
         private bool _floorGrowing;
@@ -472,7 +477,7 @@ namespace Worldsmith.World
 
         /// <summary>
         /// The paper floor of an unscanned room: a sheet of warm grey card on the floor under the book's desk and the
-        /// tables the village raises beside it, with an ink edge, and a soft contact shadow under the desk, so the
+        /// tables the village raises beside it, fading into the room at its edges, and a soft contact shadow under the desk, so the
         /// furniture stands on something instead of hovering over a black void. Made once, with the first table, and
         /// unrolled from the middle in <see cref="Update"/>. A scanned room has its own floor and gets none.
         /// </summary>
@@ -508,14 +513,35 @@ namespace Worldsmith.World
             var none = Quaternion.identity;
             var w = x1 - x0;
             var d = z1 - z0;
-            // The sheet takes the room's shadows (the table's legs, the dolls) but casts none of its own.
-            Piece(_floor, new Vector3(w, FloorThick, d), new Vector3(0f, FloorThick * 0.5f + 0.0002f, 0f), FloorPaper, none, false);
-            Piece(_floor, new Vector3(w + 0.008f, 0.0008f, d + 0.008f), new Vector3(0f, 0.0004f, 0f), FolioPalette.Ink, none, false);
+            // The sheet takes the room's shadows (the table's legs, the dolls) but casts none of its own, and lights
+            // itself enough that it never sinks to black under the desk.
+            var sheet = Piece(_floor, new Vector3(w, FloorThick, d), new Vector3(0f, FloorThick * 0.5f + 0.0002f, 0f), FloorPaper, none, false);
+            SelfLit(sheet.GetComponent<Renderer>(), FloorLight);
+
+            var material = FolioMaterials.SeeThrough;
+            if (material == null) return;
+            // Beyond the sheet the floor fades into the room: wider and wider see-through bands of the same paper, so
+            // their stacked opacity falls off outward and no edge shows in a wide shot.
+            for (var i = 1; i <= FloorFadeBands; i++)
+            {
+                var grow = 2f * FloorFadeStep * i;
+                var band = new GameObject("Floor fade");
+                band.transform.SetParent(_floor, false);
+                band.transform.localPosition = new Vector3(0f, FloorThick * 0.5f, 0f);
+                band.transform.localScale = new Vector3(w + grow, 0.0001f, d + grow);
+                band.AddComponent<MeshFilter>().sharedMesh = PaperMeshes.Box;
+                var br = band.AddComponent<MeshRenderer>();
+                br.sharedMaterial = material;
+                br.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                br.receiveShadows = false;
+                var fade = FloorPaper;
+                fade.a = FloorFadeAlpha;
+                Tint(br, fade);
+                SelfLit(br, FloorLight);
+            }
 
             // The desk's contact shadow: soft see-through ink on the sheet under the desk, deepest under its middle and
             // reaching a little past its edges, where it shows.
-            var material = FolioMaterials.SeeThrough;
-            if (material == null) return;
             var under = Quaternion.Inverse(rot) * (room.ToWorld(new Vec3(home.Center.x, 0f, home.Center.z)) - centre);
             under.y = FloorThick + 0.0006f;
             const int layers = 4;
@@ -525,6 +551,17 @@ namespace Worldsmith.World
                 var size = new Vector3(home.HalfX * 2f * k / 1.06f, 0.0001f, home.HalfZ * 2f * k / 1.06f);
                 Shade(_floor, PaperMeshes.Plinth, size, under + new Vector3(0f, i * 0.0002f, 0f), 0.09f, material);
             }
+        }
+
+        /// <summary>Paper that gives off a light of its own (the paper shader's _Emission) and is lit as the room, not the island.</summary>
+        private static void SelfLit(Renderer r, float emission)
+        {
+            if (r == null) return;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(_block);
+            _block.SetFloat(EmissionId, emission);
+            r.SetPropertyBlock(_block);
+            FolioMaterials.LitAsRoom(r);
         }
 
         private static void Shade(Transform parent, Mesh mesh, Vector3 scale, Vector3 localPos, float alpha, Material material)
