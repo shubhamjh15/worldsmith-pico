@@ -49,6 +49,11 @@ namespace Worldsmith.World
 
             Shader.SetGlobalFloat(NightId, d.Night);
             Shader.SetGlobalVector(NightPlaneId, PagePlane());
+            if (weather != null)
+            {
+                var sim = director != null ? director.Simulation : null;
+                weather.SetSky(d.Night, sim != null ? sim.Clock : float.NaN, director != null ? director.hoursPerSecond : 0f);
+            }
             if (sun == null) return;
 
             // Below the horizon the light becomes the moon, kept high enough to light the island.

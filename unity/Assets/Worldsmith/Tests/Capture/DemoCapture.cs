@@ -39,6 +39,10 @@ namespace Worldsmith.Tests
         private const int StillW = 3840, StillH = 2160;
         private const float TableSize = 40f;
         private static readonly Color TableColour = new Color(0.23f, 0.19f, 0.17f);
+        // The room for the expansion shots: a desk in a lighter oak, so it reads as a desk against the dark room and the
+        // drop beyond its edge, and a floor well below it, darker than anything on the desk.
+        private static readonly Color DeskColour = new Color(0.50f, 0.37f, 0.26f);
+        private static readonly Color FloorColour = new Color(0.075f, 0.062f, 0.058f);
         private const string Seed = "A fishing village built on the slopes of a sleeping volcano";
 
         private Camera _cam;
@@ -308,8 +312,10 @@ namespace Worldsmith.Tests
 
             // 10. Day 2: the village leaves the book. With no room scan the room is the paper fallback: the
             //     village raises a paper table beyond the desk's edge, then lays a rope bridge out to it plank by
-            //     plank. The camera dollies along beside the build, close, with the hint slip and the ghost hand
-            //     out of the way; on day 3 it pushes in on the outpost at the far end.
+            //     plank while a porter walks the planks with the next one. The camera stands back far enough to hold the
+            //     island's edge, the drop past the desk and the far table together, and dollies with the build, the
+            //     hint slip and the ghost hand out of the way; on day 3 it starts on the bridge and pushes in on the
+            //     outpost at the far end.
             var built = director.expansion;
             if (built != null) { built.buildSeconds = BridgeSeconds; built.tableSeconds = TableRiseSeconds; }
             OpenTheRoom();
@@ -676,32 +682,37 @@ namespace Worldsmith.Tests
 
         /// <summary>
         /// For the expansion shots the endless capture table becomes a desk with an edge a little way past the
-        /// right page, standing on a floor at the room's floor height, so the village's paper table stands on
-        /// the floor across a real drop and the bridge spans it, the way it would beside a desk in a room.
+        /// right page, over a floor at the room's floor height, so the village's paper table stands on the floor
+        /// across a real drop and the bridge spans it, the way it would beside a desk in a room. The desk is a lighter
+        /// oak with a clean inked edge, the floor far below it near black, and nothing else stands under it: its legs
+        /// are out of every shot, so none is drawn to stand in the gap as an odd dark panel.
         /// </summary>
         private void OpenTheRoom()
         {
             if (_table == null) return;
             var book = _app.book.transform;
             // Book-space: the desk runs from well behind the left page to DeskEdge past the spine, and far back.
-            const float deskEdge = 0.46f, deskLeft = -1.6f, deskNear = -0.9f, deskFar = 1.4f;
-            _table.localScale = new Vector3(deskEdge - deskLeft, 0.04f, deskFar - deskNear);
-            _table.localPosition = new Vector3((deskEdge + deskLeft) * 0.5f, -0.0145f - 0.02f, (deskFar + deskNear) * 0.5f);
+            const float deskEdge = 0.46f, deskLeft = -1.6f, deskNear = -0.9f, deskFar = 1.4f, deskThick = 0.04f;
+            const float deskTopY = -0.0145f;
+            _table.localScale = new Vector3(deskEdge - deskLeft, deskThick, deskFar - deskNear);
+            _table.localPosition = new Vector3((deskEdge + deskLeft) * 0.5f, deskTopY - deskThick * 0.5f, (deskFar + deskNear) * 0.5f);
+            var block = new MaterialPropertyBlock();
+            block.SetColor("_BaseColor", DeskColour);
+            _table.GetComponent<Renderer>().SetPropertyBlock(block);
+
+            // The desk's open edge: its side a shade darker than its top, and an ink line along the top of that side,
+            // so the edge the bridge leaves over reads as one clean drawn line.
+            var depth = deskFar - deskNear;
+            var midZ = (deskFar + deskNear) * 0.5f;
+            var side = SetPiece("Capture desk side", new Vector3(0.002f, deskThick, depth), book.TransformPoint(new Vector3(deskEdge + 0.0008f, deskTopY - deskThick * 0.5f, midZ)), new Color(DeskColour.r * 0.62f, DeskColour.g * 0.62f, DeskColour.b * 0.62f));
+            side.transform.rotation = book.rotation;
+            var ink = SetPiece("Capture desk edge", new Vector3(0.0034f, 0.0045f, depth), book.TransformPoint(new Vector3(deskEdge + 0.0006f, deskTopY - 0.0021f, midZ)), new Color(0.12f, 0.105f, 0.12f));
+            ink.transform.rotation = book.rotation;
 
             var room = _app.director.expansion != null ? _app.director.expansion.room : null;
             var floorY = room != null ? room.ToWorld(new Worldsmith.Core.Room.Vec3(0f, 0f, 0f)).y : 0f;
-            var deskTop = book.TransformPoint(new Vector3(0f, -0.0145f, 0f)).y;
-            var floorColour = new Color(0.15f, 0.125f, 0.115f);
-            var floor = SetPiece("Capture floor", new Vector3(TableSize, 0.02f, TableSize), new Vector3(book.position.x, floorY - 0.01f, book.position.z), floorColour);
+            var floor = SetPiece("Capture floor", new Vector3(TableSize, 0.02f, TableSize), new Vector3(book.position.x, floorY - 0.01f, book.position.z), FloorColour);
             floor.transform.rotation = Quaternion.Euler(0f, book.eulerAngles.y, 0f);
-            // Two legs under the desk's open edge, so it reads as a desk and not a shelf in the air.
-            var legHeight = Mathf.Max(0.05f, deskTop - 0.04f - floorY);
-            foreach (var z in new[] { deskNear + 0.05f, deskFar - 0.05f })
-            {
-                var top = book.TransformPoint(new Vector3(deskEdge - 0.05f, 0f, z));
-                var leg = SetPiece("Capture desk leg", new Vector3(0.06f, legHeight, 0.06f), new Vector3(top.x, floorY + legHeight * 0.5f, top.z), TableColour * 0.85f);
-                leg.transform.rotation = floor.transform.rotation;
-            }
         }
 
         private static GameObject SetPiece(string name, Vector3 size, Vector3 position, Color colour)
@@ -720,37 +731,51 @@ namespace Worldsmith.Tests
         }
 
         /// <summary>
-        /// The bridge shot: starts back far enough to see the paper table rise beyond the desk's edge, then
-        /// dollies in and along beside the bridge from the reader's side, a little above the deck, aimed between
-        /// the span's middle and the plank going in, so the build is followed rather than watched from afar.
+        /// The bridge shot: from the reader's side and a little from the island's end, high enough to look down into
+        /// the drop past the desk's edge, far enough back that the island's edge, the drop and the far paper table
+        /// share the frame the whole time (the bridge leaving the book is the point). It dollies in a little and along
+        /// with the build, aimed at the span's middle drawn a quarter of the way toward the plank going in, so the
+        /// porter and the newest planks stay near the middle of the frame.
         /// </summary>
         private void FollowBuild(float t)
         {
             var up = _anchor.up;
             Vector3 aim;
             var built = _app.director.expansion;
-            if (built != null && built.TryLatest(out var from, out var to, out var front, out var done))
+            if (built != null && built.TryLatest(out var from, out var to, out var front, out _))
             {
                 _bridgeFrom = from;
                 _bridgeTo = to;
                 _haveBridge = true;
-                var middle = Vector3.Lerp(from, to, 0.55f);
-                var rising = Mathf.Clamp01(t * (TableRiseSeconds + BridgeSeconds + 0.4f) / TableRiseSeconds);
-                // While the table rises, look down the gap at it; then ride with the planks.
-                var lookDown = (1f - Ease(rising)) * 0.07f;
-                aim = Vector3.Lerp(middle, front, 0.45f * Ease(rising)) - up * lookDown;
+                aim = Vector3.Lerp(Vector3.Lerp(from, to, 0.5f), front, 0.25f) - up * 0.01f;
             }
-            else aim = OnBook(0.42f, 0.0f, 0f); // where the expedition will go: past the right page
+            else aim = OnBook(0.45f, 0.01f, 0f); // where the expedition will go: past the right page
             _buildAim = _buildAim.HasValue ? Vector3.Lerp(_buildAim.Value, aim, 0.1f) : aim;
-            var e = Ease(Mathf.Clamp01(t * 1.25f));
-            OrbitAt(_buildAim.Value, Mathf.Lerp(18f, -10f, Ease(t)), Mathf.Lerp(0.62f, 0.3f, e), Mathf.Lerp(0.2f, 0.075f, e));
+            var e = Ease(t);
+            OrbitAt(_buildAim.Value, Mathf.Lerp(30f, 18f, e), Mathf.Lerp(0.68f, 0.6f, e), Mathf.Lerp(0.36f, 0.28f, e));
         }
 
         /// <summary>
-        /// The outpost shot: from beside the bridge head, low, pushing in and turning a little toward the reader's
-        /// side so the tent, the hut, the flag and the sign stand clear against the room.
+        /// The outpost shot: it opens where the bridge shot left off, on the whole crossing (the island's edge, the
+        /// bridge and the far table), so the outpost is seen to be at the end of that bridge; then it pushes in from
+        /// beside the bridge head, low, turning a little toward the reader's side so the tent, the hut, the flag and the
+        /// sign stand clear against the room.
         /// </summary>
         private void PushInOnOutpost(float t)
+        {
+            var up = _anchor.up;
+            var wideAim = _haveBridge ? Vector3.Lerp(_bridgeFrom, _bridgeTo, 0.6f) - up * 0.01f : OnBook(0.48f, 0.01f, 0f);
+            var wideDir = Quaternion.AngleAxis(18f, up) * -_anchor.forward;
+            var widePos = wideAim + wideDir * 0.6f + up * 0.28f;
+            PushInPose(t, out var pos, out var aim);
+            var w = Ease(Mathf.Clamp01(t / 0.7f));
+            aim = Vector3.Lerp(wideAim, aim, w);
+            _cam.transform.position = Vector3.Lerp(widePos, pos, w);
+            _cam.transform.LookAt(aim, up);
+        }
+
+        /// <summary>The close push-in on the outpost at t: where the camera stands and what it looks at.</summary>
+        private void PushInPose(float t, out Vector3 position, out Vector3 aim)
         {
             var up = _anchor.up;
             Vector3 at, facing;
@@ -763,14 +788,12 @@ namespace Worldsmith.Tests
             facing = Vector3.ProjectOnPlane(facing, up);
             if (facing.sqrMagnitude < 1e-6f) facing = _anchor.right;
             facing.Normalize();
-            var aim = at + facing * 0.045f + up * 0.03f;
-            _buildAim = _buildAim.HasValue ? Vector3.Lerp(_buildAim.Value, aim, 0.12f) : aim;
+            aim = at + facing * 0.045f + up * 0.03f;
             var reader = Vector3.ProjectOnPlane(-_anchor.forward, up).normalized;
             var angle = Mathf.Lerp(62f, 38f, Ease(t)) * Mathf.Deg2Rad;
             var dir = (-facing * Mathf.Cos(angle) + reader * Mathf.Sin(angle)).normalized;
             var distance = Mathf.Lerp(0.42f, 0.25f, Ease(t));
-            _cam.transform.position = _buildAim.Value + dir * distance + up * Mathf.Lerp(0.13f, 0.075f, Ease(t));
-            _cam.transform.LookAt(_buildAim.Value, up);
+            position = aim + dir * distance + up * Mathf.Lerp(0.13f, 0.075f, Ease(t));
         }
 
         /// <summary>What the film is listening to: the island's top while there is one, else the atlas.</summary>

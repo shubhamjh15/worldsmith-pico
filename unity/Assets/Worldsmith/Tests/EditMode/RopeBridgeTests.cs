@@ -74,6 +74,29 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void ThePorterWalksOutWithAPlankAndBackForAnother()
+        {
+            const float legs = 0.5f; // one way every two seconds
+            Assert.AreEqual(0f, RopeBridge.PorterAt(0f, 0.6f, legs, out var outbound), 1e-6f, "starts at the near end");
+            Assert.IsTrue(outbound);
+            var mid = RopeBridge.PorterAt(1f, 0.6f, legs, out outbound);
+            Assert.IsTrue(outbound, "walking out first");
+            Assert.AreEqual(0.3f * RopeBridge.PorterReach, mid, 1e-4f, "halfway out at half a leg");
+            var back = RopeBridge.PorterAt(3f, 0.6f, legs, out outbound);
+            Assert.IsFalse(outbound, "then back for another plank");
+            Assert.AreEqual(mid, back, 1e-4f);
+            for (var t = 0f; t < 20f; t += 0.13f)
+            {
+                var at = RopeBridge.PorterAt(t, 0.6f, legs, out _);
+                Assert.That(at, Is.InRange(0f, 0.6f), $"never past the newest plank at {t} s");
+            }
+            Assert.AreEqual(0f, RopeBridge.PorterAt(1.3f, 0f, legs, out _), 1e-6f, "waits on the shore until a plank is down");
+            // Eased: slow at the ends, where planks are set down and picked up.
+            var nearEnd = RopeBridge.PorterAt(0.1f, 1f, legs, out _);
+            Assert.Less(nearEnd, 0.05f * RopeBridge.PorterReach);
+        }
+
+        [Test]
         public void KeepClearLeavesSeparateShapesAlone()
         {
             Assert.IsFalse(KeepClear.PushOff(0f, 0f, 0.1f, 0.2f, -0.1f, 0.5f, 0.1f, out var dx, out var dy));

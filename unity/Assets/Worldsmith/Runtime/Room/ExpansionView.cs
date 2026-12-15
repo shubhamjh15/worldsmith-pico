@@ -10,7 +10,7 @@ namespace Worldsmith.World
     /// <summary>
     /// Draws the village leaving the book. A bridge is a paper rope bridge: posts at both ends, two rope
     /// handrails and planks hung on a sagging curve (Core RopeBridge), laid one plank at a time from the
-    /// island's shore while a tiny porter carries the next one out. A rope or ladder grows along its length.
+    /// island's shore while a paper-doll porter walks the curve carrying the next one out. A rope or ladder grows along its length.
     /// The far end is a real surface on a scanned room. In a room the headset could not scan, the village
     /// raises its own paper table there (legs down to the floor and a soft contact shadow), and only when an
     /// expedition sets out for it, so nothing hangs in the air beside the book before then. When the
@@ -45,18 +45,30 @@ namespace Worldsmith.World
         private const float ShadowMinSize = 0.01f;
         // The rope bridge: deck width, plank thickness, post height above the deck and rope thickness (metres).
         private const float DeckWidth = 0.036f, PlankThick = 0.0026f, PostHeight = 0.032f, RopeThick = 0.0018f;
-        // A plank pops in over this share of the build.
-        private const float PlankPop = 0.07f;
-        private static readonly Vector3 PorterSize = new Vector3(0.008f, 0.02f, 0.002f);
+        // The handrails and posts stand this far out from the deck's middle: just past the plank ends, one each side.
+        private const float RailOut = DeckWidth * 0.5f + 0.004f;
+        // A plank pops in over this share of the build; it is lowered this far (metres) on its strings as it does.
+        private const float PlankPop = 0.07f, PlankLower = 0.005f;
+        // The fallback paper table's top is this much larger than the surface it stands for (room for the outpost).
+        private const float TableOversize = 1.25f;
+        // The porter: a paper doll the size of a villager (metres per figure unit; the doll is about 2.4 units tall),
+        // one-way walks a second along the bridge, and leg swings a second.
+        private const float PorterFigure = 0.0125f, PorterLegsPerSecond = 0.62f, PorterSteps = 3.2f;
+        private static readonly Color PorterTunic = new Color(0.80f, 0.55f, 0.26f);
 
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
-        /// <summary>A piece that appears when the build reaches <see cref="At"/>, popping in to its full size.</summary>
+        /// <summary>
+        /// A piece that appears when the build reaches <see cref="At"/>. A plank (Axis -1) grows to its full size while it
+        /// is lowered a few millimetres into place; a post or a rope (Axis 1 or 2) is drawn out along that local axis
+        /// from <see cref="From"/> (a post's foot, a rope's tied end), so nothing hangs in the air while it appears.
+        /// </summary>
         private struct Bit
         {
             public Transform T;
-            public Vector3 Scale, Position;
+            public Vector3 Scale, Position, From;
+            public int Axis;
             public float At;
         }
 
@@ -70,6 +82,7 @@ namespace Worldsmith.World
             public int Shown;             // bits already at full size, from the front of the list
             public float Length, Rise, Sag;
             public Transform Porter;
+            public Transform PorterLoad, PorterLegL, PorterLegR;
             public Vector3 A, B;          // world-space ends
             public float Started;
             public float Built;
@@ -125,7 +138,7 @@ namespace Worldsmith.World
                 c.Span = MakeSpan(e.Link, a, b, c.Root);
                 c.Span.localScale = new Vector3(1f, 1f, 0.0001f);
             }
-            c.Porter = MakePorter(c.Root);
+            c.Porter = MakePorter(c, c.Root);
             c.OutpostAt = b;
             _crossings[e] = c;
             _latest = c;
@@ -227,18 +240,7 @@ namespace Worldsmith.World
             }
 
             var walking = c.Porter != null && c.Porter.gameObject.activeSelf && progress > 0f;
-            if (c.Porter != null && c.Porter.gameObject.activeSelf)
-            {
-                // Walks out to the end of what is built and back, carrying the next fold.
-                var along = Mathf.PingPong(Time.time * 0.35f, 1f) * c.Built;
-                var here = c.PointAt(along);
-                var ahead = c.PointAt(Mathf.Min(1f, along + 0.02f));
-                c.Porter.position = here + Vector3.up * (PorterSize.y * 0.5f);
-                var dir = ahead - here; dir.y = 0f;
-                if (dir.sqrMagnitude < 1e-8f) { dir = c.B - c.A; dir.y = 0f; }
-                if (dir.sqrMagnitude > 1e-8f) c.Porter.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
-                c.Porter.localScale = progress > 0f ? PorterSize : Vector3.one * 0.0001f; // waits for the table
-            }
+            if (c.Porter != null && c.Porter.gameObject.activeSelf) WalkPorter(c, progress);
 
             var unfolding = false;
             if (c.Outpost != null && c.Founded >= 0f)
@@ -260,8 +262,19 @@ namespace Worldsmith.World
                 if (bit.T == null) continue;
                 var s = PlankPop <= 0f ? (c.Built >= bit.At ? 1f : 0f) : Mathf.Clamp01((c.Built - bit.At) / PlankPop);
                 var k = CubicBezier.EaseOut.Evaluate(s);
-                bit.T.localScale = s <= 0f ? Vector3.one * 0.0001f : bit.Scale * Mathf.Max(0.0001f, k);
-                bit.T.localPosition = bit.Position + Vector3.up * (0.012f * (1f - k));
+                if (s <= 0f) bit.T.localScale = Vector3.one * 0.0001f;
+                else if (bit.Axis < 0)
+                {
+                    bit.T.localScale = bit.Scale * Mathf.Max(0.0001f, k);
+                    bit.T.localPosition = bit.Position + Vector3.up * (PlankLower * (1f - k));
+                }
+                else
+                {
+                    var scale = bit.Scale;
+                    scale[bit.Axis] = Mathf.Max(0.0001f, scale[bit.Axis] * k);
+                    bit.T.localScale = scale;
+                    bit.T.localPosition = bit.From + (bit.Position - bit.From) * k;
+                }
                 if (s < 1f) allDone = false;
                 else if (allDone) c.Shown = i + 1;
             }
@@ -278,9 +291,18 @@ namespace Worldsmith.World
             if (to.Kind == SurfaceKind.Floor) tb = fa + (fa - fc).normalized * 0.06f; // land just beyond the table edge
             else
             {
-                // Land a little way onto the far top, not on its very edge, so the posts stand on it.
+                // Land on the far top's very edge (the paper table's drawn edge, which is wider than the surface it
+                // stands for), a hair in: the deck meets the top there, its sag hangs in the open over the drop, and
+                // the far posts (planted just past the deck's end) stand on the top. Landing further in would sink the
+                // last planks into the table.
+                if (NeedsTable(to))
+                {
+                    var hx = to.HalfX * TableOversize;
+                    var hz = to.HalfZ * TableOversize;
+                    tb = new Vector2(Mathf.Clamp(fa.x, tc.x - hx, tc.x + hx), Mathf.Clamp(fa.y, tc.y - hz, tc.y + hz));
+                }
                 var inward = tc - tb;
-                if (inward.sqrMagnitude > 1e-6f) tb += inward.normalized * Mathf.Min(0.015f, inward.magnitude);
+                if (inward.sqrMagnitude > 1e-6f) tb += inward.normalized * Mathf.Min(0.001f, inward.magnitude);
             }
             a = room.ToWorld(new Vec3(fa.x, from.Top, fa.y));
             b = room.ToWorld(new Vec3(tb.x, to.Top, tb.y));
@@ -339,8 +361,8 @@ namespace Worldsmith.World
             t.localScale = new Vector3(1f, 0.0001f, 1f);
             c.Table = t;
 
-            var sx = s.HalfX * 2f * 1.25f;
-            var sz = s.HalfZ * 2f * 1.25f;
+            var sx = s.HalfX * 2f * TableOversize;
+            var sz = s.HalfZ * 2f * TableOversize;
             const float topThick = 0.01f;
             var none = Quaternion.identity;
             // The top, with an ink line under its edge, and an apron just below it.
@@ -413,10 +435,12 @@ namespace Worldsmith.World
         // ------------------------------------------------------------------ the rope bridge
 
         /// <summary>
-        /// A paper rope bridge from A to B: two posts at each end, planks hung on a catenary (each turned to the
-        /// curve, a little askew, with an ink line under it), two rope handrails on their own shallower curve
-        /// and a string from each rail down to every plank. Every piece is a <see cref="Bit"/> that appears when
-        /// the build reaches it, so the bridge goes out plank by plank with its ropes.
+        /// A paper rope bridge from A to B: two posts at each end, one each side of the deck, planks hung on a catenary
+        /// (each turned to the curve, a little askew, with an ink line under it), one rope handrail each side on its own
+        /// shallower curve, from the left posts to the left posts and the right to the right, and a string from each
+        /// rail down to the end of every plank on its side. Every piece is a <see cref="Bit"/> that appears when the
+        /// build reaches it, so the bridge goes out plank by plank with its ropes. The near posts stand just behind
+        /// the shore, the far ones just past the deck's end, on the far top.
         /// </summary>
         private void MakeBridge(Crossing c)
         {
@@ -432,15 +456,15 @@ namespace Worldsmith.World
             c.Sag = RopeBridge.Sag(span);
             var n = RopeBridge.Planks(span);
             var pitch = c.Length / n;
-            var halfW = DeckWidth * 0.5f;
             var seed = ((int)(c.A.x * 1000f) * 73856093 ^ (int)(c.B.z * 1000f) * 19349663) & 0x3fffffff;
             var lastAt = 1f - PlankPop;
 
-            // Near posts first, far posts last: the far ones are planted when the planks reach them.
+            // Near posts first, far posts last: the far ones are planted with the last plank, as the handrails reach them.
+            var lastPlankAt = (n - 1) / (float)n * lastAt;
             for (var side = -1; side <= 1; side += 2)
             {
-                Post(c, new Vector3(side * (halfW + 0.003f), 0f, -0.004f), 0f);
-                Post(c, new Vector3(side * (halfW + 0.003f), c.Rise, c.Length + 0.004f), lastAt);
+                Post(c, new Vector3(side * RailOut, 0f, -0.005f), 0f);
+                Post(c, new Vector3(side * RailOut, c.Rise, c.Length + 0.007f), lastPlankAt);
             }
 
             var railSag = c.Sag * RopeBridge.RailSagShare;
@@ -459,16 +483,16 @@ namespace Worldsmith.World
                 var plank = new Vector3(length, PlankThick, pitch * 0.74f);
                 var tone = Color.Lerp(FolioPalette.Paper, FolioPalette.PaperShade, 0.35f + 0.5f * h);
                 var centre = new Vector3((Hash(seed + i * 13) - 0.5f) * 0.003f, y - PlankThick * 0.5f, t * c.Length);
-                LaterBit(c, deck, plank, centre, tone, rot, at, true);
+                LaterBit(c, deck, plank, centre, tone, rot, at, true, null, -1);
                 // An ink line under each plank, a hair larger, so the planks are drawn, not just lit.
                 LaterBit(c, deck, new Vector3(length + 0.0016f, 0.0012f, plank.z + 0.0016f), centre + rot * new Vector3(0f, -PlankThick * 0.5f - 0.0004f, 0f),
-                         FolioPalette.Ink, rot, at, false);
+                         FolioPalette.Ink, rot, at, false, null, -1);
 
-                // The handrail ropes: one segment per plank on each side, hung from the posts, and a string
-                // from the rail down to the plank's end.
+                // The handrail ropes: one segment per plank on each side, hung from the posts on that side, and a
+                // string let down from the rail to the end of the plank on that side.
                 for (var side = -1; side <= 1; side += 2)
                 {
-                    var x = side * (halfW + 0.003f);
+                    var x = side * RailOut;
                     var t0 = i / (float)n;
                     var t1 = (i + 1) / (float)n;
                     var p0 = new Vector3(x, PostHeight + c.Rise * t0 + RopeBridge.Drop(t0, railSag), t0 * c.Length);
@@ -476,7 +500,7 @@ namespace Worldsmith.World
                     Rope(c, deck, p0, p1, RopeThick, FolioPalette.InkDim, at);
                     var railAt = new Vector3(x, PostHeight + c.Rise * t + RopeBridge.Drop(t, railSag), t * c.Length);
                     var plankEnd = new Vector3(side * length * 0.5f, y, t * c.Length);
-                    Rope(c, deck, plankEnd, railAt, RopeThick * 0.5f, FolioPalette.InkDim, at);
+                    Rope(c, deck, railAt, plankEnd, RopeThick * 0.6f, FolioPalette.InkDim, at);
                 }
                 // The lower ropes the planks are tied to, along both edges of the deck.
                 for (var side = -1; side <= 1; side += 2)
@@ -495,8 +519,12 @@ namespace Worldsmith.World
         private void Post(Crossing c, Vector3 foot, float at)
         {
             var h = PostHeight + 0.006f;
-            LaterBit(c, c.Deck, new Vector3(0.0045f, h, 0.0045f), foot + Vector3.up * (h * 0.5f - 0.003f), FolioPalette.PaperShade, Quaternion.identity, at, false);
-            LaterBit(c, c.Deck, new Vector3(0.0058f, 0.004f, 0.0058f), foot + Vector3.up * (h - 0.003f), FolioPalette.Ink, Quaternion.identity, at, false);
+            // Sunk 3 mm into what it stands on, and grown up from there, so it never floats while it is planted.
+            var root = foot - Vector3.up * 0.003f;
+            LaterBit(c, c.Deck, new Vector3(0.0045f, h, 0.0045f), root + Vector3.up * (h * 0.5f), FolioPalette.PaperShade, Quaternion.identity, at, false, root, 1);
+            var cap = root + Vector3.up * (h - 0.002f);
+            // The cap rides up on the post's top as it grows.
+            LaterBit(c, c.Deck, new Vector3(0.0058f, 0.004f, 0.0058f), cap, FolioPalette.Ink, Quaternion.identity, at, false, root, 1);
         }
 
         /// <summary>A straight length of rope between two deck-space points.</summary>
@@ -506,17 +534,22 @@ namespace Worldsmith.World
             var len = d.magnitude;
             if (len < 1e-5f) return;
             var rot = Quaternion.LookRotation(d / len, Mathf.Abs(d.y) > len * 0.95f ? Vector3.forward : Vector3.up);
-            LaterBit(c, deck, new Vector3(thick, thick, len + thick * 0.6f), (p0 + p1) * 0.5f, colour, rot, at, false);
+            // Drawn out from p0 along its own z, so a rope pays out from where it is tied rather than floating in.
+            LaterBit(c, deck, new Vector3(thick, thick, len + thick * 0.6f), (p0 + p1) * 0.5f, colour, rot, at, false, p0, 2);
         }
 
-        /// <summary>Queues a bridge piece; once made it is registered to pop in when the build reaches <paramref name="at"/>.</summary>
-        private void LaterBit(Crossing c, Transform parent, Vector3 size, Vector3 localPos, Color colour, Quaternion rotation, float at, bool? shadows)
+        /// <summary>
+        /// Queues a bridge piece; once made it is registered to appear when the build reaches <paramref name="at"/>:
+        /// grown and lowered into place (axis -1), or drawn out from <paramref name="from"/> along its local axis 1 or 2.
+        /// </summary>
+        private void LaterBit(Crossing c, Transform parent, Vector3 size, Vector3 localPos, Color colour, Quaternion rotation, float at, bool? shadows,
+                              Vector3? from, int axis)
         {
             _pending.Enqueue(() =>
             {
                 if (parent == null) return;
                 var t = Piece(parent, size, localPos, colour, rotation, shadows);
-                c.Bits.Add(new Bit { T = t, Scale = size, Position = localPos, At = at });
+                c.Bits.Add(new Bit { T = t, Scale = size, Position = localPos, From = from ?? localPos, Axis = axis, At = at });
                 // Sorted by when they appear, so AnimateBits can skip the finished front of the list.
                 var i = c.Bits.Count - 1;
                 while (i > 0 && c.Bits[i - 1].At > at) { var tmp = c.Bits[i - 1]; c.Bits[i - 1] = c.Bits[i]; c.Bits[i] = tmp; i--; }
@@ -645,13 +678,105 @@ namespace Worldsmith.World
             return t;
         }
 
-        private Transform MakePorter(Transform parent)
+        /// <summary>
+        /// The porter: a villager-sized paper doll (an ochre tunic, a round head with ink eyes, two legs that step, one
+        /// arm swinging and one raised to the plank on its shoulder), every main piece rimmed in ink like the villagers.
+        /// Its feet are at its root, facing +z; <see cref="WalkPorter"/> moves it along the deck.
+        /// </summary>
+        private Transform MakePorter(Crossing c, Transform parent)
         {
-            var p = Piece(parent, PorterSize, Vector3.zero, FolioPalette.Ink, Quaternion.identity, false);
-            p.name = "Porter";
-            var load = Piece(p, new Vector3(1.6f, 0.5f, 3f), new Vector3(0f, 0.7f, 0f), FolioPalette.Paper, Quaternion.identity, false);
-            load.name = "Fold";
-            return p;
+            var root = new GameObject("Porter").transform;
+            root.SetParent(parent, false);
+            var body = new GameObject("Body").transform;
+            body.SetParent(root, false);
+            var s = PorterFigure;
+            // Figure units, as VillagerView: 2 tall from y = -1 (the feet) to 1, a little deeper than wide.
+            body.localPosition = new Vector3(0f, s, 0f);
+            body.localScale = new Vector3(s, s, s * 1.4f);
+            var none = Quaternion.identity;
+            var hose = Color.Lerp(FolioPalette.InkDim, PorterTunic, 0.2f);
+            var skin = Color.Lerp(Color.Lerp(FolioPalette.Paper, FolioPalette.Glow, 0.15f), new Color(0.48f, 0.32f, 0.22f), 0.35f);
+            c.PorterLegL = DollLimb(body, new Vector3(-0.15f, -0.56f, 0f), 0.4f, 0.17f, hose);
+            c.PorterLegR = DollLimb(body, new Vector3(0.15f, -0.56f, 0f), 0.4f, 0.17f, hose);
+            var tunic = Piece(body, Vector3.one, Vector3.zero, PorterTunic, none, true);
+            tunic.GetComponent<MeshFilter>().sharedMesh = PaperMeshes.DollBody;
+            InkRim(tunic);
+            var head = Piece(body, Vector3.one, Vector3.zero, skin, none, true);
+            head.GetComponent<MeshFilter>().sharedMesh = PaperMeshes.DollHead;
+            InkRim(head);
+            for (var side = -1; side <= 1; side += 2)
+                Piece(head, new Vector3(0.065f, 0.075f, 0.02f), new Vector3(0.11f * side, 0.66f, 0.065f), FolioPalette.Ink, none, false);
+            var sleeve = Color.Lerp(PorterTunic, FolioPalette.Ink, 0.18f);
+            DollLimb(body, new Vector3(-0.33f, 0.19f, 0.13f), 0.6f, 0.13f, sleeve).localRotation = Quaternion.Euler(0f, 0f, -8f);
+            // The right arm reaches up to steady the plank on the shoulder.
+            DollLimb(body, new Vector3(0.33f, 0.19f, 0.13f), 0.6f, 0.13f, sleeve).localRotation = Quaternion.Euler(0f, 0f, 140f);
+            // The plank it carries out, along the way it walks; it is set down at the far end and gone on the way back.
+            var load = Piece(body, new Vector3(0.42f, 0.18f, 1.5f), new Vector3(0.52f, 0.62f, 0f), Color.Lerp(FolioPalette.Paper, FolioPalette.PaperShade, 0.5f), none, false);
+            load.name = "Plank";
+            InkRim(load);
+            c.PorterLoad = load;
+            root.localScale = Vector3.one * 0.0001f; // waits for the table
+            return root;
+        }
+
+        /// <summary>A leg or an arm of the porter: a pivot with a strip of card hanging down from it, in figure units.</summary>
+        private Transform DollLimb(Transform body, Vector3 pivot, float length, float width, Color colour)
+        {
+            var root = new GameObject("Limb").transform;
+            root.SetParent(body, false);
+            root.localPosition = pivot;
+            var strip = Piece(root, new Vector3(width, length, 0.1f), new Vector3(0f, -length * 0.5f, 0f), colour, Quaternion.identity, false);
+            InkRim(strip);
+            return root;
+        }
+
+        /// <summary>An ink line round a piece: a slightly larger copy drawn with only its back faces, as the villagers have.</summary>
+        private static void InkRim(Transform piece)
+        {
+            var mf = piece != null ? piece.GetComponent<MeshFilter>() : null;
+            var material = FolioMaterials.BackFaces;
+            if (mf == null || mf.sharedMesh == null || material == null) return;
+            var bounds = mf.sharedMesh.bounds;
+            var size = Vector3.Scale(bounds.size, piece.localScale);
+            // About 0.06 figure units of line on every side, whatever the piece's size.
+            var grow = new Vector3(1f + 0.12f / Mathf.Max(0.05f, size.x), 1f + 0.12f / Mathf.Max(0.05f, size.y), 1f + 0.12f / Mathf.Max(0.05f, size.z));
+            var shell = new GameObject("Ink");
+            shell.transform.SetParent(piece, false);
+            shell.transform.localPosition = bounds.center - Vector3.Scale(bounds.center, grow);
+            shell.transform.localScale = grow;
+            shell.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+            var r = shell.AddComponent<MeshRenderer>();
+            r.sharedMaterial = material;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            Tint(r, FolioPalette.Ink);
+        }
+
+        /// <summary>
+        /// Walks the porter along the built deck (RopeBridge.PorterAt): out with a plank on the shoulder, facing the far
+        /// end, and back for the next without one, feet on the planks, legs stepping. Hidden until the build starts.
+        /// </summary>
+        private static void WalkPorter(Crossing c, float progress)
+        {
+            if (progress <= 0f)
+            {
+                c.Porter.localScale = Vector3.one * 0.0001f; // waits for the table
+                return;
+            }
+            c.Porter.localScale = Vector3.one;
+            // Its clock starts with the build: out with the first plank as soon as there is a shore to leave from.
+            var along = RopeBridge.PorterAt(Time.time - c.Started, c.Built, PorterLegsPerSecond, out var outbound);
+            var here = c.PointAt(along);
+            var dir = c.PointAt(Mathf.Min(1f, along + 0.02f)) - c.PointAt(Mathf.Max(0f, along - 0.02f));
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 1e-8f) { dir = c.B - c.A; dir.y = 0f; }
+            if (!outbound) dir = -dir;
+            c.Porter.position = here;
+            if (dir.sqrMagnitude > 1e-8f) c.Porter.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
+            if (c.PorterLoad != null && c.PorterLoad.gameObject.activeSelf != outbound) c.PorterLoad.gameObject.SetActive(outbound);
+            var swing = Mathf.Sin(Time.time * PorterSteps * Mathf.PI * 2f) * 24f;
+            if (c.PorterLegL != null) c.PorterLegL.localRotation = Quaternion.Euler(swing, 0f, 0f);
+            if (c.PorterLegR != null) c.PorterLegR.localRotation = Quaternion.Euler(-swing, 0f, 0f);
         }
 
         // ------------------------------------------------------------------ pieces

@@ -50,6 +50,7 @@ namespace Worldsmith.World
         private float _sunUntil;
         private float _baseIntensity = 1f;
         private RainbowView _rainbow;
+        private float _night, _villageClock = float.NaN, _villagePace;
         private static Material _fallback;
 
         private void Start()
@@ -85,6 +86,8 @@ namespace Worldsmith.World
         public bool ShowRainbow(Vector3 over)
         {
             if (island == null) return false;
+            // A rainbow is a daylight thing: none at dusk or after, so nobody calls out one that can't be there.
+            if (!Worldsmith.Core.Design.RainbowArc.SkyAllows(_night)) return false;
             var t = island.transform;
             var up = t.up;
             var size = island.islandSize * t.lossyScale.x;
@@ -98,6 +101,7 @@ namespace Worldsmith.World
                 go.transform.SetParent(transform, false);
                 _rainbow = go.AddComponent<RainbowView>();
             }
+            _rainbow.Sky(_night, _villageClock, _villagePace);
             if (_rainbow.Show(foot, up, size * 0.34f)) return true;
             _rainbow.gameObject.SetActive(false);
             return false;
@@ -105,6 +109,19 @@ namespace Worldsmith.World
 
         /// <summary>The time of day's sun strength; the player's sunshine brightens it from here.</summary>
         public void SetDaylight(float intensity) => _baseIntensity = Mathf.Max(0f, intensity);
+
+        /// <summary>
+        /// The sky a rainbow stands in, every frame from the day cycle: how dark the island is (Daylight's Night), the
+        /// village clock in hours (NaN with no village) and the village's usual pace in hours a second. A rainbow is
+        /// cut short at dusk, or when the village's time is pulled forward past it.
+        /// </summary>
+        public void SetSky(float night, float villageClock, float hoursPerSecond)
+        {
+            _night = night;
+            _villageClock = villageClock;
+            _villagePace = hoursPerSecond;
+            if (_rainbow != null) _rainbow.Sky(night, villageClock, hoursPerSecond);
+        }
 
         private void Update()
         {

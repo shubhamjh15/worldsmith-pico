@@ -59,6 +59,26 @@ namespace Worldsmith.Core.Room
             return pop <= 0f ? (built >= at ? 1f : 0f) : Clamp01((built - at) / pop);
         }
 
+        /// <summary>How near the newest plank the porter walks before setting the next one down (share of what is built).</summary>
+        public const float PorterReach = 0.96f;
+
+        /// <summary>
+        /// Where the porter is along the span (0..1) at <paramref name="time"/> seconds: out along what is built
+        /// (<paramref name="built"/>, 0..1) carrying the next plank and back for another, <paramref name="legsPerSecond"/>
+        /// one-way walks a second, easing to a stop at each end to set a plank down or pick one up. Never past the
+        /// newest plank. <paramref name="outbound"/> is true while walking out with a plank.
+        /// </summary>
+        public static float PorterAt(float time, float built, float legsPerSecond, out bool outbound)
+        {
+            var phase = Math.Max(0.0, (double)time * Math.Max(0f, legsPerSecond));
+            var leg = Math.Floor(phase);
+            var u = (float)(phase - leg);
+            outbound = ((long)leg & 1L) == 0L;
+            var eased = u * u * (3f - 2f * u);
+            var along = outbound ? eased : 1f - eased;
+            return along * Clamp01(built) * PorterReach;
+        }
+
         private static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
     }
 }
