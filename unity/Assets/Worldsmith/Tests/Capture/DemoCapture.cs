@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using NUnit.Framework;
+using TMPro;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -103,6 +104,7 @@ namespace Worldsmith.Tests
             // The headset camera would render passthrough; switch it off and film with our own.
             foreach (var c in UnityEngine.Object.FindObjectsByType<Camera>()) c.enabled = false;
             BuildSet();
+            HideComfortTag();
             LogSet("set built");
             // The ear: one AudioListener that rides with the film camera; every frame written keeps its frame of sound.
             _sound = new GameObject("Capture ear").AddComponent<FilmSound>();
@@ -110,7 +112,14 @@ namespace Worldsmith.Tests
 
             // 1. The open atlas with its seed cards, the camera drifting in. High enough that the left page's
             //    words read and every card on the right page shows whole.
-            yield return Shot(4f, t => OrbitAt(OnBook(0f, 0.03f, 0f), -24f + 6f * t, 0.8f - 0.06f * t, 0.5f), mark: "atlas");
+            //    A page settles as the film opens, so the first seconds aren't silent under the open atlas (played on the
+            //    shot's second frame: the first frame's sound is rendered before any frame is kept).
+            var opened = false;
+            yield return Shot(4f, t =>
+            {
+                if (!opened && t > 0f && app.sound != null) { opened = true; app.sound.PageTurn(app.book.transform.position); }
+                OrbitAt(OnBook(0f, 0.03f, 0f), -24f + 6f * t, 0.8f - 0.06f * t, 0.5f);
+            }, mark: "atlas");
             Still("01-atlas-open");
 
             // 2. A seed is chosen, exactly as a pinch on its card would choose it (with the pinch's tick).
@@ -178,7 +187,6 @@ namespace Worldsmith.Tests
                 _lookAt = hero.transform;
                 // No ghost eye here: this close it fills the frame, and the gaze ring and the "!" already show
                 // that the villager is being looked at. The ghost hand still shows the pinch below.
-                var ghost = GhostHand.Ensure();
                 // Until the villager notices and stops, they may walk on; every few frames the camera checks it
                 // still sees them and, if a house has come between, eases round to the nearest clear side.
                 var aimYaw = heroYaw;
@@ -206,9 +214,12 @@ namespace Worldsmith.Tests
                 //    Filmed from the reader's side of the book (the gaze shot's clear side can be behind it,
                 //    where every word on the page reads upside down), higher up, so roofs don't hide the cards.
                 var readerYaw = Mathf.Clamp(Mathf.DeltaAngle(0f, heroYaw), -40f, 40f);
-                ghost.Show(GhostGesture.Pinch, hero.transform, hero.transform.up * 0.02f);
+                // The hand pinches the paper doll from just above its head, and higher still if a roof stands on the
+                // reader's side, so it never lies across the village; with no clear height it isn't shown at all.
+                var readerDir = Quaternion.AngleAxis(readerYaw, _anchor.up) * -_anchor.forward;
+                if (PinchHeight(hero, readerDir, out var pinchUp)) ShowGhost(GhostGesture.Pinch, hero.transform, _anchor.up * pinchUp);
                 yield return Shot(0.9f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, readerYaw + 2f * t, 0.42f, 0.2f));
-                ghost.Hide();
+                HideGhost();
                 Tap(hero.transform);
                 // The cards float between the reader and the villager, so once they show the camera stays where
                 // the reader was (the fan faces them) and steps back along its line of sight, aimed between the
@@ -233,15 +244,14 @@ namespace Worldsmith.Tests
             var palmAt = place != null ? place.position : island.transform.position;
             if (director.Simulation?.Drought != null) Debug.Log("[DemoCapture] The rain falls into a drought.");
             // The ghost hand lays a flat palm over the spot first, as the coach would show it.
-            var rainGhost = GhostHand.Ensure();
-            rainGhost.Show(GhostGesture.PalmDown, palmAt);
+            ShowGhost(GhostGesture.PalmDown, palmAt);
             // Low and aimed between the roofs and the cloud, so the streaks fall across the frame against the room
             // and land in rings on the island top.
             var rainAim = palmAt + _anchor.up * 0.1f;
             yield return Shot(1.2f, t => OrbitAt(rainAim, 64f, 0.68f, 0.16f));
             Palm(palmAt, palmUp: false);
             var rainedAt = Time.time;
-            yield return Shot(5f, t => { if (t > 0.15f) rainGhost.Hide(); OrbitAt(rainAim, 64f - 12f * t, 0.68f, 0.16f); }, at: 2f, still: "08-rain", mark: "rain");
+            yield return Shot(5f, t => { if (t > 0.15f) HideGhost(); OrbitAt(rainAim, 64f - 12f * t, 0.68f, 0.16f); }, at: 2f, still: "08-rain", mark: "rain");
 
             // 8. Close in on the villagers on the island top, a little above their eye level, while the rain
             //    passes. Aimed at where the villagers are, not at the page, which framed the island's underside.
@@ -296,10 +306,13 @@ namespace Worldsmith.Tests
 
             // 9. Time runs forward to night: lanterns and windows light up from inside the paper.
             //    Two ghost hands pinch and pull apart over the island first: the gesture that moves time.
-            rainGhost.Show(GhostGesture.Stretch, island.transform.position);
+            //    They pull apart over the near half of the left page, in the reader's reach and clear of the island, so
+            //    they never crown a rainbow that is still standing (and the coach's own stretch hands are kept out of
+            //    the sun and rainbow shots altogether).
+            ShowGhost(GhostGesture.Stretch, OnBook(-0.17f, 0.02f, -0.1f));
             var nightAim = OnBook(-0.02f, 0.03f, -0.01f); // both pages and the island, the left page's words inside the frame
             yield return Shot(1.6f, t => OrbitAt(nightAim, 24f, 0.84f, 0.46f));
-            rainGhost.Hide();
+            HideGhost();
             // The village goes to 20:00 (still up, lanterns lit) and the light runs from late afternoon into
             // night over the first half of the shot, then follows the village clock.
             if (director.Simulation != null)
@@ -326,11 +339,11 @@ namespace Worldsmith.Tests
             if (director.Simulation != null)
                 director.FastForward(Mathf.Repeat(8f - director.Simulation.Hour, 24f) + 0.25f);
             HoldDaylight();
-            yield return Shot(TableRiseSeconds + BridgeSeconds + 0.4f, t => { GhostHand.Current?.Hide(); FollowBuild(t); },
+            yield return Shot(TableRiseSeconds + BridgeSeconds + 0.4f, FollowBuild,
                               at: TableRiseSeconds + BridgeSeconds * 0.86f, still: "11-bridge", mark: "bridge");
             LogExpansion("bridge");
             director.FastForward(24f);
-            yield return Shot(4f, t => { GhostHand.Current?.Hide(); PushInOnOutpost(t); }, at: 3.2f, still: "12-outpost", mark: "outpost");
+            yield return Shot(4f, PushInOnOutpost, at: 3.2f, still: "12-outpost", mark: "outpost");
             _steady = false;
             if (coach != null && coachWasOn) coach.SetActive(true);
 
@@ -342,6 +355,7 @@ namespace Worldsmith.Tests
                 app.sound.PageTurn(app.book.transform.position);
             yield return Shot(5f, t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f), at: 3.5f, still: "13-chronicle", mark: "chronicle");
 
+            LogTextCheck();
             var wav = _sound.Finish(Path.Combine(root, "audio.wav"), _frame);
             Time.captureFramerate = 0;
             Debug.Log($"[DemoCapture] Wrote {_frame} frames to {_frames}, stills to {_stills} and the soundtrack to {wav ?? "nowhere"}.");
@@ -436,16 +450,23 @@ namespace Worldsmith.Tests
         {
             // Where each shot starts, by frame, so the trailer can be cut from the film without guessing.
             if (mark != null) File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "shots.txt"), $"{mark} {_frame}\n");
+            if (mark != null) _shotName = mark;
             var frames = Mathf.RoundToInt(seconds * Fps);
             var stillFrame = at >= 0f ? Mathf.RoundToInt(at * Fps) : -1;
             for (var i = 0; i < frames; i++)
             {
                 move(frames > 1 ? i / (float)(frames - 1) : 1f);
+                // The ghost hand is the film's own: shown only where the film puts it (ShowGhost), so the coach's
+                // demonstrations can't land on a seed card, lie across the village or crown the rainbow.
+                if (!_ghostOn && GhostHand.Current != null) GhostHand.Current.Hide();
                 if (!_steady) KeepSlipsInFrame(snap: i == 0);
                 Follow();
                 if (_sound != null) _sound.Follow(_cam.transform, Subject());
                 // Let the app run its frame first (WaitForEndOfFrame never fires in a batch-mode editor).
                 yield return null;
+                // A speech slip the frame's edge would cut comes down rather than be filmed in half.
+                HushCutSlips();
+                CheckText();
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
                 if (_sound != null) _sound.Keep = true; // this frame's sound goes with this frame
                 if (i == stillFrame && still != null) Still(still);
@@ -489,6 +510,189 @@ namespace Worldsmith.Tests
         // A slip's centre is kept this far in from the edges (as a fraction of the frame), which leaves room
         // for the slip itself on either side.
         private const float SafeX = 0.2f, SafeY = 0.16f;
+
+        private bool _ghostOn;   // the film is showing the ghost hand on purpose this shot
+        private string _shotName = "opening";
+
+        private void ShowGhost(GhostGesture gesture, Vector3 at)
+        {
+            _ghostOn = true;
+            GhostHand.Ensure().Show(gesture, at);
+        }
+
+        private void ShowGhost(GhostGesture gesture, Transform follow, Vector3 offset)
+        {
+            _ghostOn = true;
+            GhostHand.Ensure().Show(gesture, follow, offset);
+        }
+
+        private void HideGhost()
+        {
+            _ghostOn = false;
+            if (GhostHand.Current != null) GhostHand.Current.Hide();
+        }
+
+        /// <summary>
+        /// How high above a villager's feet the ghost hand's pinch goes: just over the paper doll's head, and at least
+        /// 4 cm over every roof along the way the hand reaches in from (the reader's side, about 12 cm of it), so the
+        /// hand hovers over the village instead of lying in it. False when that would be more than 15 cm up: then no
+        /// hand is shown.
+        /// </summary>
+        private bool PinchHeight(VillagerView v, Vector3 readerDir, out float height)
+        {
+            var feet = v.transform.position;
+            height = Vector3.Dot(v.HeadTop - feet, _anchor.up) + 0.025f;
+            var reach = Vector3.ProjectOnPlane(readerDir, _anchor.up).normalized * 0.12f;
+            foreach (var b in BuildingBoxes())
+            {
+                // Distance on the table from the building to the line the hand lies along.
+                var c = Vector3.ProjectOnPlane(b.center - feet, _anchor.up);
+                var along = reach.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector3.Dot(c, reach) / reach.sqrMagnitude) : 0f;
+                var off = (c - reach * along).magnitude - Mathf.Max(b.extents.x, b.extents.z);
+                if (off > 0.03f) continue;
+                height = Mathf.Max(height, Vector3.Dot(b.max - feet, _anchor.up) + 0.04f);
+            }
+            if (height <= 0.15f) return true;
+            Debug.Log($"[DemoCapture] No ghost pinch on {v.name}: the roofs beside them would put the hand {height:F2} m up.");
+            return false;
+        }
+
+        /// <summary>The comfort ribbon's tag ("Comfort: off") is a setting, not part of the story: off the film's table.</summary>
+        private static void HideComfortTag()
+        {
+            var comfort = Ribbon(BookView.ComfortId);
+            if (comfort != null) comfort.gameObject.SetActive(false);
+            else Debug.LogWarning("[DemoCapture] No comfort ribbon to hide.");
+        }
+
+        private readonly Vector3[] _slipCorners = new Vector3[4];
+        private int _slipsHushed;
+
+        /// <summary>
+        /// A speech slip partly in the frame but cut by its edge (the bridge shot opened on "…it lovely?" cut in half)
+        /// is taken down from this frame on, the way a newer speaker takes it down. Slips wholly out of frame are left.
+        /// </summary>
+        private void HushCutSlips()
+        {
+            var live = VillagerView.Live;
+            for (var i = live.Count - 1; i >= 0; i--)
+            {
+                var v = live[i];
+                if (v == null || !v.Speaking || !v.TrySlipCorners(_slipCorners)) continue;
+                int inside = 0, outside = 0;
+                foreach (var c in _slipCorners)
+                {
+                    var p = _cam.WorldToViewportPoint(c);
+                    if (p.z > 0f && p.x >= 0.01f && p.x <= 0.99f && p.y >= 0.01f && p.y <= 0.99f) inside++;
+                    else outside++;
+                }
+                // Shots that turn to keep speech in frame (KeepSlipsInFrame) only lose a slip that is mostly cut off;
+                // steady shots, which don't turn, lose any slip the edge cuts.
+                if (inside == 0 || outside == 0 || (!_steady && inside > outside)) continue;
+                WorldsmithApp.HushVillager(v);
+                _slipsHushed++;
+                Debug.Log($"[DemoCapture] Text: {_shotName}: {v.name}'s slip would be cut by the frame at frame {_frame}; taken down.");
+            }
+        }
+
+        // ---- text check -------------------------------------------------------------------------------------
+        // Every few frames, every TextMeshPro text on show is measured on screen. A text that runs out of the safe area
+        // (94% of the frame) or a speech slip or card that overlaps another is logged once per shot and counted, so a
+        // cut-off or colliding line is caught by the log, not by a judge.
+
+        private const float TextSafe = 0.03f;
+        private readonly Dictionary<string, int> _textCounts = new Dictionary<string, int>();
+        private readonly HashSet<string> _textLogged = new HashSet<string>();
+        private readonly List<(TMP_Text text, Rect rect, string kind)> _shown = new List<(TMP_Text, Rect, string)>();
+        private int _textChecks;
+
+        private void CheckText()
+        {
+            if (_frame % 3 != 0) return;
+            _textChecks++;
+            _shown.Clear();
+            foreach (var t in UnityEngine.Object.FindObjectsByType<TMP_Text>())
+            {
+                if (t == null || !t.isActiveAndEnabled || t.alpha < 0.05f || string.IsNullOrWhiteSpace(t.text)) continue;
+                var r = t.GetComponent<Renderer>();
+                if (r == null || !r.enabled) continue;
+                if (!ScreenRect(t, out var rect)) continue;
+                // On screen at all?
+                if (rect.xMax < 0f || rect.xMin > 1f || rect.yMax < 0f || rect.yMin > 1f) continue;
+                // A villager's words are its "Caption" (its "!" is just text); a card's words are on a CardView.
+                var kind = t.name == "Caption" && t.GetComponentInParent<VillagerView>() != null ? "slip"
+                    : t.GetComponentInParent<CardView>() != null ? "card" : "text";
+                _shown.Add((t, rect, kind));
+                if (rect.xMin < TextSafe || rect.xMax > 1f - TextSafe || rect.yMin < TextSafe || rect.yMax > 1f - TextSafe)
+                    TextProblem(t, kind, "runs out of the safe area");
+            }
+            for (var a = 0; a < _shown.Count; a++)
+            {
+                if (_shown[a].kind == "text") continue;
+                for (var b = a + 1; b < _shown.Count; b++)
+                {
+                    if (_shown[b].kind == "text") continue;
+                    if (!Overlap(_shown[a].rect, _shown[b].rect)) continue;
+                    TextProblem(_shown[a].text, _shown[a].kind, $"overlaps the {_shown[b].kind} \"{Snippet(_shown[b].text)}\"");
+                }
+            }
+        }
+
+        /// <summary>The text's glyphs as a viewport rectangle (0..1 across the frame), from its four corners.</summary>
+        private bool ScreenRect(TMP_Text t, out Rect rect)
+        {
+            rect = default;
+            var b = t.textBounds;
+            if (b.size.x <= 0f || b.size.y <= 0f) return false;
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            for (var k = 0; k < 4; k++)
+            {
+                var local = new Vector3(k % 2 == 0 ? b.min.x : b.max.x, k < 2 ? b.min.y : b.max.y, 0f);
+                var p = _cam.WorldToViewportPoint(t.transform.TransformPoint(local));
+                if (p.z <= _cam.nearClipPlane) return false;
+                x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x);
+                y0 = Mathf.Min(y0, p.y); y1 = Mathf.Max(y1, p.y);
+            }
+            rect = Rect.MinMaxRect(x0, y0, x1, y1);
+            return true;
+        }
+
+        /// <summary>Whether two rectangles overlap by more than a sliver (2% of the smaller one's size each way).</summary>
+        private static bool Overlap(Rect a, Rect b)
+        {
+            var dx = Mathf.Min(a.xMax, b.xMax) - Mathf.Max(a.xMin, b.xMin);
+            var dy = Mathf.Min(a.yMax, b.yMax) - Mathf.Max(a.yMin, b.yMin);
+            return dx > 0.02f * Mathf.Min(a.width, b.width) && dy > 0.02f * Mathf.Min(a.height, b.height);
+        }
+
+        private void TextProblem(TMP_Text t, string kind, string problem)
+        {
+            var key = $"{_shotName}: {kind} \"{Snippet(t)}\" {problem}";
+            _textCounts.TryGetValue(_shotName, out var n);
+            _textCounts[_shotName] = n + 1;
+            if (_textLogged.Add(key)) Debug.LogWarning($"[DemoCapture] Text: {key} (frame {_frame}).");
+        }
+
+        private static string Snippet(TMP_Text t)
+        {
+            var s = t.GetParsedText();
+            if (string.IsNullOrEmpty(s)) s = t.text ?? "";
+            s = s.Replace('\n', ' ').Trim();
+            return s.Length > 32 ? s.Substring(0, 31) + "…" : s;
+        }
+
+        private void LogTextCheck()
+        {
+            var total = 0;
+            var sb = new System.Text.StringBuilder();
+            foreach (var kv in _textCounts)
+            {
+                total += kv.Value;
+                sb.Append(sb.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value);
+            }
+            Debug.Log($"[DemoCapture] Text check: {total} problem sightings in {_textChecks} checked frames ({_textLogged.Count} distinct)" +
+                      $"{(total > 0 ? ": " + sb : "")}; {_slipsHushed} cut slips taken down.");
+        }
 
         private void Still(string name) => Write(_stillRt, _stillTex, Path.Combine(_stills, name + ".png"), jpg: false);
 

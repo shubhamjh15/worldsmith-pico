@@ -612,10 +612,18 @@ namespace Worldsmith.Book
                 var heading = page.Headings.Contains(i);
                 // White space between entries, a little more before a new day: no two entries ever touch.
                 if (page.GapsBefore.Contains(i)) lines.Add(heading ? DayGap : EntryGap);
-                // A day heading is set apart from the words: small, bold, spaced capitals in the dim ink.
-                if (heading) lines.Add("<size=72%><b><cspace=0.12em><color=#" + dim + ">" + line.ToUpperInvariant() + "</color></cspace></b></size>");
-                else if (page.AccentLines.Contains(i)) lines.Add("<color=#" + accent + ">" + line + "</color>");
-                else lines.Add(line);
+                // A day heading is set apart from the words: small, bold, spaced capitals in the dim ink, with a sliver
+                // of white space under it, so the tall first line of the entry never reaches up into it.
+                if (heading)
+                {
+                    lines.Add("<size=72%><b><cspace=0.12em><color=#" + dim + ">" + line.ToUpperInvariant() + "</color></cspace></b></size>");
+                    lines.Add(HeadingGap);
+                }
+                // Each line is kept whole as the chronicle wrapped it (which never leaves a word alone on an entry's
+                // last line): if it is wider than the page, the text shrinks to fit rather than breaking it again,
+                // which is how "new" came to stand alone on a line.
+                else if (page.AccentLines.Contains(i)) lines.Add("<nobr><color=#" + accent + ">" + line + "</color></nobr>");
+                else lines.Add("<nobr>" + line + "</nobr>");
             }
             _left.fontStyle = FontStyles.Normal;
             _left.color = FolioPalette.Ink;
@@ -640,6 +648,8 @@ namespace Worldsmith.Book
         // A blank line of reduced height: between two entries of a day, and (taller) before a new day's heading.
         private const string EntryGap = "<size=40%> </size>";
         private const string DayGap = "<size=65%> </size>";
+        // Under a day heading, before its first entry.
+        private const string HeadingGap = "<size=45%> </size>";
 
         private void SetFolio(string text)
         {

@@ -319,6 +319,9 @@ namespace Worldsmith.World
             var colour = FolioPalette.VillagerTint(world.palette, i);
             var view = VillagerView.Create(sim.Villagers[i], island, colour, world.structures);
             view.SetStandUp(0f);
+            // The speech slip and its thread hang over the island but are the reader's paper: no night blue, no dusk gold.
+            foreach (var r in view.GetComponentsInChildren<MeshRenderer>(true))
+                if (r.name == "Slip" || r.name == "Thread") FolioMaterials.LitAsRoom(r);
             _villagers.Add(view);
         }
 

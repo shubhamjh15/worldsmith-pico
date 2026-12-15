@@ -36,6 +36,11 @@
 // never as a dark slab. Pieces that leave it at 0 are unchanged.
 // _Emission (per instance) is light a piece gives off by day and night alike (lava), unlike _Glow (lanterns,
 // night only).
+// _RoomLight (per instance, 0..1): a piece that belongs to the room and the reader rather than to the island (a
+// villager's speech slip, which hangs above the island) takes neither the island's night blue nor its dusk gold, as
+// the page doesn't: words stay on plain paper at every hour.
+// Dusk (_WorldsmithDusk, the sun's warmth) is kept off the page the same way the night is: the island glows gold at
+// sunset while the atlas and its cards stay near-neutral paper instead of washing peach.
 Shader "Worldsmith/Paper"
 {
     Properties
@@ -55,6 +60,7 @@ Shader "Worldsmith/Paper"
         _Backing ("Paper back on down-facing faces", Range(0, 1)) = 0
         _Emission ("Self light (day and night)", Range(0, 3)) = 0
         _BackColor ("Paper back", Color) = (0.965, 0.945, 0.902, 1)
+        _RoomLight ("Lit as the room (no island night or dusk)", Range(0, 1)) = 0
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
         [HideInInspector] _SrcBlendAlpha ("Source blend (alpha)", Float) = 1
@@ -99,6 +105,7 @@ Shader "Worldsmith/Paper"
                 UNITY_DEFINE_INSTANCED_PROP(half, _Dry)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Backing)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Emission)
+                UNITY_DEFINE_INSTANCED_PROP(half, _RoomLight)
             UNITY_INSTANCING_BUFFER_END(PaperPerInstance)
 
             CBUFFER_START(UnityPerMaterial)
@@ -120,6 +127,8 @@ Shader "Worldsmith/Paper"
             // the table) stays paper in the room, a little dimmer and cooler, and is never washed blue. Unset (all zero),
             // every piece takes the whole night, as before.
             float4 _WorldsmithNightPlane;
+            // Also set by DayCycleView: how warm (gold) the sun is, 0 at midday, 1 at sunrise and sunset.
+            float _WorldsmithDusk;
 
             struct Attributes
             {
@@ -256,27 +265,35 @@ Shader "Worldsmith/Paper"
                 lit = lerp(lit, max(lit, 0.75h), under);
                 half3 paper = baseColor * lerp(_ShadeRatio.rgb, half3(1.0h, 1.0h, 1.0h), lit);
 
-                // How much of the night this piece takes: all of it from 2 cm above the page (the island), none on the page.
+                // How much of the night this piece takes: all of it from 2 cm above the page (the island), none on the page,
+                // and none on a piece lit as the room (a speech slip).
                 float4 nightPlane = _WorldsmithNightPlane;
                 half above = dot(nightPlane.xyz, nightPlane.xyz) > 0.25
                     ? (half)smoothstep(0.004, 0.02, dot(nightPlane.xyz, i.positionWS) + nightPlane.w) : 1.0h;
+                half roomLight = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _RoomLight);
+                half room = max(1.0h - above, saturate(roomLight));
                 half nightAll = (half)_WorldsmithNight;
-                half night = nightAll * above;
+                half night = nightAll * (1.0h - room);
 
                 // The light's own colour (half strength, so paper stays paper) and its strength: dusk warms,
-                // moonlight cools and dims, the player's sunshine brightens. Under the night the page keeps a near-neutral,
-                // faintly cool light of its own instead of the moon's blue.
+                // moonlight cools and dims, the player's sunshine brightens. Under the night and at dusk the page (and
+                // anything lit as the room) keeps a near-neutral light of its own, faintly cool at night, instead of the
+                // moon's blue or the sunset's peach: the hour shows on the island, not on the words.
                 half3 lightColor = (half3)light.color;
                 half lum = dot(lightColor, half3(0.3h, 0.59h, 0.11h));
-                half3 hue = lerp(lightColor / max(lum, 0.001h), half3(0.95h, 0.99h, 1.07h), nightAll * (1.0h - above));
+                half3 neutral = lerp(half3(1.0h, 0.99h, 0.97h), half3(0.95h, 0.99h, 1.07h), nightAll);
+                half held = room * saturate(nightAll + (half)_WorldsmithDusk);
+                half3 hue = lerp(lightColor / max(lum, 0.001h), neutral, held);
                 lightColor = hue * lum;
-                paper *= lerp(half3(1.0h, 1.0h, 1.0h), hue, 0.5h) * lerp(0.55h - 0.25h * night, 1.25h, saturate(lum / 1.2h));
+                // A piece lit as the room never dims below most of its daylight, so a slip's words stay readable at night.
+                half dimmest = lerp(0.55h - 0.25h * night, 0.85h, saturate(roomLight));
+                paper *= lerp(half3(1.0h, 1.0h, 1.0h), hue, 0.5h) * lerp(dimmest, 1.25h, saturate(lum / 1.2h));
                 paper += i.ambient * baseColor * (0.35h + 0.3h * under) * (1.0h - 0.7h * night);
-                // Night is deep ink-blue, not grey or lavender: the paper dims a little and takes a saturated blue
-                // (the red and green channels drop well below the blue), so the warm lantern glow added below stands
-                // out against it.
+                // Night on the island is a deep, soft navy, not a saturated cobalt: the paper dims and cools to a blue
+                // whose red and green stay close to it (about 40% saturation), so the warm lantern glow added below
+                // stands out against it without the island reading as plastic.
                 half paperLum = dot(paper, half3(0.3h, 0.59h, 0.11h));
-                paper = lerp(paper, paperLum * half3(0.34h, 0.56h, 1.95h), night * 0.86h);
+                paper = lerp(paper, paperLum * half3(0.74h, 0.86h, 1.20h), night * 0.86h);
 
                 // Fibres: fine grain, faded out where a noise cell is smaller than a pixel (it would only
                 // shimmer), and not computed at all once fully faded.

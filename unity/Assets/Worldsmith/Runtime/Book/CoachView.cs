@@ -6,16 +6,21 @@ using CoreMotion = Worldsmith.Core.Design.Motion;
 namespace Worldsmith.Book
 {
     /// <summary>
-    /// The onboarding hint: a narrow paper slip tucked under the front edge of the book, tilted toward
-    /// the player, with the hint in italic ink. It slides out and fades in when there is a hint and
-    /// tucks itself away when the player acts. Text sits on paper, never floating on nothing. Beside it,
-    /// a ghost hand (Demonstrate) acts out the gesture where it should be made.
+    /// The onboarding hint: a narrow paper slip resting on the front margin of the right page (the strip the
+    /// seed cards and the island leave clear), tilted up toward the player, with the hint in italic ink. It slides
+    /// in and fades in when there is a hint and fades away when the player acts. Text sits on paper, on the book,
+    /// never hanging past its edge over nothing. Beside it, a ghost hand (Demonstrate) acts out the gesture where it
+    /// should be made.
     /// </summary>
     public sealed class CoachView : MonoBehaviour
     {
         public Material paperMaterial;
-        [Tooltip("Where the slip rests, relative to this transform (the Worldsmith anchor at the book).")]
-        public Vector3 restPosition = new Vector3(0f, 0.004f, -0.245f);
+        [Tooltip("Where the slip rests, relative to this transform (the Worldsmith anchor at the book): the middle of the right page's front margin, just above the paper.")]
+        public Vector3 restPosition = new Vector3(0.18f, 0.0295f, -0.19f);
+
+        // The slip leans back this far from upright (75: 15 degrees above the page), so it lies over the margin
+        // rather than standing up in front of the island.
+        private const float Lean = 75f;
 
         private Transform _slip;
         private TextMeshPro _text;
@@ -48,14 +53,14 @@ namespace Worldsmith.Book
         {
             _slip = new GameObject("Hint slip").transform;
             _slip.SetParent(transform, false);
-            _slip.localRotation = Quaternion.Euler(60f, 0f, 0f); // leans up toward the player's eyes
+            _slip.localRotation = Quaternion.Euler(Lean, 0f, 0f); // tilted up toward the player's eyes
 
             var paper = GameObject.CreatePrimitive(PrimitiveType.Cube);
             var col = paper.GetComponent<Collider>();
             if (col != null) Destroy(col);
             paper.name = "Slip";
             paper.transform.SetParent(_slip, false);
-            paper.transform.localScale = new Vector3(0.34f, 0.064f, 0.0015f);
+            paper.transform.localScale = new Vector3(0.32f, 0.064f, 0.0015f); // inside the 36 cm page with a margin
             var r = paper.GetComponent<Renderer>();
             r.sharedMaterial = paperMaterial != null ? paperMaterial : FolioMaterials.Paper;
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; // a slip in the air shouldn't shade the book
@@ -63,7 +68,7 @@ namespace Worldsmith.Book
             _text = new GameObject("Hint").AddComponent<TextMeshPro>();
             _text.transform.SetParent(_slip, false);
             _text.transform.localPosition = new Vector3(0f, 0f, -0.0012f);
-            _text.rectTransform.sizeDelta = new Vector2(0.32f, 0.058f);
+            _text.rectTransform.sizeDelta = new Vector2(0.30f, 0.058f);
             _text.fontSize = 0.16f; // a 16 mm em: readable at arm's length
             _text.alignment = TextAlignmentOptions.Center;
             _text.color = FolioPalette.Ink;
@@ -90,8 +95,8 @@ namespace Worldsmith.Book
 
         private void Apply(float k)
         {
-            // Slides out from under the book's front edge and fades in.
-            _slip.localPosition = restPosition + new Vector3(0f, 0f, 0.06f * (1f - k));
+            // Slides a little way in from the page's front edge and fades in.
+            _slip.localPosition = restPosition + new Vector3(0f, 0f, -0.02f * (1f - k));
             _slip.gameObject.SetActive(k > 0.01f);
             if (_text != null) _text.alpha = k;
         }

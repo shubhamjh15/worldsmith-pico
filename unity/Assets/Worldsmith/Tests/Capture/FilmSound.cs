@@ -18,8 +18,9 @@ namespace Worldsmith.Tests
     /// - its own mix of every sound FolioAudio plays (FolioAudio.Played and its beds), placed by distance and side
     ///   relative to this listener the way the engine's roll-off and panning place them (FilmMix), which needs no
     ///   audio device at all.
-    /// At the end the engine's recording is used if it came out whole and not silent, otherwise the mix; either way it
-    /// is brought to about -16 LUFS with a gentle peak limiter (FilmMaster) and written as 16-bit WAV beside the frames.
+    /// At the end the engine's recording is used if it came out whole, not silent and free of flaws (a clip, a stuck
+    /// value, a dropout or an offset: FilmMaster.Flaw), otherwise the mix; either way DC is taken out, it is brought to
+    /// about -16 LUFS with a gentle true-peak limiter at -1.5 dBTP (FilmMaster) and written as 16-bit WAV beside the frames.
     /// </summary>
     public sealed class FilmSound : MonoBehaviour
     {
@@ -46,7 +47,7 @@ namespace Worldsmith.Tests
         {
             _audio = audio;
             _fps = Mathf.Max(1, fps);
-            foreach (var l in FindObjectsByType<AudioListener>(FindObjectsSortMode.None)) if (l.gameObject != gameObject) l.enabled = false;
+            foreach (var l in FindObjectsByType<AudioListener>()) if (l.gameObject != gameObject) l.enabled = false;
             if (GetComponent<AudioListener>() == null) gameObject.AddComponent<AudioListener>();
             AudioListener.volume = 1f;
             AudioListener.pause = false;
@@ -146,10 +147,21 @@ namespace Worldsmith.Tests
             var heard = _heard.ToArray();
             var mixed = _mixed.ToArray();
             var heardPeak = Loudness.Peak(heard);
-            // The engine's recording counts only if it is as long as the film (within 2%) and not silent.
-            var useEngine = engine && Mathf.Abs(heard.Length - kept) <= kept * 0.02f && heardPeak > 1e-3f;
+            // The engine's recording counts only if it is as long as the film (within 2%), not silent, and sound: a take
+            // that clips, sticks at one value, drops out or sits off zero anywhere is refused (round 4's film had a
+            // half-second block pinned at full scale at the chronicle cut, which the limiter then hid), and the
+            // frame-locked mix, which can't do any of those, is used instead.
+            var engineFlaw = !engine ? "no engine recording"
+                : Mathf.Abs(heard.Length - kept) > kept * 0.02f ? $"{heard.Length / 2} samples where {kept / 2} were kept"
+                : heardPeak <= 1e-3f ? "silent"
+                : FilmMaster.Flaw(heard, 2, _rate);
+            var useEngine = engineFlaw == null;
+            var mixFlaw = FilmMaster.Flaw(mixed, 2, _rate);
             Debug.Log($"[DemoCapture] Sound: {_kept} frames kept, {_played} one-shots mixed. Engine recording {heard.Length / 2} samples " +
-                      $"(peak {heardPeak:F4}), frame-locked mix {mixed.Length / 2} samples (peak {Loudness.Peak(mixed):F4}), expected {expected / 2}.");
+                      $"(peak {heardPeak:F4}, true peak {FilmMaster.TruePeak(heard, 2):F4}), frame-locked mix {mixed.Length / 2} samples " +
+                      $"(peak {Loudness.Peak(mixed):F4}), expected {expected / 2}.");
+            if (engine && !useEngine) Debug.LogWarning($"[DemoCapture] Sound: the engine's recording is refused ({engineFlaw}); using the frame-locked mix.");
+            if (mixFlaw != null) Debug.LogWarning($"[DemoCapture] Sound: the frame-locked mix has a flaw too ({mixFlaw}).");
             var raw = useEngine ? heard : mixed;
             if (raw.Length != expected)
             {
@@ -163,7 +175,10 @@ namespace Worldsmith.Tests
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllBytes(path, Wav.Pcm16(mastered, 2, _rate));
             Debug.Log($"[DemoCapture] Sound: wrote {path} from the {(useEngine ? "engine's recording" : "frame-locked mix")}, " +
-                      $"{expected / 2 / (float)_rate:F2} s, {before:F1} LUFS mastered to {after:F1} LUFS, peak {Loudness.Peak(mastered):F3}.");
+                      $"{expected / 2 / (float)_rate:F2} s, {before:F1} LUFS mastered to {after:F1} LUFS, peak {Loudness.Peak(mastered):F3}, " +
+                      $"true peak {20f * Mathf.Log10(Mathf.Max(1e-6f, FilmMaster.TruePeak(mastered, 2))):F2} dBTP.");
+            var left = FilmMaster.Flaw(mastered, 2, _rate);
+            if (left != null) Debug.LogWarning($"[DemoCapture] Sound: the mastered soundtrack still has a flaw ({left}).");
             return path;
         }
 

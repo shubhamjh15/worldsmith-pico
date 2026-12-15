@@ -139,6 +139,114 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TruePeakFindsPeaksBetweenSamples()
+        {
+            // A quarter-rate sine an eighth of a cycle off: every sample is at 0.707 of the wave's real peak.
+            var frames = Rate;
+            var s = new float[frames * 2];
+            for (var i = 0; i < frames; i++)
+            {
+                // Faded in and out over 10 ms, so the edges don't ring (a wave that starts at full tilt really does overshoot).
+                var fade = Math.Min(1.0, Math.Min(i, frames - 1 - i) / (0.01 * Rate));
+                s[i * 2] = s[i * 2 + 1] = (float)(0.9 * fade * Math.Sin(Math.PI * i / 2 + Math.PI / 4));
+            }
+            Assert.AreEqual(0.9 * Math.Sqrt(0.5), Loudness.Peak(s), 1e-3, "the samples miss the crests");
+            Assert.AreEqual(0.9, FilmMaster.TruePeak(s, 2), 0.01, "the true peak finds them");
+            Assert.AreEqual(0.5, FilmMaster.TruePeak(Sine(440, 0.5f, 1, 2), 2), 0.005, "a slow sine's peak is on its samples");
+        }
+
+        [Test]
+        public void MasteringHoldsTheTruePeakUnderTheCeiling()
+        {
+            // Loud, bright bursts (near the top of the band, where peaks fall between samples) over a quiet bed.
+            var rng = new Random(11);
+            var frames = Rate * 12;
+            var s = new float[frames * 2];
+            for (var i = 0; i < frames; i++)
+            {
+                var bed = (float)(rng.NextDouble() * 2 - 1) * 0.02f;
+                var t = i % (Rate * 2);
+                var burst = t < Rate / 4 ? (float)(0.7 * Math.Sin(2 * Math.PI * 11025 * t / Rate + 0.7)) : 0f;
+                s[i * 2] = bed + burst;
+                s[i * 2 + 1] = bed - burst;
+            }
+            var mastered = FilmMaster.Master(s, 2, Rate, out _, target: -10.0);
+            Assert.LessOrEqual(FilmMaster.TruePeak(mastered, 2), FilmMaster.Ceiling + 2e-3f);
+            Assert.AreEqual(-1.5, 20 * Math.Log10(FilmMaster.Ceiling), 0.01);
+        }
+
+        [Test]
+        public void MasteringRemovesDcAndBrokenSamples()
+        {
+            var s = Sine(220, 0.1f, 4, 2);
+            for (var i = 0; i < s.Length; i++) s[i] += 0.2f;
+            s[1000] = float.NaN;
+            s[2001] = float.PositiveInfinity;
+            var mastered = FilmMaster.Master(s, 2, Rate, out var lufs);
+            Assert.IsFalse(mastered.Any(v => float.IsNaN(v) || float.IsInfinity(v)));
+            Assert.AreEqual(FilmMaster.TargetLufs, lufs, 0.5);
+            // After the blocker settles, the offset is gone.
+            double mean = 0;
+            var from = mastered.Length / 2;
+            for (var i = from; i < mastered.Length; i++) mean += mastered[i];
+            mean /= mastered.Length - from;
+            Assert.AreEqual(0.0, mean, 0.002);
+        }
+
+        private static float[] Noise(double seconds, float amplitude, int seed)
+        {
+            var rng = new Random(seed);
+            var s = new float[(int)(seconds * Rate) * 2];
+            for (var i = 0; i < s.Length; i++) s[i] = (float)(rng.NextDouble() * 2 - 1) * amplitude;
+            return s;
+        }
+
+        [Test]
+        public void ASoundTakeHasNoFlaw()
+        {
+            Assert.IsNull(FilmMaster.Flaw(Noise(3, 0.3f, 1), 2, Rate));
+            Assert.IsNull(FilmMaster.Flaw(Sine(440, 0.9f, 2, 2), 2, Rate), "a loud clean tone is fine");
+            var lead = Noise(3, 0.2f, 2);
+            Array.Clear(lead, 0, Rate); // half a second of silence before the take starts sounding
+            Assert.IsNull(FilmMaster.Flaw(lead, 2, Rate));
+        }
+
+        [Test]
+        public void APinnedTakeIsRefused()
+        {
+            // What the engine handed over at the chronicle cut: half a second stuck at one value in both channels.
+            var s = Noise(3, 0.05f, 3);
+            for (var i = Rate * 2; i < Rate * 2 + Rate / 2; i++) s[i] = -0.6f;
+            var flaw = FilmMaster.Flaw(s, 2, Rate);
+            Assert.IsNotNull(flaw);
+            Assert.IsTrue(flaw.Contains("stuck") || flaw.Contains("DC"), flaw);
+        }
+
+        [Test]
+        public void ClippingDropoutsOffsetsAndNonNumbersAreRefused()
+        {
+            var clip = Noise(2, 0.1f, 4);
+            clip[Rate] = 1f;
+            StringAssert.Contains("full-scale", FilmMaster.Flaw(clip, 2, Rate));
+
+            var hot = Noise(2, 0.1f, 5);
+            for (var i = 0; i < 200; i++) hot[Rate + i * 2] = (i % 2 == 0 ? 0.985f : -0.99f);
+            StringAssert.Contains("clipping", FilmMaster.Flaw(hot, 2, Rate));
+
+            var gap = Noise(2, 0.1f, 6);
+            Array.Clear(gap, Rate / 2, Rate / 2); // a quarter of a second of nothing, mid-take
+            StringAssert.Contains("dropout", FilmMaster.Flaw(gap, 2, Rate));
+
+            var offset = Noise(2, 0.02f, 7);
+            for (var i = Rate; i < Rate + 4000; i++) offset[i] += 0.3f;
+            StringAssert.Contains("DC", FilmMaster.Flaw(offset, 2, Rate));
+
+            var nan = Noise(1, 0.1f, 8);
+            nan[77] = float.NaN;
+            StringAssert.Contains("non-finite", FilmMaster.Flaw(nan, 2, Rate));
+        }
+
+        [Test]
         public void WavHeaderDescribes16BitPcm()
         {
             var bytes = Wav.Pcm16(new[] { 0f, 1f, -1f, 2f }, 2, 44100);

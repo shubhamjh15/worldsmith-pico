@@ -690,6 +690,34 @@ namespace Worldsmith.App
         }
 
         /// <summary>
+        /// While the whisper cards are up and none is picked yet, no villager's speech slip shows: a slip hanging
+        /// among the cards is half-hidden words beside readable ones, and the cards are what the player reads then.
+        /// A slip that goes up meanwhile is taken down at once; the villager's answer comes after the pick.
+        /// </summary>
+        private void HushWhileWhispering()
+        {
+            if (_whisperFor == null || book == null || !book.HasWhisperFan) return;
+            var live = VillagerView.Live;
+            for (var i = live.Count - 1; i >= 0; i--)
+            {
+                var v = live[i];
+                if (v != null && v.Speaking) HushVillager(v);
+            }
+        }
+
+        // VillagerView takes its own slip down when a newer speaker starts (HideSpeech); found by name, public or
+        // not, so this keeps working whichever way that method is declared.
+        private static readonly System.Reflection.MethodInfo HideSpeech = typeof(VillagerView).GetMethod("HideSpeech",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+            null, System.Type.EmptyTypes, null);
+
+        /// <summary>Takes a villager's speech slip down now, as a newer speaker would (the filmed demo uses it too).</summary>
+        public static void HushVillager(VillagerView v)
+        {
+            if (v != null && HideSpeech != null) HideSpeech.Invoke(v, null);
+        }
+
+        /// <summary>
         /// The safety net for no hands and no controllers (NoInputFallback): only with a headset on, since the
         /// editor's mouse is input of its own. On a page of seed cards, a look that rests on one card fills a ring
         /// on it and picks it after 2 s; if the first page sees nothing at all for 25 s, the first Showcase world
@@ -763,5 +791,8 @@ namespace Worldsmith.App
             _coach?.Update(Time.deltaTime, Coach.Teachable(_coach.Step, Flow.State));
             if (_quill.TryTake(out var text) && Flow.State == ExperienceState.Open) Submit(text);
         }
+
+        // After every villager's own Update, so a slip put up this frame is down before it is drawn.
+        private void LateUpdate() => HushWhileWhispering();
     }
 }

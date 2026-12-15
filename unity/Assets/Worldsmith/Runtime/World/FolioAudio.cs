@@ -31,6 +31,16 @@ namespace Worldsmith.World
         [Tooltip("Ambience level while a world is alive (0 turns it off).")]
         [Range(0f, 0.5f)] public float ambience = 0.12f;
 
+        /// <summary>
+        /// One-shots (chimes, pops, folds, whispers) sit this far under where they were first set, and the beds a
+        /// little over (BedLift): 8 dB closer together, so a chime lifts out of the sea and the paper hush instead of
+        /// jumping 20 LU over it.
+        /// </summary>
+        public const float OneShotTrim = 0.5f;   // -6 dB
+        public const float BedLift = 1.26f;      // +2 dB
+        /// <summary>Beds lose everything under this (Hz): brown noise's sub-bass is rumble on headphones, not air.</summary>
+        public const float BedHighPass = 80f;
+
         /// <summary>A one-shot as it was played: its samples, where, how loud and how fast, and how it rolls off.</summary>
         public struct Heard
         {
@@ -98,6 +108,13 @@ namespace Worldsmith.World
             Make(PaperSound.Pop, 3);
             Make(PaperSound.Chime, 1);
             Make(PaperSound.Rain, 1);
+            // The rain is a bed: no rumble under it either.
+            var rainClip = _clips[PaperSound.Rain][0];
+            if (_samples.TryGetValue(rainClip, out var rainSamples))
+            {
+                HighPassLoop(rainSamples, PaperSynth.SampleRate, BedHighPass);
+                rainClip.SetData(rainSamples, 0);
+            }
 
             for (int i = 0; i < voices; i++) _pool.Add(NewSource($"Voice {i}"));
             _rainBed = NewBed("Rain", _clips[PaperSound.Rain][0], 1f);
@@ -214,7 +231,7 @@ namespace Worldsmith.World
 
             // The ambience breathes while a world is alive, fading slowly in and out; under the open atlas it is a
             // fainter paper hush, and it falls silent when the book is shut.
-            var level = alive ? volume * ambience : BookOpen ? volume * ambience * 0.5f : 0f;
+            var level = alive ? volume * ambience : BookOpen ? volume * ambience * 0.8f : 0f;
             FadeBed(_ambienceBed, level, dt * 0.08f);
 
             // The island's own life, only while it lives: the sea round a coast (wind over sand or ice), birds by day
@@ -269,7 +286,8 @@ namespace Worldsmith.World
         private static void FadeBed(Bed bed, float target, float step)
         {
             if (bed == null || bed.Source == null) return;
-            bed.Level = Mathf.MoveTowards(bed.Level, target, step);
+            target *= BedLift;
+            bed.Level = Mathf.MoveTowards(bed.Level, target, step * BedLift);
             bed.Source.volume = bed.Level;
             if (bed.Level > 0f && !bed.Source.isPlaying) bed.Source.Play();
             else if (bed.Level <= 0f && target <= 0f && bed.Source.isPlaying) bed.Source.Stop();
@@ -283,8 +301,8 @@ namespace Worldsmith.World
             source.transform.position = at;
             source.pitch = pitch;
             var clip = takes[Random.Range(0, takes.Length)];
-            source.PlayOneShot(clip, gain * volume);
-            Announce(source, clip, gain * volume, pitch);
+            source.PlayOneShot(clip, gain * volume * OneShotTrim);
+            Announce(source, clip, gain * volume * OneShotTrim, pitch);
         }
 
         private void PlayClip(AudioClip[] takes, Vector3 at, float gain, float pitch)
@@ -295,8 +313,8 @@ namespace Worldsmith.World
             source.transform.position = at;
             source.pitch = pitch;
             var clip = takes[Random.Range(0, takes.Length)];
-            source.PlayOneShot(clip, gain * volume);
-            Announce(source, clip, gain * volume, pitch);
+            source.PlayOneShot(clip, gain * volume * OneShotTrim);
+            Announce(source, clip, gain * volume * OneShotTrim, pitch);
         }
 
         private void Announce(AudioSource source, AudioClip clip, float gain, float pitch)
@@ -419,8 +437,9 @@ namespace Worldsmith.World
         }
 
         /// <summary>
-        /// Eight seconds of quiet room air with a paper hush: low-passed brown noise under a slow swell.
-        /// The end is crossfaded into the start, and the swell has whole cycles, so the loop has no seam.
+        /// Eight seconds of quiet room air with a paper hush: brown noise kept between 80 and 900 Hz (no sub-bass
+        /// rumble) under a slow swell. The end is crossfaded into the start, and the swell has whole cycles, so the
+        /// loop has no seam.
         /// </summary>
         private static float[] AmbienceSamples()
         {
@@ -454,6 +473,7 @@ namespace Worldsmith.World
                 var swell = 0.8f + 0.12f * Mathf.Sin(phase * 2f) + 0.08f * Mathf.Sin(phase * 3f + 1.3f);
                 s[i] = v * swell;
             }
+            HighPassLoop(s, rate, BedHighPass);
             Normalize(s, 0.5f);
             return s;
         }
@@ -537,7 +557,7 @@ namespace Worldsmith.World
         /// <summary>
         /// Sixteen seconds of shore: low-passed noise under slow swells, three waves washing in and drawing back
         /// (each with a brighter hiss as it breaks); or, without a sea, wind over sand or snow, a band of noise that
-        /// gusts more slowly. Whole cycles and a crossfaded end, so the loop has no seam.
+        /// gusts more slowly. Nothing under 80 Hz. Whole cycles and a crossfaded end, so the loop has no seam.
         /// </summary>
         private static float[] ShoreSamples(bool sea)
         {
@@ -585,6 +605,7 @@ namespace Worldsmith.World
                 }
                 s[i] = v;
             }
+            HighPassLoop(s, rate, BedHighPass);
             Normalize(s, 0.5f);
             return s;
         }
@@ -627,6 +648,30 @@ namespace Worldsmith.World
             var r = Mathf.Max(1, (int)(releaseSeconds * rate));
             for (var i = 0; i < s.Length && i < a; i++) s[i] *= (float)i / a;
             for (var i = 0; i < r && i < s.Length; i++) s[s.Length - 1 - i] *= (float)i / r;
+        }
+
+        /// <summary>
+        /// A looping bed's low end taken away, in place: two one-pole high-passes at the corner (12 dB an octave). Each
+        /// is run once round the loop to settle before the pass that is kept, so the filter's state at the loop point
+        /// is the one it would have coming round again, and the loop stays seamless.
+        /// </summary>
+        private static void HighPassLoop(float[] s, int rate, float corner)
+        {
+            if (s == null || s.Length < 2) return;
+            var a = Mathf.Exp(-2f * Mathf.PI * corner / rate);
+            for (var stage = 0; stage < 2; stage++)
+            {
+                float y = 0f, prev = s[s.Length - 1];
+                for (var i = 0; i < s.Length; i++) { y = a * (y + s[i] - prev); prev = s[i]; }
+                prev = s[s.Length - 1];
+                for (var i = 0; i < s.Length; i++)
+                {
+                    var x = s[i];
+                    y = a * (y + x - prev);
+                    prev = x;
+                    s[i] = y;
+                }
+            }
         }
 
         private static void Normalize(float[] s, float peak)
