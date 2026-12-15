@@ -430,16 +430,19 @@ namespace Worldsmith.World
         {
             var v = new List<Vector3>();
             var n = new List<Vector3>();
+            var uv = new List<Vector2>();
             var t = new List<int>();
             int count = ring.Count;
 
+            // uv.x is how far out from the centre toward the ring a point lies (0 at the centre, 1 on the ring and
+            // the walls), so Paper.shader's _Reveal can spread a sheet out from its middle like ink.
             for (var side = 0; side < 2; side++)
             {
                 var y = side == 0 ? y1 : y0;
                 var normal = side == 0 ? Vector3.up : Vector3.down;
                 var start = v.Count;
-                v.Add(new Vector3(centre.x, y, centre.y)); n.Add(normal);
-                for (var i = 0; i < count; i++) { v.Add(new Vector3(ring[i].x, y, ring[i].y)); n.Add(normal); }
+                v.Add(new Vector3(centre.x, y, centre.y)); n.Add(normal); uv.Add(Vector2.zero);
+                for (var i = 0; i < count; i++) { v.Add(new Vector3(ring[i].x, y, ring[i].y)); n.Add(normal); uv.Add(Vector2.right); }
                 for (var i = 0; i < count; i++)
                 {
                     int a = start + 1 + i, b = start + 1 + (i + 1) % count;
@@ -458,7 +461,7 @@ namespace Worldsmith.World
                 var start = v.Count;
                 v.Add(new Vector3(a.x, y1, a.y)); v.Add(new Vector3(b.x, y1, b.y));
                 v.Add(new Vector3(b.x, y0, b.y)); v.Add(new Vector3(a.x, y0, a.y));
-                for (var k = 0; k < 4; k++) n.Add(normal);
+                for (var k = 0; k < 4; k++) { n.Add(normal); uv.Add(Vector2.right); }
                 t.Add(start); t.Add(start + 1); t.Add(start + 2);
                 t.Add(start); t.Add(start + 2); t.Add(start + 3);
             }
@@ -466,6 +469,7 @@ namespace Worldsmith.World
             var mesh = new Mesh();
             mesh.SetVertices(v);
             mesh.SetNormals(n);
+            mesh.SetUVs(0, uv);
             mesh.SetTriangles(t, 0);
             mesh.RecalculateBounds();
             return mesh;

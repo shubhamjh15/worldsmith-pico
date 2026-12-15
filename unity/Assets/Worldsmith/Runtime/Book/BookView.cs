@@ -83,7 +83,9 @@ namespace Worldsmith.Book
         private Transform _shadow;
         private float _shadowOpenSet = -1f;
         private Color _inkTintSet;
-        private float _inkScaleSet = -1f, _inkLineScaleSet = -1f;
+        private float _inkScaleSet = -1f, _inkLineScaleSet = -1f, _inkRevealSet = -1f;
+        private float _thinkingInk;      // how far the ink had spread while thinking: creation carries on from there
+        private int _thinkingLetters;    // how much of the sentence was already written while thinking
         private IslandBuilder _island;
         private Transform _leafPivot;
         private float _turn = -1f;       // seconds into a page turn, or < 0 when no page is turning
@@ -108,6 +110,7 @@ namespace Worldsmith.Book
 
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int RevealId = Shader.PropertyToID("_Reveal");
 
         private Material Paper => paperMaterial != null ? paperMaterial : FolioMaterials.Paper;
 
@@ -388,6 +391,8 @@ namespace Worldsmith.Book
             _left.color = FolioPalette.Ink;
             _left.text = seed;
             _left.maxVisibleCharacters = 0;
+            _thinkingInk = 0f;
+            _thinkingLetters = 0;
             _leftFooter.text = "The ink is finding its shape…";
             _help.text = "";
             StopTurn();
@@ -400,7 +405,8 @@ namespace Worldsmith.Book
         public void ShowCreation(CreationSequence sequence, float t)
         {
             _isThinking = false;
-            _left.maxVisibleCharacters = sequence.LettersVisible(t);
+            // The sentence goes on from where the thinking left it, never typed twice.
+            _left.maxVisibleCharacters = Mathf.Max(_thinkingLetters, sequence.LettersVisible(t));
             if (!string.IsNullOrEmpty(_leftFooter.text)) _leftFooter.text = "";
             // The ink bleeds out to the island's own coast, then, as the sheets fold up and the island
             // lifts away, the wash dries back to a thin outline of that coast on the page beneath it.
@@ -409,7 +415,10 @@ namespace Worldsmith.Book
             var foldSpan = sequence.FoldUpEnd - sequence.InkBleedEnd;
             var dry = foldSpan > 1e-4f ? Mathf.Clamp01((t - sequence.InkBleedEnd) / foldSpan) : (t >= sequence.InkBleedEnd ? 1f : 0f);
             dry = CubicBezier.EaseInOut.Evaluate(dry);
-            _inkSize = sequence.InkBleed(t);
+            // The ink is already bleeding while the sentence is written, and never shrinks back from the
+            // wash that breathed on the page while the world was being thought up.
+            var bleed = sequence.InkBleed(t);
+            _inkSize = Mathf.Max(bleed, _thinkingInk);
             _inkFill = 1f - dry;
             _inkLine01 = dry;
         }
@@ -613,7 +622,9 @@ namespace Worldsmith.Book
                 // Ink spreads slowly and breathes while we wait, so the wait itself feels like the world forming.
                 var spread = 1f - Mathf.Exp(-_thinking * 0.35f);
                 SetInk(0.15f + 0.25f * spread + 0.03f * Mathf.Sin(_thinking * 3f));
-                _left.maxVisibleCharacters = Mathf.Min(_left.text.Length, (int)(_thinking / Motion.LetterStagger));
+                _thinkingInk = Mathf.Max(_thinkingInk, _inkSize);
+                _thinkingLetters = Mathf.Min(_left.text.Length, (int)(_thinking / Motion.LetterStagger));
+                _left.maxVisibleCharacters = _thinkingLetters;
             }
 
             // The contact shadow stays just under the book's lowest sheet: the open cover lies beneath the pages.
@@ -687,10 +698,10 @@ namespace Worldsmith.Book
 
         private float IslandSize => Island != null ? Island.islandSize : pageWidth * 0.89f;
 
-        /// <summary>The ink's colour for a world's first wash: mostly ink, with the world's colour in it.</summary>
+        /// <summary>The ink's colour for a world: near-black ink with only a breath of the world's colour in it.</summary>
         private static Color InkTint(Color wash)
         {
-            var c = Color.Lerp(wash, FolioPalette.Ink, 0.6f);
+            var c = Color.Lerp(FolioPalette.Ink, wash, 0.08f);
             c.a = 1f;
             return c;
         }
@@ -728,18 +739,24 @@ namespace Worldsmith.Book
                 _inkMeshKeyed = false;
             }
 
-            // The wash grows from nothing to the full coast.
-            var scale = size * Mathf.Clamp01(_inkSize);
-            var fillAlpha = 0.7f * Mathf.Clamp01(_inkFill);
-            var fillOn = scale > 0.0005f && fillAlpha > 0.003f;
+            // The ink lies at the full coast and spreads over it from the middle with a ragged, wet front
+            // (Paper.shader's _Reveal), rather than scaling up as a clean shape.
+            var reveal = Mathf.Clamp01(_inkSize);
+            var fillAlpha = 0.9f * Mathf.Clamp01(_inkFill);
+            var fillOn = reveal > 0.002f && fillAlpha > 0.003f;
             if (_ink.gameObject.activeSelf != fillOn) _ink.gameObject.SetActive(fillOn);
-            if (fillOn && Mathf.Abs(scale - _inkScaleSet) > 1e-5f)
+            if (fillOn && Mathf.Abs(size - _inkScaleSet) > 1e-5f)
             {
-                _inkScaleSet = scale;
-                _ink.localScale = new Vector3(scale, 0.0003f, scale);
+                _inkScaleSet = size;
+                _ink.localScale = new Vector3(size, 0.0003f, size);
+            }
+            if (fillOn && Mathf.Abs(reveal - _inkRevealSet) > 1e-4f)
+            {
+                _inkRevealSet = reveal;
+                Reveal(_inkRenderer, reveal >= 0.999f ? 1f : reveal);
             }
 
-            var lineAlpha = 0.7f * Mathf.Clamp01(_inkLine01);
+            var lineAlpha = 0.85f * Mathf.Clamp01(_inkLine01);
             var lineOn = _inkKeyed && lineAlpha > 0.003f;
             if (_inkLine.gameObject.activeSelf != lineOn) _inkLine.gameObject.SetActive(lineOn);
             if (lineOn && Mathf.Abs(size - _inkLineScaleSet) > 1e-5f)
@@ -824,6 +841,15 @@ namespace Worldsmith.Book
             t.overflowMode = TextOverflowModes.Ellipsis;
             t.Voice();
             return t;
+        }
+
+        private static void Reveal(Renderer r, float reveal)
+        {
+            if (r == null) return;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(_block);
+            _block.SetFloat(RevealId, reveal);
+            r.SetPropertyBlock(_block);
         }
 
         private static void Tint(Renderer r, Color c)
