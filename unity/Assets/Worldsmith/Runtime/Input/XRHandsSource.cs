@@ -8,15 +8,15 @@ using Worldsmith.Core.Interaction;
 namespace Worldsmith.Input
 {
     /// <summary>
-    /// Real hands through Unity XR Hands, which the PICO OpenXR provider feeds on device and the
-    /// emulator feeds with simulated hands. Detects pinch (with hysteresis so it never chatters),
+    /// Real hands through Unity XR Hands. Under PICO's own loader (PXR_Loader, not OpenXR) the SDK registers
+    /// and starts a "PICO Hands" XRHandSubsystem; the emulator feeds it with simulated hands. Detects pinch (with hysteresis so it never chatters),
     /// pinch-hold, an open palm held over the island, a two-hand stretch and a flat swipe across the book.
     /// Pointing uses a ray from the eyes through the index fingertip of the hand that pinched or moved
     /// last (either hand, so left-handed players point with their left), which reads naturally on a table.
     /// </summary>
     public sealed class XRHandsSource : MonoBehaviour, IHandSource
     {
-        [Tooltip("XR Origin; hand poses are relative to it.")]
+        [Tooltip("Tracking space the joint poses are reported in: the XR Origin's Camera Offset (the camera's parent), not the XR Origin root. Uses the main camera's parent when empty.")]
         public Transform origin;
         public Transform head;
         public float pinchOn = 0.02f;
@@ -97,6 +97,9 @@ namespace Worldsmith.Input
                 if (_hands == null) return;
             }
             if (head == null && Camera.main != null) head = Camera.main.transform;
+            // Joint poses are in tracking space, like the head's: the Camera Offset, which carries the floor
+            // offset when the runtime falls back from floor to device tracking.
+            if (origin == null && head != null) origin = head.parent;
 
             Read(_hands.leftHand, _left);
             Read(_hands.rightHand, _right);

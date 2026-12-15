@@ -18,7 +18,7 @@ namespace Worldsmith.App
     /// </summary>
     public sealed class WorldsmithBootstrap : MonoBehaviour
     {
-        [Tooltip("XR Origin from the PICO setup. Hand poses are relative to it.")]
+        [Tooltip("XR Origin from the PICO setup. Hand, eye and anchor poses are read relative to its Camera Offset (the camera's parent).")]
         public Transform xrOrigin;
         [Tooltip("Optional. Loaded from Resources/RelaySettings when empty.")]
         public RelaySettings relaySettings;
@@ -171,12 +171,17 @@ namespace Worldsmith.App
             // Everything is paper: one Folio material, tinted per object.
             if (paperMaterial == null) paperMaterial = FolioMaterials.Paper;
 
+            // Tracking space: hand joints, eye gaze and scene anchors are all reported relative to the camera's
+            // parent (the XR Origin's Camera Offset, which carries the floor offset), not the XR Origin root.
+            var xrCamera = xrOrigin != null ? xrOrigin.GetComponentInChildren<Camera>(true) : Camera.main;
+            var trackingSpace = xrCamera != null && xrCamera.transform.parent != null ? xrCamera.transform.parent : xrOrigin;
+
             // Hands first, so GestureInput finds them when it is enabled.
             var hands = new GameObject("Hands");
             hands.transform.SetParent(transform, false);
 #if WS_XR_HANDS
             var xr = hands.AddComponent<XRHandsSource>();
-            xr.origin = xrOrigin;
+            xr.origin = trackingSpace;
 #endif
 #if !UNITY_ANDROID || UNITY_EDITOR
             // The mouse stands in for hands only off the headset; on the headset hands or controllers do.
@@ -211,7 +216,6 @@ namespace Worldsmith.App
             var roomSense = roomGo.AddComponent<RoomSense>();
             _room = roomSense;
             roomSense.roomSpace = xrOrigin;
-            var xrCamera = xrOrigin != null ? xrOrigin.GetComponentInChildren<Camera>(true) : Camera.main;
             roomSense.trackingSpace = xrCamera != null ? xrCamera.transform.parent : null;
             var expansionView = roomGo.AddComponent<ExpansionView>();
             expansionView.room = roomSense;
