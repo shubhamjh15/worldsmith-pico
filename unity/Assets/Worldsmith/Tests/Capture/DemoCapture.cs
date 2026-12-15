@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using NUnit.Framework;
@@ -112,7 +113,24 @@ namespace Worldsmith.Tests
             var heroYaw = 0f;
             foreach (var v in director.Villagers)
                 if (v != null && ClearYaw(v.transform, GazeDistance, GazeHeight, out heroYaw)) { hero = v; break; }
-            if (hero == null && director.Villagers.Count > 0) hero = director.Villagers[0];
+            if (hero == null)
+            {
+                // Nobody has a clear side: take the villager farthest from any building.
+                var best = -1f;
+                foreach (var v in director.Villagers)
+                {
+                    if (v == null) continue;
+                    var near = float.MaxValue;
+                    foreach (var b in BuildingBoxes()) near = Mathf.Min(near, Mathf.Sqrt(b.SqrDistance(Head(v.transform))));
+                    if (near > best) { best = near; hero = v; }
+                }
+            }
+            if (hero != null)
+            {
+                var near = float.MaxValue;
+                foreach (var b in BuildingBoxes()) near = Mathf.Min(near, Mathf.Sqrt(b.SqrDistance(Head(hero.transform))));
+                Debug.Log($"[DemoCapture] Nearest building to {hero.name}'s head: {near:F3} m.");
+            }
             Debug.Log($"[DemoCapture] Following {(hero != null ? hero.name : "nobody")} from yaw {heroYaw:F0}.");
 
             if (hero != null)
@@ -330,30 +348,46 @@ namespace Worldsmith.Tests
         }
 
         /// <summary>
-        /// Whether the camera sees the target from here: no roof, wall or tree of the island stands in the
-        /// line of sight. Judged by what is drawn, not by colliders, since a villager indoors has a house
-        /// around them whatever the hit boxes say.
+        /// Whether the camera sees the target from here: no building of the island stands in the line of
+        /// sight, and the target isn't indoors. Judged per building, by its pinch collider's box (or a
+        /// small box at its cell when it has none), since the paper pieces may be drawn in shared batches
+        /// whose bounds say nothing about where one house is.
         /// </summary>
         private bool Clear(Vector3 from, Vector3 to, Transform target)
         {
             var d = to - from;
             var ray = new Ray(from, d.normalized);
-            var feet = target.position - _anchor.up * 0.001f;
-            var root = _app.director.island != null ? _app.director.island.transform : null; // villagers live under it too
-            if (root == null) return true;
-            foreach (var r in root.GetComponentsInChildren<Renderer>())
+            foreach (var b in BuildingBoxes())
             {
-                if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
-                if (r.transform == target || r.transform.IsChildOf(target)) continue;
-                if (r.GetComponent<TMPro.TMP_Text>() != null) continue; // captions and cards
-                var b = r.bounds;
-                // The island, the book and the table are wider than anything that can stand in the way.
-                if (b.size.x > 0.2f || b.size.z > 0.2f) continue;
-                if (b.Contains(to)) return false; // indoors: a house drawn around their head
-                if (b.Contains(feet)) continue;   // a path stone or a dock plank under their feet
-                if (b.IntersectRay(ray, out var at) && at < d.magnitude - 0.005f) return false;
+                var box = b;
+                box.Expand(0.012f); // a margin, so a villager pressed against a wall counts as hidden
+                if (box.Contains(to)) return false; // indoors, or in the doorway
+                if (box.IntersectRay(ray, out var at) && at < d.magnitude) return false;
             }
             return true;
+        }
+
+        private List<Bounds> _buildingBoxes;
+
+        private List<Bounds> BuildingBoxes()
+        {
+            if (_buildingBoxes != null) return _buildingBoxes;
+            _buildingBoxes = new List<Bounds>();
+            var director = _app.director;
+            var world = director.CurrentWorld;
+            if (world?.structures == null || director.island == null) return _buildingBoxes;
+            foreach (var st in world.structures)
+            {
+                var t = director.island.FindStructure(st.id);
+                if (t == null) continue;
+                var col = t.GetComponentInChildren<Collider>();
+                var b = col != null && col.enabled ? col.bounds : new Bounds(t.position + _anchor.up * 0.04f, new Vector3(0.06f, 0.08f, 0.06f));
+                foreach (var r in t.GetComponentsInChildren<Renderer>())
+                    if (r.enabled && r.bounds.size.x < 0.2f && r.bounds.size.z < 0.2f) b.Encapsulate(r.bounds);
+                _buildingBoxes.Add(b);
+            }
+            Debug.Log($"[DemoCapture] {_buildingBoxes.Count} buildings to keep out of the gaze shot.");
+            return _buildingBoxes;
         }
 
         /// <summary>A wide view that takes in the book and everything the village has built beside it.</summary>
