@@ -45,7 +45,7 @@
   <text class="t" x="246" y="292">Worldsmith.Core</text>
   <text class="b" x="246" y="316">paths, clock, memory</text>
   <text class="b" x="246" y="336">errands, goals, faith</text>
-  <text class="s" x="246" y="370">plain C#, 258 tests</text>
+  <text class="s" x="246" y="370">plain C#, 266 tests</text>
 
   <rect class="wash" x="445" y="265" width="165" height="125" rx="8"/>
   <text class="t" x="461" y="292">Offline village</text>
