@@ -343,15 +343,25 @@ namespace Worldsmith.Tests
             var ray = new Ray(_cam.transform.position, (aim - _cam.transform.position).normalized);
             if (!Hits(ray, target))
             {
-                // A building in the way: the same pinch from just in front of the target, the way a hand
-                // reaching past the roofs would send it.
-                var near = new Ray(aim - ray.direction * 0.025f, ray.direction);
-                if (Hits(near, target)) ray = near;
-                else if (!fromAbove) return;
-                else
+                // Something in the way: a hand reaches in past the roofs, so look for an angle from which the
+                // target is the first thing a pinch meets, steep angles first, starting from the camera's side.
+                var found = false;
+                var up = _anchor.up;
+                var side = Vector3.ProjectOnPlane(_cam.transform.position - aim, up);
+                if (side.sqrMagnitude < 1e-6f) side = _anchor.forward;
+                side.Normalize();
+                for (var tilt = 75f; tilt >= 25f && !found; tilt -= 25f)
+                    for (var yaw = 0f; yaw < 360f && !found; yaw += 30f)
+                    {
+                        var dir = Quaternion.AngleAxis(yaw, up) * side * Mathf.Cos(tilt * Mathf.Deg2Rad) + up * Mathf.Sin(tilt * Mathf.Deg2Rad);
+                        var reach = new Ray(aim + dir * 0.35f, -dir);
+                        if (Hits(reach, target)) { ray = reach; found = true; }
+                    }
+                if (!found)
                 {
+                    if (!fromAbove) return;
                     ray = new Ray(aim + _anchor.up * 0.3f, -_anchor.up);
-                    if (!Hits(ray, target)) Debug.LogWarning($"[DemoCapture] No clear pinch on {target.name}.");
+                    Debug.LogWarning($"[DemoCapture] No clear pinch on {target.name}.");
                 }
             }
             _app.gestures.Inject(new RawGesture { Gesture = Gesture.PinchTap, Ray = ray });
@@ -368,8 +378,17 @@ namespace Worldsmith.Tests
         private static bool Hits(Ray ray, Transform target)
         {
             Physics.SyncTransforms(); // colliders that moved this frame, as the app's own casts see them
-            if (!Physics.Raycast(ray, out var hit, 3f, ~0, QueryTriggerInteraction.Collide)) return false;
-            return hit.collider.transform == target || hit.collider.transform.IsChildOf(target);
+            var hits = Physics.RaycastAll(ray, 3f, ~0, QueryTriggerInteraction.Collide);
+            Array.Sort(hits, (x, y) => x.distance.CompareTo(y.distance));
+            foreach (var hit in hits)
+            {
+                if (hit.collider.transform == target || hit.collider.transform.IsChildOf(target)) return true;
+                // The app looks through bare ground for a villager under the pinch, so ground doesn't block.
+                var t = hit.collider.GetComponentInParent<HandTargetable>();
+                if (t != null && t.kind == TargetKind.Ground) continue;
+                return false;
+            }
+            return false;
         }
 
         /// <summary>The bottom card of the whisper stack hung on the island (the first of the three).</summary>

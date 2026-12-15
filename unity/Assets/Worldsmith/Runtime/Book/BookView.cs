@@ -101,6 +101,8 @@ namespace Worldsmith.Book
         private float _noteShown;
         private float _noteApplied = -1f;
         private readonly List<CardView> _cards = new List<CardView>();
+        // When the cards on show put themselves away (a passing note); below zero, they wait for a pinch.
+        private float _cardsUntil = -1f;
         private List<ChroniclePage> _pages;
         private int _page;
 
@@ -546,10 +548,12 @@ namespace Worldsmith.Book
 
         // ---- cards --------------------------------------------------------------------------------
 
-        public void ShowCards(IList<string> texts, Transform anchor, Vector3 offset, bool stack)
+        /// <param name="linger">Seconds before a passing note folds itself away; 0 keeps the cards until they are pinched.</param>
+        public void ShowCards(IList<string> texts, Transform anchor, Vector3 offset, bool stack, float linger = 0f)
         {
             ClearCards();
             if (texts == null || anchor == null) return;
+            _cardsUntil = linger > 0f ? Time.time + linger : -1f;
             for (int i = 0; i < texts.Count; i++)
             {
                 var pos = stack
@@ -586,12 +590,14 @@ namespace Worldsmith.Book
         {
             foreach (var c in _cards) if (c != null) c.Dismiss();
             _cards.Clear();
+            _cardsUntil = -1f;
         }
 
         // ---- motion -------------------------------------------------------------------------------
 
         private void Update()
         {
+            if (_cardsUntil > 0f && Time.time >= _cardsUntil) ClearCards();
             float dt = Mathf.Min(Time.deltaTime, Motion.MaxDeltaTime);
             _open = Motion.Damp(_open, _openTarget, 7f, dt);
             // The cover swings from lying on the right page (closed) to lying flat on the left (open).

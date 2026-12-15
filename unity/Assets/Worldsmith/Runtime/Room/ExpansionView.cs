@@ -20,6 +20,8 @@ namespace Worldsmith.World
     {
         public RoomSense room;
         public Material paperMaterial;
+        [Tooltip("The island the village lives on; crossings from the home table set off from its shore.")]
+        public IslandBuilder island;
         [Tooltip("Seconds a crossing takes to finish drawing once the build starts.")]
         public float buildSeconds = 6f;
 
@@ -165,6 +167,26 @@ namespace Worldsmith.World
             if (to.Kind == SurfaceKind.Floor) tb = fa + (fa - fc).normalized * 0.06f; // land just beyond the table edge
             a = room.ToWorld(new Vec3(fa.x, from.Top, fa.y));
             b = room.ToWorld(new Vec3(tb.x, to.Top, tb.y));
+            if (from == room.Map.Home) a = Shore(b, a);
+        }
+
+        /// <summary>
+        /// Where a crossing leaves the island: the edge of its top nearest the far end. The village lives on
+        /// the island, not on the bare table round it, so a bridge that started at the table's far edge would
+        /// read as someone else's; this one runs from their own ground, over the table, to the new one.
+        /// </summary>
+        private Vector3 Shore(Vector3 towards, Vector3 otherwise)
+        {
+            if (island == null || !island.isActiveAndEnabled) return otherwise;
+            var t = island.transform;
+            var local = t.InverseTransformPoint(towards);
+            var half = island.islandSize * 0.44f; // inside the wobbly coast, so the span sits on paper
+            var flat = new Vector2(local.x, local.z);
+            if (flat.sqrMagnitude < 1e-6f) return otherwise;
+            // The point where the line from the centre to the far end leaves the island's square.
+            var edge = flat * (half / Mathf.Max(Mathf.Abs(flat.x), Mathf.Abs(flat.y)));
+            if (edge.sqrMagnitude >= flat.sqrMagnitude) return otherwise; // the far end is on the island itself
+            return t.TransformPoint(new Vector3(edge.x, island.TopY, edge.y));
         }
 
         private Transform MakeSpan(LinkKind link, Vector3 a, Vector3 b, Transform parent)

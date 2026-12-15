@@ -246,6 +246,8 @@ namespace Worldsmith.App
             SaveLearned();
         }
 
+        private const float InspectSeconds = 7f;
+
         private void OnLivingIntent(PlayerIntent intent)
         {
             var day = director.Simulation != null ? director.Simulation.Day : 1;
@@ -297,7 +299,8 @@ namespace Worldsmith.App
                     if (anchor != null && text != null)
                     {
                         _whisperFor = null;
-                        book.ShowCards(new[] { text }, anchor, new Vector3(0f, director.island.CellSize * 3f, 0f), stack: true);
+                        // A building's note is a glance, not a question: it folds away by itself so it never hangs over the village.
+                        book.ShowCards(new[] { text }, anchor, new Vector3(0f, director.island.CellSize * 3f, 0f), stack: true, linger: InspectSeconds);
                     }
                     break;
                 }

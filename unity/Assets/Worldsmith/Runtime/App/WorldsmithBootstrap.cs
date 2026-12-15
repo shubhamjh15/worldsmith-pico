@@ -216,6 +216,7 @@ namespace Worldsmith.App
             var expansionView = roomGo.AddComponent<ExpansionView>();
             expansionView.room = roomSense;
             expansionView.paperMaterial = paperMaterial;
+            expansionView.island = island;
             director.room = roomSense;
             director.expansion = expansionView;
 
