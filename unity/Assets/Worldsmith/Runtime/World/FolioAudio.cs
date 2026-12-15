@@ -11,8 +11,10 @@ namespace Worldsmith.World
     /// standing and the closing chime land on the same frames in every take. Each pop comes from the
     /// building it belongs to, so in the headset you hear the village unfold around the book.
     /// A few sounds PaperSynth doesn't make are synthesised here the same way: a page turning (PageTurn),
-    /// a soft wooden tick for hover and presses (Tick), and a quiet paper-and-air ambience that breathes
-    /// under a living world and falls silent when the page is blank.
+    /// a soft wooden tick for hover and presses (Tick), a breathy whisper (Whisper), and a quiet
+    /// paper-and-air ambience that breathes under a living world and falls silent when the page is blank.
+    /// With the comfort setting on, the creation moment plays in about a second, so its many building pops
+    /// are left out and only the folds and the closing chime sound.
     /// </summary>
     public sealed class FolioAudio : MonoBehaviour
     {
@@ -30,6 +32,7 @@ namespace Worldsmith.World
         private AudioSource _ambience;
         private AudioClip[] _pageTurn;
         private AudioClip[] _tick;
+        private AudioClip[] _whisper;
         private float _rainUntil;
         private CreationSequence _seq;
         private float _lastT = -1f;
@@ -52,6 +55,7 @@ namespace Worldsmith.World
 
             _pageTurn = new[] { Clip("Page turn 1", PageTurnSamples(1)), Clip("Page turn 2", PageTurnSamples(2)) };
             _tick = new[] { Clip("Tick 1", TickSamples(1)), Clip("Tick 2", TickSamples(2)) };
+            _whisper = new[] { Clip("Whisper 1", WhisperSamples(1)), Clip("Whisper 2", WhisperSamples(2)) };
             _ambience = NewSource("Ambience");
             _ambience.clip = Clip("Ambience", AmbienceSamples());
             _ambience.loop = true;
@@ -87,12 +91,14 @@ namespace Worldsmith.World
                 case CueKind.Fold: PlayAt(PaperSound.Fold, centre, 0.8f, 0.9f + 0.1f * cue.Index); break;
                 case CueKind.Pop:
                 {
+                    if (Comfort.Enabled) break; // a second of creation would be a burst of pops
                     var at = island != null ? island.FindStructure(cue.StructureId) : null;
                     PlayAt(PaperSound.Pop, at != null ? at.position : centre, 0.9f, 0.9f + 0.04f * (cue.Index % 6));
                     break;
                 }
                 case CueKind.Stand:
                 {
+                    if (Comfort.Enabled) break;
                     var views = director != null ? director.Villagers : null;
                     var view = views != null && cue.Index < views.Count ? views[cue.Index] : null;
                     PlayAt(PaperSound.Pop, view != null ? view.transform.position : centre, 0.45f, 1.6f + 0.05f * (cue.Index % 4));
@@ -121,6 +127,28 @@ namespace Worldsmith.World
 
         /// <summary>A soft wooden tick, for a hover arriving on something (quiet) or a pinch landing (gain about 0.6).</summary>
         public void Tick(Vector3 at, float gain = 0.35f) => PlayClip(_tick, at, gain, Random.Range(0.96f, 1.08f));
+
+        /// <summary>A villager noticed the giant: a small, high, soft chime from where they stand.</summary>
+        public void Notice(Vector3 at) => PlayAt(PaperSound.Chime, at, 0.28f, Random.Range(1.85f, 2f));
+
+        /// <summary>A long look became a stare the village will remember: the chime, a little lower and fuller.</summary>
+        public void Stare(Vector3 at) => PlayAt(PaperSound.Chime, at, 0.4f, 1.5f);
+
+        /// <summary>A breathy whisper, for a pinch on a villager as the whisper cards open.</summary>
+        public void Whisper(Vector3 at) => PlayClip(_whisper, at, 0.55f, Random.Range(0.95f, 1.08f));
+
+        /// <summary>A picked whisper card reaching the villager: a soft, high paper puff.</summary>
+        public void Puff(Vector3 at) => PlayAt(PaperSound.Pop, at, 0.5f, Random.Range(1.45f, 1.6f));
+
+        /// <summary>A gift set down: a paper fold, then a quiet chime as it lands.</summary>
+        public void Gift(Vector3 at)
+        {
+            PlayAt(PaperSound.Fold, at, 0.55f, 1.25f);
+            PlayAt(PaperSound.Chime, at, 0.22f, 1.26f);
+        }
+
+        /// <summary>The pointer arriving on something it can act on: the tick, very quiet.</summary>
+        public void Hover(Vector3 at) => PlayClip(_tick, at, 0.16f, Random.Range(1.1f, 1.2f));
 
         private void Update()
         {
@@ -222,6 +250,36 @@ namespace Worldsmith.World
             }
             Fade(s, rate, 0.0005f, 0.01f);
             Normalize(s, 0.5f);
+            return s;
+        }
+
+        /// <summary>
+        /// A whisper, 0.4 s: noise band-passed around 2 to 5 kHz (breath, no voice) under two soft swells,
+        /// like a short word said under the breath.
+        /// </summary>
+        private static float[] WhisperSamples(int seed)
+        {
+            var rate = PaperSynth.SampleRate;
+            var n = (int)(0.4f * rate);
+            var s = new float[n];
+            var rng = new System.Random(seed * 3571 + 11);
+            float hpState = 0f, hpPrev = 0f, lp = 0f;
+            var hpA = Mathf.Exp(-2f * Mathf.PI * 1900f / rate);
+            var lpA = 1f - Mathf.Exp(-2f * Mathf.PI * (4600f + 300f * seed) / rate);
+            for (var i = 0; i < n; i++)
+            {
+                var t = (float)i / n;
+                var white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                hpState = hpA * (hpState + white - hpPrev);
+                hpPrev = white;
+                lp += lpA * (hpState - lp);
+                // Two syllables: a longer one, then a shorter, quieter one.
+                var a = Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / 0.55f));
+                var b = t > 0.5f ? 0.6f * Mathf.Sin(Mathf.PI * Mathf.Clamp01((t - 0.5f) / 0.45f)) : 0f;
+                s[i] = lp * (a * a + b * b);
+            }
+            Fade(s, rate, 0.01f, 0.04f);
+            Normalize(s, 0.45f);
             return s;
         }
 
