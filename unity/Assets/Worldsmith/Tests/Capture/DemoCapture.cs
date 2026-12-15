@@ -329,16 +329,26 @@ namespace Worldsmith.Tests
             return false;
         }
 
-        private static bool Clear(Vector3 from, Vector3 to, Transform target)
+        /// <summary>
+        /// Whether the camera sees the target from here: no roof, wall or tree of the island stands in the
+        /// line of sight. Judged by what is drawn, not by colliders, since a villager indoors has a house
+        /// around them whatever the hit boxes say.
+        /// </summary>
+        private bool Clear(Vector3 from, Vector3 to, Transform target)
         {
             var d = to - from;
-            var hits = Physics.RaycastAll(from, d.normalized, d.magnitude, ~0, QueryTriggerInteraction.Ignore);
-            foreach (var hit in hits)
+            var ray = new Ray(from, d.normalized);
+            var feet = target.position - _anchor.up * 0.001f;
+            var root = _app.director.island != null ? _app.director.island.transform : null; // villagers live under it too
+            if (root == null) return true;
+            foreach (var r in root.GetComponentsInChildren<Renderer>())
             {
-                if (hit.collider.transform == target || hit.collider.transform.IsChildOf(target)) continue;
-                var t = hit.collider.GetComponentInParent<HandTargetable>();
-                if (t != null && t.kind == TargetKind.Ground) continue;
-                return false;
+                if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
+                if (r.transform == target || r.transform.IsChildOf(target)) continue;
+                if (r.GetComponent<TMPro.TMP_Text>() != null) continue; // captions and cards
+                var b = r.bounds;
+                if (b.Contains(feet) || b.Contains(to)) continue; // the ground under them, the island itself
+                if (b.IntersectRay(ray, out var at) && at < d.magnitude - 0.005f) return false;
             }
             return true;
         }
