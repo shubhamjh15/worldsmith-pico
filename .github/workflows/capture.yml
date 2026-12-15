@@ -88,12 +88,13 @@ jobs:
           command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; }
           n=$(ls capture/frames | wc -l)
           if [ "$n" -lt 300 ]; then echo "::error::Only $n frames were written"; exit 1; fi
-          # DemoCapture writes capture/audio.wav, frame-locked to the frames and mastered to about -16 LUFS. Audio
+          # DemoCapture writes capture/audio.wav, frame-locked to the frames, mastered to about -16 LUFS with a true-peak
+          # ceiling of -1.5 dBTP (256 kbps AAC keeps the encoder's overshoot inside the 0.5 dB left for it). Audio
           # is not disabled for this run (no -noaudio, and AudioManager's Disable Unity Audio is off); if the wav is
           # missing anyway, the same video settings still give a silent cut instead of no cut.
           sound=()
           if [ -s capture/audio.wav ]; then
-            sound=(-i capture/audio.wav -map 0:v:0 -map 1:a:0 -c:a aac -b:a 192k -ar 48000 -shortest)
+            sound=(-i capture/audio.wav -map 0:v:0 -map 1:a:0 -c:a aac -b:a 256k -ar 48000 -shortest)
             ffprobe -hide_banner -loglevel error -show_entries stream=sample_rate,channels:format=duration -of compact capture/audio.wav || true
           else
             echo "::warning::capture/audio.wav is missing; the videos will be silent"
@@ -108,6 +109,42 @@ jobs:
             ffmpeg -hide_banner -nostats -i capture/worldsmith-in-engine-1080p.mp4 -map 0:a:0 -af ebur128 -f null - 2>&1 | grep -E "^\s+I:" | tail -n 1 || true
           fi
           ls -la capture
+
+      - name: Check the soundtrack
+        # Fails the job (the artifacts above are still uploaded) when the sound has the faults round 4's film had: a true
+        # peak over -1 dBTP after encoding, or the waveform stuck, at full scale or at any loud level, for over 20 ms
+        # (a real sound never holds still that long; a broken engine take or a limiter pinning a block does).
+        run: |
+          fail=0
+          for f in capture/audio.wav capture/worldsmith-in-engine-1080p.mp4 capture/worldsmith-in-engine-vertical.mp4; do
+            [ -s "$f" ] || continue
+            ffprobe -hide_banner -loglevel error -select_streams a -show_entries stream=index -of csv=p=0 "$f" | grep -q . || continue
+            tp=$(ffmpeg -hide_banner -nostats -i "$f" -map 0:a:0 -af ebur128=peak=true -f null - 2>&1 | awk '/True peak:/{t=1} t && /Peak:/{print $2; exit}')
+            runs=$(ffmpeg -hide_banner -loglevel error -i "$f" -map 0:a:0 -ac 2 -ar 48000 -f f32le - | python3 -c '
+          import sys, array
+          d = array.array("f"); d.frombytes(sys.stdin.buffer.read())
+          rate = 48000
+          hot, hot_at, flat, flat_at = 0, 0.0, 0, 0.0
+          for c in (0, 1):
+              run = still = 0
+              prev = 0.0
+              for i in range(c, len(d), 2):
+                  x = d[i]
+                  run = run + 1 if abs(x) > 0.99 else 0
+                  if run > hot: hot, hot_at = run, (i // 2 - run + 1) / rate
+                  still = still + 1 if abs(x) > 0.1 and abs(x - prev) < 0.002 else 0
+                  if still > flat: flat, flat_at = still, (i // 2 - still + 1) / rate
+                  prev = x
+          print(f"{hot / rate * 1000:.1f} {hot_at:.2f} {flat / rate * 1000:.1f} {flat_at:.2f}")
+          ')
+            read -r hot hotat flat flatat <<< "$runs"
+            echo "$f: true peak ${tp:-?} dBTP; longest run above 0.99: ${hot:-?} ms at ${hotat:-?} s; longest stuck run: ${flat:-?} ms at ${flatat:-?} s"
+            if [ -z "$tp" ] || awk -v p="$tp" 'BEGIN{exit !(p > -1.0)}'; then echo "::error::$f: true peak ${tp:-unknown} dBTP is above -1 dBTP"; fail=1; fi
+            if [ -z "$hot" ] || awk -v r="$hot" 'BEGIN{exit !(r > 20)}'; then echo "::error::$f: the sound sits at full scale for ${hot:-?} ms from ${hotat:-?} s"; fail=1; fi
+            if [ -z "$flat" ] || awk -v r="$flat" 'BEGIN{exit !(r > 20)}'; then echo "::error::$f: the sound is stuck at one level for ${flat:-?} ms from ${flatat:-?} s"; fail=1; fi
+          done
+          grep -E "\[DemoCapture\] (Sound|Text)" capture/editor.log | tail -n 12 || true
+          exit $fail
 
       - uses: actions/upload-artifact@v4
         if: always()
