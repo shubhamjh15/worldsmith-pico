@@ -138,18 +138,39 @@ namespace Worldsmith.World
         /// <summary>How long the whole landmark takes to rise.</summary>
         public float RevealDuration => RevealPiece + RevealStagger * Mathf.Max(0, _rise.Count - 1);
 
+        // A pool of lantern light is a stack of see-through discs, each smaller than the one under it, whose opacities
+        // add up to a soft falloff (GlowPool): bright at the lantern, gone at the rim, never a flat patch of tan.
+        private const int PoolLayers = 6;
+        private const float PoolPeak = 0.62f;
+        private const float PoolLayerGap = 0.00012f;
+        private static readonly float[] PoolDiameters = new float[PoolLayers];
+        private static readonly float[] PoolAlphas = new float[PoolLayers];
+        private readonly List<float> _poolAlpha = new List<float>();
+
         /// <summary>A warm pool of lantern light on the ground around a lit building, shown only at night.</summary>
         public void AddLightPool(Vector3 local, float diameter)
         {
             var material = FolioMaterials.SeeThrough;
             if (material == null) return;
-            var pool = Piece("Light pool", PaperMeshes.Blot, transform, material, new Color(FolioPalette.Glow.r, FolioPalette.Glow.g, FolioPalette.Glow.b, 0f), false);
-            pool.localPosition = local + Vector3.up * 0.0005f;
-            pool.localScale = new Vector3(diameter, 0.0002f, diameter);
-            var r = pool.GetComponent<Renderer>();
-            SetGlow(r, 1.2f);
-            pool.gameObject.SetActive(false);
-            _pools.Add(r);
+            GlowPool.Layers(PoolLayers, PoolPeak, PoolDiameters, PoolAlphas);
+            var holder = new GameObject("Light pool").transform;
+            holder.SetParent(transform, false);
+            holder.localPosition = local + Vector3.up * 0.0005f;
+            for (var i = 0; i < PoolLayers; i++)
+            {
+                var layer = Piece("Light", PaperMeshes.Blot, holder, material, new Color(FolioPalette.Glow.r, FolioPalette.Glow.g, FolioPalette.Glow.b, 0f), false);
+                var d = diameter * PoolDiameters[i];
+                // Each smaller disc a hair above the one under it, turned a little so the blots' wobbles don't line up.
+                layer.localPosition = Vector3.up * (PoolLayerGap * i);
+                layer.localRotation = Quaternion.Euler(0f, 47f * i, 0f);
+                layer.localScale = new Vector3(d, 0.0002f, d);
+                var r = layer.GetComponent<Renderer>();
+                r.receiveShadows = false;
+                SetGlow(r, 1.2f);
+                layer.gameObject.SetActive(false);
+                _pools.Add(r);
+                _poolAlpha.Add(PoolAlphas[i]);
+            }
             _poolNight = -1f;
         }
 
@@ -750,11 +771,13 @@ namespace Worldsmith.World
                 _poolNight = night;
                 var on = night > 0.02f;
                 var c = FolioPalette.Glow;
-                c.a = 0.5f * night; // strong enough to read as warm light on the ground from across the table
-                foreach (var pool in _pools)
+                for (var i = 0; i < _pools.Count; i++)
                 {
+                    var pool = _pools[i];
                     if (pool == null) continue;
                     if (pool.gameObject.activeSelf != on) pool.gameObject.SetActive(on);
+                    // Each layer's share of the falloff, all of it at full night: warm at the lantern, gone at the rim.
+                    c.a = (i < _poolAlpha.Count ? _poolAlpha[i] : 0f) * night;
                     if (on) Tint(pool, c);
                 }
             }

@@ -48,6 +48,15 @@ namespace Worldsmith.World
         public VillageSimulation Simulation { get; private set; }
         /// <summary>What the village believes about the player. Reset with each new world.</summary>
         public Faith Faith { get; private set; } = new Faith();
+
+        /// <summary>A fresh faith for a new world, whose tenets the island raises shrines for.</summary>
+        private Faith NewFaith()
+        {
+            var faith = new Faith();
+            faith.TenetRaised += tenet => { if (island != null) island.RaiseShrine(tenet); };
+            return faith;
+        }
+
         /// <summary>The village's spread into the room, once the room is known.</summary>
         public ExpansionPlanner Expansion { get; private set; }
         /// <summary>The world being created or lived in, available from the first creation frame.</summary>
@@ -134,7 +143,7 @@ namespace Worldsmith.World
             expansion?.Clear();
             Expansion = null;
             _expansionDay = -1;
-            Faith = new Faith();
+            Faith = NewFaith();
             Simulation = null;
             CurrentWorld = null;
         }
@@ -303,7 +312,7 @@ namespace Worldsmith.World
             CreationProgress?.Invoke(sequence, sequence.Duration);
 
             Simulation = sim;
-            Faith = new Faith();
+            Faith = NewFaith();
             sim.Faith = Faith;
             expansion?.Clear();
             StartRoom();

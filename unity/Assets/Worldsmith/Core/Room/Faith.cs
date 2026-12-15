@@ -3,6 +3,8 @@
 // toward the giant drifts with them. Attach a Faith to VillageSimulation.Faith and TickRequestJson sends
 // Summary() (stance and tenets) as the tick request's optional "faith" field, so the village mind has the
 // villagers talk about you the way their own history says they should.
+// When a deed becomes a tenet, Faith raises TenetRaised (the deed, the words, where it happened and the day), so the
+// world can mark it: IslandBuilder raises a small paper shrine for it on the island (see Shrine).
 using System;
 using System.Collections.Generic;
 using Worldsmith.Core.Interaction;
@@ -11,12 +13,31 @@ namespace Worldsmith.Core.Room
 {
     public enum Stance { Wary, Curious, Devoted }
 
+    /// <summary>A deed the village has made a tenet of: what the giant did, the words written, and where and when.</summary>
+    public sealed class Tenet
+    {
+        public IntentKind Deed;
+        /// <summary>The tenet as written ("the giant's lowered hand brought rain to the Ash Terraces.").</summary>
+        public string Text;
+        /// <summary>The note the tenet names (a place, or what came of the deed), or null.</summary>
+        public string Note;
+        public int Day;
+        /// <summary>Which tenet this is, from 0, in the order they were raised.</summary>
+        public int Index;
+    }
+
     public sealed class Faith
     {
         /// <summary>A deed becomes a tenet the third time the giant does it.</summary>
         public const int TenetAfter = 3;
 
         public IReadOnlyList<string> Tenets => _tenets;
+
+        /// <summary>Every tenet raised so far, with its deed, note and day, oldest first.</summary>
+        public IReadOnlyList<Tenet> Raised => _raised;
+
+        /// <summary>A deed has just become a tenet (once per deed, the TenetAfter-th time it is done).</summary>
+        public event Action<Tenet> TenetRaised;
         public int Devotion { get; private set; }
 
         public Stance Stance =>
@@ -25,6 +46,7 @@ namespace Worldsmith.Core.Room
         private readonly Dictionary<IntentKind, int> _counts = new Dictionary<IntentKind, int>();
         private readonly Dictionary<IntentKind, string> _notes = new Dictionary<IntentKind, string>();
         private readonly List<string> _tenets = new List<string>();
+        private readonly List<Tenet> _raised = new List<Tenet>();
 
         public int Count(IntentKind deed) => _counts.TryGetValue(deed, out var n) ? n : 0;
 
@@ -54,8 +76,12 @@ namespace Worldsmith.Core.Room
             var n = Count(deed) + 1;
             _counts[deed] = n;
             if (n != TenetAfter) return null;
-            var tenet = TenetFor(deed, NoteFor(deed));
+            var note = NoteFor(deed);
+            var tenet = TenetFor(deed, note);
             _tenets.Add(tenet);
+            var raised = new Tenet { Deed = deed, Text = tenet, Note = note, Day = day, Index = _raised.Count };
+            _raised.Add(raised);
+            TenetRaised?.Invoke(raised);
             return $"Day {day}. It is written: {tenet}";
         }
 

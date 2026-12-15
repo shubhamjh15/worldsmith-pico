@@ -67,6 +67,9 @@ namespace Worldsmith.World
         private IslandBuilder _island;
         private float _awayDeg = float.NaN, _placedDeg = float.NaN;
 
+        /// <summary>The rainbow started last (null before any), so speech slips can keep off it while it shows.</summary>
+        public static RainbowView Latest { get; private set; }
+
         /// <summary>True from the moment it starts inking in until it has faded away.</summary>
         public bool Showing => _started >= 0f && !RainbowArc.Over(Time.time - _started, _cutAt);
 
@@ -131,6 +134,7 @@ namespace Worldsmith.World
             if (_strips.Count == 0 || Mathf.Abs(outerRadius - OuterRadius) > 1e-4f) Build(outerRadius);
             _started = Time.time;
             _cutAt = -1f;
+            Latest = this;
             _clockAtStart = _clock;
             _opacityApplied = -1f;
             SetSeeThrough(false);
@@ -376,6 +380,7 @@ namespace Worldsmith.World
 
         private void OnDestroy()
         {
+            if (Latest == this) Latest = null;
             foreach (var s in _strips) if (s.Mesh != null) Destroy(s.Mesh);
         }
     }
