@@ -13,8 +13,9 @@ namespace Worldsmith.World
     /// One villager on the island. Follows the simulation's cell with damped motion so steps read as a walk,
     /// bobs a little while moving, stands up like a paper cut-out during creation, and shows what it says
     /// in a small ink caption on a paper slip that always faces the player. The slip hangs above the villager
-    /// and to one side (the side toward the middle of the island), tied to the head by a thin ink thread, so
-    /// the words never cover the one saying them. Only the newest speaker's caption shows, so a chatty village
+    /// and to one side (the side away from the middle of the island, as the player sees it, so the paper
+    /// hangs out over the shore rather than over the village), tied to the head by a thin ink thread, so
+    /// the words never cover the one saying them or the houses around them. Only the newest speaker's caption shows, so a chatty village
     /// never stacks slips over the island.
     /// Each role is dressed in its own paper silhouette (VillagerCostume): a hat, an apron, a basket, a tool.
     /// When the giant's look is noticed (Notice), the villager hops, an ink "!" slip pops up over its head;
@@ -22,8 +23,12 @@ namespace Worldsmith.World
     /// Villagers are children of the IslandBuilder's transform (not of the lifted island), so they stand on
     /// IslandBuilder.TopY, which follows the island as it rises off the page.
     /// A villager never stands inside a building: the simulation sends walks to a building's door cell, and every
-    /// frame the figure is also pushed out of any building's footprint (walls, roof overhang and its own width),
-    /// so a slip in the simulation can never show as a head poking through a roof.
+    /// frame the figure (and where it is heading) is also pushed out of every footprint on the island (each
+    /// building's walls and roof overhang, the tower's gallery, tree boughs, the landmark's foot), with the
+    /// figure's own reach (its hat brim and tools), so a slip in the simulation can never show as a body inside a
+    /// house. Villagers never stand inside each other either: several sharing a cell (a door, a meeting place)
+    /// each take their own slot in it, and any two that come too close step apart (a watched one holds still and
+    /// the other steps aside).
     /// Transforms are written only when they change, so a village standing still costs almost nothing.
     /// </summary>
     public sealed class VillagerView : MonoBehaviour
@@ -41,8 +46,9 @@ namespace Worldsmith.World
         private const int CaptionLines = 3;
         // Paper round the words on the slip: across, and above and below.
         private const float SlipPadX = 0.006f, SlipPadY = 0.0055f;
-        // How far the slip may climb to clear the roofs around the speaker, so a tower doesn't hide the words.
-        private const float SlipClimb = 0.07f;
+        // How far the slip may climb to clear the roofs around the speaker, so a tower doesn't hide the words;
+        // no higher, so a slip never stands up like a billboard over the whole village.
+        private const float SlipClimb = 0.04f;
         // The slip's lower edge sits this far above the top of the head (hat included) ...
         private const float SlipLift = 0.012f;
         // ... and its near edge this far to the side of the villager's middle, so it never covers the head.
@@ -53,10 +59,17 @@ namespace Worldsmith.World
         private const float HopAir = 0.3f, HopLand = 0.12f;
         // The "!" slip: a short paper tab with an ink mark, held up for a moment.
         private const float ExclaimSeconds = 1.2f;
-        // A building's footprint in cells from its centre: half its 0.8-cell walls plus the gable's overhang.
-        private const float BuildingHalfCells = 0.5f;
         // The body's half width in figure units (PaperMeshes.Figure is 0.9 wide at the feet).
         private const float BodyHalfWidth = 0.45f;
+        // How far the dressed figure reaches from its middle in figure units: a straw brim is 1.4 wide, tools stick out.
+        private const float BodyReach = 0.56f;
+        // Two villagers' middles stay at least this far apart, in figure units: their brims may just touch.
+        private const float Apart = 1.25f;
+        // How far a figure leans back to look up at the giant, and how far with a wall right behind it.
+        private const float LookUpLean = 22f, LookUpLeanByWall = 8f;
+
+        /// <summary>Every villager on show, in the order they were made (the order that ranks them in a shared cell).</summary>
+        private static readonly System.Collections.Generic.List<VillagerView> All = new System.Collections.Generic.List<VillagerView>();
 
         /// <summary>The villager whose words are showing; a new speaker hides the one before.</summary>
         private static VillagerView _speaker;
@@ -65,7 +78,7 @@ namespace Worldsmith.World
         /// <summary>The paper silhouette this villager wears for its role.</summary>
         public Costume Costume { get; private set; }
         private IslandBuilder _island;
-        private System.Collections.Generic.IList<StructurePlan> _structures; // the world's buildings, kept clear of
+        private System.Collections.Generic.IList<StructurePlan> _structures; // the world's buildings, whose roofs a speech slip clears
         private Transform _body;
         private TextMeshPro _caption;
         private Transform _slip;
@@ -99,8 +112,8 @@ namespace Worldsmith.World
         private float _slipRollSet = -1f;
         private float _slipClear;      // extra lift that takes the slip over the roofs beside the speaker, metres
 
-        /// <param name="structures">The world's buildings (the list itself, so ones added later count too); the
-        /// figure is kept out of their footprints. Null leaves it wherever its cell puts it.</param>
+        /// <param name="structures">The world's buildings (the list itself, so ones added later count too); a speech
+        /// slip climbs over their roofs. The figure itself keeps out of IslandBuilder.Footprints.</param>
         public static VillagerView Create(VillagerState state, IslandBuilder island, Color colour,
                                           System.Collections.Generic.IList<StructurePlan> structures = null)
         {
@@ -195,14 +208,17 @@ namespace Worldsmith.World
         }
 
         /// <summary>
-        /// Which side of a point a slip or a card fan should hang so it stays over the island: +1 for the
-        /// viewer's right, -1 for the left (toward the island's middle, as the viewer sees it).
+        /// Which side of a point the island's middle lies, as the viewer sees it: +1 for the viewer's right, -1 for
+        /// the left. A speech slip hangs on the other side (SpeechSideFor), out over the shore.
         /// </summary>
         public static float SideToward(Vector3 from, Vector3 islandCentre, Transform viewer)
         {
             if (viewer == null) return 1f;
             return Vector3.Dot(islandCentre - from, viewer.right) >= 0f ? 1f : -1f;
         }
+
+        /// <summary>The side a speech slip hangs on: away from the island's middle, so it covers shore, not village.</summary>
+        public static float SpeechSideFor(Vector3 from, Vector3 islandCentre, Transform viewer) => -SideToward(from, islandCentre, viewer);
 
         /// <summary>The top of the head (hat included) in world space: where threads are tied.</summary>
         public Vector3 HeadTop => transform.position + transform.up * (_top * Mathf.Max(0.001f, _stand));
@@ -245,9 +261,9 @@ namespace Worldsmith.World
             _slipBottom = b.center.y - _slipSize.y * 0.5f;
             _slipCentreX = b.center.x;
             _slipClear = RoofsAround();
-            // The slip hangs toward the middle of the island, and keeps that side while it shows.
+            // The slip hangs away from the middle of the island, and keeps that side while it shows.
             var cam = Camera.main;
-            _speechSide = SideToward(transform.position, _island.transform.position, cam != null ? cam.transform : null);
+            _speechSide = SpeechSideFor(transform.position, _island.transform.position, cam != null ? cam.transform : null);
             _slipRollSet = -1f;
             _alphaSet = -1f;
             _speechUntil = Time.time + SpeechSeconds;
@@ -295,8 +311,16 @@ namespace Worldsmith.World
             ShowCaption(false);
         }
 
+        private void OnEnable()
+        {
+            if (!All.Contains(this)) All.Add(this);
+        }
+
+        private void OnDisable() => All.Remove(this);
+
         private void OnDestroy()
         {
+            All.Remove(this);
             if (_speaker == this) _speaker = null;
         }
 
@@ -410,13 +434,23 @@ namespace Worldsmith.World
             var p = transform.localPosition;
             // A villager the giant is looking at (or one choosing a whisper) stops where they stand to look
             // back; once let go they walk on to wherever their day has taken them in the meantime.
-            if (_watched || _listening) target = new Vector3(p.x, target.y, p.z);
+            var holding = _watched || _listening;
+            if (holding) target = new Vector3(p.x, target.y, p.z);
+            else
+            {
+                // Several in one cell (at a door, at the well) each take their own place in it, clear of the walls.
+                target += SlotInCell();
+                target = OutsideBuildings(target);
+            }
             var next = new Vector3(CoreMotion.Damp(p.x, target.x, 8f, dt), target.y, CoreMotion.Damp(p.z, target.z, 8f, dt));
+            next = KeepApart(next, holding);
             next = OutsideBuildings(next);
             if ((next - p).sqrMagnitude > 1e-12f) transform.localPosition = next;
 
             var flat = new Vector3(target.x - next.x, 0f, target.z - next.z);
-            bool moving = flat.sqrMagnitude > 1e-6f;
+            // Walking is judged by speed, so one standing a step aside for a neighbour doesn't bob on the spot.
+            var step = new Vector3(next.x - p.x, 0f, next.z - p.z);
+            bool moving = !holding && flat.sqrMagnitude > 1e-6f && step.sqrMagnitude > (0.004f * dt) * (0.004f * dt);
             var cam = Camera.main;
             var glancing = Time.time < _glanceUntil;
             if ((_watched || _listening || glancing || Time.time < _waveUntil) && cam != null)
@@ -455,8 +489,9 @@ namespace Worldsmith.World
                 // The feet stay on the ground while the figure squashes: its centre is at its scaled half height.
                 var bodyPos = new Vector3(0f, s * squash + (Mathf.Abs(Mathf.Sin(_bob)) * 0.25f + wave + hop) * s, 0f);
                 if (bodyPos != _bodyPosSet) { _body.localPosition = bodyPos; _bodyPosSet = bodyPos; }
-                // Leaning back to look up at the giant reads clearly even at this size.
-                var lean = -22f * _lookUp;
+                // Leaning back to look up at the giant reads clearly even at this size; with a wall right behind
+                // them, only a little, so the head never tips into the house.
+                var lean = -(WallBehind(next) ? LookUpLeanByWall : LookUpLean) * _lookUp;
                 if (lean != _bodyLeanSet) { _body.localRotation = Quaternion.Euler(lean, 0f, 0f); _bodyLeanSet = lean; }
                 if (squash != _bodySquashSet)
                 {
@@ -511,34 +546,82 @@ namespace Worldsmith.World
             var up = transform.up;
             // Just above the head and nudged away from where words would hang, rising a little as it pops.
             var right = Vector3.ProjectOnPlane(cam.transform.right, up).normalized;
-            var side = SideToward(transform.position, _island.transform.position, cam.transform);
+            var side = SpeechSideFor(transform.position, _island.transform.position, cam.transform);
             var at = HeadTop + up * (0.006f + 0.008f * k) - right * (side * 0.004f);
             var away = at - cam.transform.position;
             _exclaim.SetPositionAndRotation(at, away.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(away, up) : _exclaim.rotation);
         }
 
+        /// <summary>How far the dressed figure reaches from its middle, metres: what must stay clear of walls and boughs.</summary>
+        private float Reach => _figure * BodyReach;
+
         /// <summary>
-        /// Pushes a position (island-local) out of every building's footprint, plus the figure's own half width,
-        /// along the shorter way out. A door cell is a whole cell from the building's middle, so a villager at a
-        /// door or walking past is never moved; only one that would stand in the walls is.
+        /// Pushes a position (island-local) out of every footprint on the island (IslandBuilder.Footprints: buildings
+        /// with their roof overhang, the tower, trees, the landmark's foot), plus the figure's reach, to the nearest
+        /// spot clear of all of them. A villager standing clear (at a door, walking past) is never moved.
         /// </summary>
         private Vector3 OutsideBuildings(Vector3 at)
         {
-            if (_structures == null || _island == null) return at;
-            var half = _island.CellSize * BuildingHalfCells + FootRadius;
-            for (var i = 0; i < _structures.Count; i++)
+            if (_island == null) return at;
+            var prints = _island.Footprints;
+            if (prints == null || prints.Count == 0) return at;
+            float x = at.x, z = at.z;
+            Crowding.PushOut(ref x, ref z, Reach, prints);
+            at.x = x;
+            at.z = z;
+            return at;
+        }
+
+        /// <summary>True when a wall or a tree stands right behind the figure, where its head would go as it leans back.</summary>
+        private bool WallBehind(Vector3 at)
+        {
+            if (_island == null) return false;
+            var prints = _island.Footprints;
+            if (prints == null || prints.Count == 0) return false;
+            var back = transform.localRotation * Vector3.back;
+            var reach = _figure * 0.55f; // the head's sway when leaning back the full way
+            return !Crowding.Clear(at.x + back.x * reach, at.z + back.z * reach, Reach, prints);
+        }
+
+        /// <summary>
+        /// This villager's place in its cell (an offset from the cell's middle, island-local): the middle when alone,
+        /// else its own slot among those whose simulation cell is the same, ranked in the order they were made.
+        /// </summary>
+        private Vector3 SlotInCell()
+        {
+            var count = 0;
+            var rank = 0;
+            for (var i = 0; i < All.Count; i++)
             {
-                var s = _structures[i];
-                if (s == null) continue;
-                var c = _island.CellToLocal(s.cell);
-                var dx = at.x - c.x;
-                var dz = at.z - c.z;
-                var ox = half - Mathf.Abs(dx);
-                var oz = half - Mathf.Abs(dz);
-                if (ox <= 0f || oz <= 0f) continue;
-                // Out the nearer side; standing dead centre, out the door side (-z, toward the player).
-                if (ox < oz) at.x = c.x + (dx >= 0f ? half : -half);
-                else at.z = c.z + (dz > 0f ? half : -half);
+                var v = All[i];
+                if (v == null || v._island != _island || v.State == null || !v.State.Cell.Equals(State.Cell)) continue;
+                if (v == this) rank = count;
+                count++;
+            }
+            if (count <= 1) return Vector3.zero;
+            Crowding.Slot(rank, count, _figure * Apart, out var dx, out var dz);
+            return new Vector3(dx, 0f, dz);
+        }
+
+        /// <summary>
+        /// Steps a position (island-local) clear of every other villager on this island, so no two bodies ever share
+        /// a spot: each takes half the step, or all of it when the other is held by the giant's look (or a whisper);
+        /// a held villager never steps. Only villagers that have stood up count.
+        /// </summary>
+        private Vector3 KeepApart(Vector3 at, bool holding)
+        {
+            if (holding || _stand < 0.5f) return at;
+            var min = _figure * Apart;
+            var me = All.IndexOf(this);
+            for (var i = 0; i < All.Count; i++)
+            {
+                var v = All[i];
+                if (v == null || v == this || v._island != _island || v._stand < 0.5f) continue;
+                var o = v.transform.localPosition;
+                var share = v._watched || v._listening ? 1f : 0.5f;
+                Crowding.Separate(at.x, at.z, o.x, o.z, min, share, me < i ? -1 : 1, out var sx, out var sz);
+                at.x += sx;
+                at.z += sz;
             }
             return at;
         }

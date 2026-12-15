@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using Worldsmith.Core.Chronicle;
+using SeedCardLayout = Worldsmith.Core.Design.SeedCardLayout;
+using ViewBand = Worldsmith.Core.Design.ViewBand;
 using Motion = Worldsmith.Core.Design.Motion;
 using CubicBezier = Worldsmith.Core.Design.CubicBezier;
 using Worldsmith.Core.Flow;
@@ -16,7 +18,7 @@ namespace Worldsmith.Book
     /// on the blank page, and the chronicle when reading, with a footer for the title, notes and the day.
     /// Right page: ink that bleeds out into the world's own coastline while the director thinks and the
     /// island forms, then dries to a thin outline on the page beneath the risen island, and the seed cards,
-    /// fanned in an arc above the page. The island itself rises from the right page and fits inside it, so
+    /// propped up on the page in a column (never past its edges, never over the left page's words). The island itself rises from the right page and fits inside it, so
     /// the left page's text is never covered. Beside the book stand an ink pot and the red quill (pinch to
     /// write); two ribbon bookmarks come out of the left page, "New page" and "Chronicle", so the book can
     /// always be reached even while a world covers the right page. Turning a chronicle page swings a paper
@@ -64,6 +66,7 @@ namespace Worldsmith.Book
         private TextMeshPro _noteRight;
         private TextMeshPro _help;
         private TextMeshPro _day;
+        private TextMeshPro _folio;     // the chronicle's page count, centred in the footer while reading
         private Collider _rightPageHit;
         private bool _living;
 
@@ -158,7 +161,7 @@ namespace Worldsmith.Book
             // Left page: body text above, a footer row (title or page count, and the day) along the front edge.
             var textWidth = pageWidth * 0.82f;
             var bodyTop = pageDepth * 0.5f - 0.025f;
-            var bodyBottom = -pageDepth * 0.5f + 0.105f;
+            var bodyBottom = -pageDepth * 0.5f + 0.115f; // clear of the help line above the footer
             _leftSize = new Vector2(textWidth, bodyTop - bodyBottom);
             _left = MakeText("Left text", spine, new Vector3(-pageWidth * 0.5f, PageTop + TextLift, (bodyTop + bodyBottom) * 0.5f), _leftSize, BodySize);
 
@@ -176,8 +179,18 @@ namespace Worldsmith.Book
             _day.color = FolioPalette.InkDim;
             _day.alignment = TextAlignmentOptions.BottomRight;
 
-            // Gesture help sits on its own line above the footer, so the footer stays a short title or page count.
-            _help = MakeText("Help", spine, new Vector3(-pageWidth * 0.5f, PageTop + TextLift, footerZ + 0.034f), new Vector2(textWidth, 0.03f), HelpSize);
+            // The chronicle's page count: small capitals like the day, in the middle of the footer, so the
+            // bottom-left corner never stacks a page count under the help line.
+            var folioWidth = textWidth * 0.4f;
+            _folio = MakeText("Folio", spine, new Vector3(-pageWidth * 0.5f, PageTop + TextLift, footerZ), new Vector2(folioWidth, 0.06f), DaySize);
+            _folio.SmallCaps();
+            _folio.color = FolioPalette.InkDim;
+            _folio.alignment = TextAlignmentOptions.Bottom;
+            _folio.textWrappingMode = TextWrappingModes.NoWrap;
+
+            // Gesture help sits on its own line above the footer, with a clear line of paper between them, so the
+            // footer stays a short title or page count.
+            _help = MakeText("Help", spine, new Vector3(-pageWidth * 0.5f, PageTop + TextLift, footerZ + 0.042f), new Vector2(textWidth, 0.03f), HelpSize);
             _help.color = FolioPalette.InkDim;
             _help.fontStyle = FontStyles.Italic;
             _help.alignment = TextAlignmentOptions.BottomLeft;
@@ -409,6 +422,7 @@ namespace Worldsmith.Book
             _openTarget = 0f;
             _left.text = "";
             _leftFooter.text = "";
+            SetFolio("");
             _help.text = "";
             SetDay(0);
             ClearCards();
@@ -444,11 +458,12 @@ namespace Worldsmith.Book
                 : "This world wouldn't open. Pick a card to grow one that's ready.";
             _left.color = string.IsNullOrEmpty(error) ? FolioPalette.InkDim : FolioPalette.Accent;
             _leftFooter.text = "";
+            SetFolio("");
             _help.text = "";
             StopTurn();
             SetLiving(false);
-            // Seed cards fan out in an arc just above the right page, each its own card to read and pinch.
-            FanCards(seedCards, IslandAnchor, new Vector3(0f, 0.02f + CardView.Size.y * 0.5f, -0.05f));
+            // Seed cards stand on the right page, each its own card to read and pinch, clear of the left page's words.
+            LayCardsOnPage(seedCards, IslandAnchor);
         }
 
         public void ShowThinking(string seed)
@@ -463,6 +478,7 @@ namespace Worldsmith.Book
             _thinkingInk = 0f;
             _thinkingLetters = 0;
             _leftFooter.text = "The ink is finding its shape…";
+            SetFolio("");
             _help.text = "";
             StopTurn();
             SetLiving(false);
@@ -496,6 +512,7 @@ namespace Worldsmith.Book
         {
             _left.maxVisibleCharacters = 99999;
             _leftFooter.text = string.IsNullOrEmpty(title) ? "" : title;
+            SetFolio("");
             _help.text = "Pinch the Chronicle ribbon to read what they wrote.";
             ClearCards();
             StopTurn();
@@ -586,11 +603,16 @@ namespace Worldsmith.Book
             if (_pages == null || _pages.Count == 0) return;
             var page = _pages[_page];
             var accent = ColorUtility.ToHtmlStringRGB(FolioPalette.Accent);
-            var lines = new List<string>(page.Lines.Count);
+            var dim = ColorUtility.ToHtmlStringRGB(FolioPalette.InkDim);
+            var lines = new List<string>(page.Lines.Count + page.GapsBefore.Count);
             for (int i = 0; i < page.Lines.Count; i++)
             {
                 var line = page.Lines[i];
-                if (page.Headings.Contains(i)) lines.Add("<b><size=110%>" + line + "</size></b>");
+                var heading = page.Headings.Contains(i);
+                // White space between entries, a little more before a new day: no two entries ever touch.
+                if (page.GapsBefore.Contains(i)) lines.Add(heading ? DayGap : EntryGap);
+                // A day heading is set apart from the words: small, bold, spaced capitals in the dim ink.
+                if (heading) lines.Add("<size=72%><b><cspace=0.12em><color=#" + dim + ">" + line.ToUpperInvariant() + "</color></cspace></b></size>");
                 else if (page.AccentLines.Contains(i)) lines.Add("<color=#" + accent + ">" + line + "</color>");
                 else lines.Add(line);
             }
@@ -608,8 +630,19 @@ namespace Worldsmith.Book
                 text = Join(lines, first);
             }
             _left.text = text;
-            _leftFooter.text = $"Page {_page + 1} of {_pages.Count}";
+            // The page count sits in the middle of the footer (the title's corner stays empty while reading).
+            _leftFooter.text = "";
+            SetFolio($"Page {_page + 1} of {_pages.Count}");
             _help.text = _page > 0 ? "Swipe to turn back  ·  pinch the page to close" : "Pinch the page to close";
+        }
+
+        // A blank line of reduced height: between two entries of a day, and (taller) before a new day's heading.
+        private const string EntryGap = "<size=40%> </size>";
+        private const string DayGap = "<size=65%> </size>";
+
+        private void SetFolio(string text)
+        {
+            if (_folio != null && _folio.text != text) _folio.text = text;
         }
 
         /// <summary>True if <paramref name="text"/> fits the left page at the smallest size its auto-size may use.</summary>
@@ -654,26 +687,36 @@ namespace Worldsmith.Book
             }
         }
 
+        // Seed cards stand on the right page only: inside its edges, behind the footer line where a note shows,
+        // propped up and leaning back like place cards, so the left page's words are never covered.
+        private const float SeedMargin = 0.02f;      // paper left clear round the cards
+        private const float SeedFooterClear = 0.085f; // from the page's front edge: the right page's note line
+        private const float SeedLean = 60f;          // degrees back from upright
+        private const float SeedSight = 35f;         // how far below level a seated player looks at the page
+        private const float SeedGap = 0.008f;
+
         /// <summary>
-        /// Lays cards out in a shallow arc facing the player: centred on <paramref name="centre"/> (in the
-        /// anchor's space), about 19 cm apart and never wider than 80 cm in all, each turned 8 degrees more
-        /// toward the middle than its neighbour and tipped back to face the player's eyes.
+        /// Lays the seed cards out on the right page (<paramref name="anchor"/> is its middle, on the paper) with
+        /// SeedCardLayout: one column of cards propped up and leaning back toward the player, the first furthest
+        /// back, each clear of the one in front of it as the player sees them; more cards than fit at full size
+        /// go into columns or shrink together. Never past the page's edges, never onto the left page.
         /// </summary>
-        public void FanCards(IList<string> texts, Transform anchor, Vector3 centre)
+        public void LayCardsOnPage(IList<string> texts, Transform anchor)
         {
             ClearCards();
             if (texts == null || anchor == null || texts.Count == 0) return;
-            const float yawStep = 8f, tilt = 25f, maxWidth = 0.8f;
-            var n = texts.Count;
-            var spacing = n > 1 ? Mathf.Min(0.19f, (maxWidth - CardView.Size.x) / (n - 1)) : 0f;
-            var radius = spacing / Mathf.Sin(yawStep * Mathf.Deg2Rad); // the arc's centre is about where the player stands
-            for (int i = 0; i < n; i++)
+            var back = pageDepth * 0.5f - SeedMargin;
+            var front = -pageDepth * 0.5f + SeedFooterClear;
+            var layout = SeedCardLayout.Arrange(texts.Count, pageWidth - 2f * SeedMargin, back - front,
+                                                CardView.Size.x, CardView.Size.y, SeedLean, SeedSight, SeedGap);
+            var pose = Quaternion.Euler(SeedLean, 0f, 0f); // the top leans away from the player
+            var middle = (back + front) * 0.5f;
+            for (int i = 0; i < layout.Slots.Length; i++)
             {
-                var u = i - (n - 1) * 0.5f;
-                var a = yawStep * u * Mathf.Deg2Rad;
-                var pos = centre + new Vector3(radius * Mathf.Sin(a), 0f, -radius * (1f - Mathf.Cos(a)));
-                var pose = Quaternion.Euler(0f, yawStep * u, 0f) * Quaternion.Euler(tilt, 0f, 0f);
-                _cards.Add(CardView.Create(anchor, texts[i], pos, Motion.StaggerDelay(i, Motion.BuildingStagger), Paper, pose));
+                var slot = layout.Slots[i];
+                var pos = new Vector3(slot.X, slot.Y + 0.0015f, middle + slot.Z);
+                _cards.Add(CardView.Create(anchor, texts[i], pos, Motion.StaggerDelay(i, Motion.BuildingStagger), Paper, pose,
+                                           CardView.Style.SeedAt(slot.Scale)));
             }
         }
 
@@ -682,8 +725,7 @@ namespace Worldsmith.Book
         private const float FanGap = 0.008f;       // between neighbouring cards along the arc
         private const float FanRoll = 7f;          // each outer card turned this far out, like cards held in a hand
         private const float FanDrop = 0.006f;      // the outer cards sit this much lower than the middle one
-        private const float FanClear = 0.012f;     // the fan's edge stays this far clear of the village's outline
-        private const float FanMaxLift = 0.32f;    // never further than this above the head, whatever the outline
+        private const float FanGapDegrees = 3f;    // the fan's lower edge clears the villager's head (or slip) by this, as seen
         private Transform _fanThread;
         private VillagerView _fanFor;
         private CardView _fanTie;                  // the card the thread is tied to
@@ -693,13 +735,14 @@ namespace Worldsmith.Book
         public bool HasWhisperFan => _fanFor != null && _fanTie != null;
 
         /// <summary>
-        /// Whisper cards as a compact fan beside the villager, tied to their head by a thread: three small cards
+        /// Whisper cards as a compact fan above the villager, tied to their head by a thread: three small cards
         /// side by side in a shallow arc (help, mischief, wonder from the viewer's left), the outer two turned a
         /// little outward, each carrying its intent's colour stripe and icon and always turned to the viewer, so
-        /// they read from where the player stands. The fan never covers the village: it is laid out in the view
-        /// at the villager's depth, and placed just above the village's outline as the viewer sees it, or just
-        /// beside it, whichever is nearer the villager's head. The fan hangs on the island, not on the villager,
-        /// so a villager who shuffles doesn't carry the cards out from under a pinch.
+        /// they read from where the player stands. The fan floats where a seated player reads without lifting
+        /// their head (ViewBand: 10 to 25 degrees below eye level, just above the villager as seen) and nearer than
+        /// the villager, within arm's reach, in line with them, so the thread is short and the cards are theirs.
+        /// A speech slip already on show stays clear: the fan goes above it. The fan hangs on the island, not on
+        /// the villager, so a villager who shuffles doesn't carry the cards out from under a pinch.
         /// </summary>
         public void ShowWhisperFan(IList<string> texts, Transform island, VillagerView villager)
         {
@@ -710,26 +753,27 @@ namespace Worldsmith.Book
             var n = Mathf.Min(texts.Count, 3);
             var head = villager.HeadTop;
 
-            // The fan's frame: the viewer's right and up, at the villager's head. Without a camera, the island's.
             Vector3 right, up, centre;
             var spacing = size.x + FanGap + size.y * Mathf.Sin(FanRoll * Mathf.Deg2Rad); // rolled corners never touch
-            var fanSize = new Vector2(spacing * (n - 1) + size.x + size.y * Mathf.Sin(FanRoll * Mathf.Deg2Rad), size.y + FanDrop);
+            var fanHeight = size.y + FanDrop;
+            _fanTieAt = new Vector3(0f, -0.45f, 0f);
             if (cam != null)
             {
-                var view = cam.transform;
-                right = view.right;
-                up = view.up;
-                // A speech slip already on show stays clear too: the fan goes above it.
-                var floor = villager.Speaking ? villager.SpeechCentre + up * 0.022f : head;
-                centre = FanCentre(view, island, head, floor, fanSize, out var tieX);
-                _fanTieAt = new Vector3(tieX, -0.45f, 0f);
+                var eye = cam.transform.position;
+                var lift = island.up;
+                centre = FanCentre(eye, lift, head, villager.Speaking ? villager.SpeechCentre + lift * 0.02f : (Vector3?)null, fanHeight);
+                // The fan's own frame: across the line of sight, and up as the table's up seen from the eye.
+                var forward = (centre - eye).normalized;
+                right = Vector3.Cross(lift, forward);
+                if (right.sqrMagnitude < 1e-6f) right = cam.transform.right;
+                right.Normalize();
+                up = Vector3.Cross(forward, right).normalized;
             }
             else
             {
                 right = island.right;
                 up = island.up;
-                centre = head + up * (0.02f + fanSize.y * 0.5f);
-                _fanTieAt = new Vector3(0f, -0.45f, 0f);
+                centre = head + up * (0.02f + fanHeight * 0.5f);
             }
 
             var tie = 0;
@@ -751,76 +795,30 @@ namespace Worldsmith.Book
         }
 
         /// <summary>
-        /// Where the fan's middle goes. Works in the viewer's space at the depth of the villager's head: the
-        /// village's outline there is the island's bounds (its land, buildings and villagers) seen from the eye.
-        /// Three places clear it: just above the outline over the head, or just past its left or right edge at
-        /// head height. The one nearest a spot a little above the head wins. <paramref name="tieX"/> is where the
-        /// thread ties on along the card's lower edge (its middle, or the edge toward the villager).
+        /// Where the fan's middle goes (world space): in line with the villager's head as the eye sees it across
+        /// the table, ViewBand.Distance from the eye (nearer than the villager, within reach), and at the pitch
+        /// ViewBand.Pitch picks, just above the villager (and above <paramref name="slipTop"/>, a speech slip's top,
+        /// when one shows), inside the band 10 to 25 degrees below eye level.
         /// </summary>
-        private static Vector3 FanCentre(Transform view, Transform island, Vector3 head, Vector3 floor, Vector2 fanSize, out float tieX)
+        private static Vector3 FanCentre(Vector3 eye, Vector3 up, Vector3 head, Vector3? slipTop, float fanHeight)
         {
-            tieX = 0f;
-            var h = view.InverseTransformPoint(head);
-            var depth = Mathf.Max(0.05f, h.z);
-            var f = view.InverseTransformPoint(floor);
-            var floorY = f.z > 0.02f ? f.y * depth / f.z : h.y;
-            var want = new Vector2(h.x, Mathf.Max(h.y + 0.03f, floorY + 0.006f) + fanSize.y * 0.5f);
-            if (!VillageBounds(island, out var bounds))
-                return view.TransformPoint(new Vector3(want.x, want.y, depth));
-
-            // The outline at the head's depth: each bounds corner projected through the eye onto that plane.
-            float left = float.MaxValue, rightEdge = float.MinValue, top = float.MinValue;
-            var c = bounds.center;
-            var e = bounds.extents;
-            var seen = 0;
-            for (var i = 0; i < 8; i++)
-            {
-                var corner = c + new Vector3((i & 1) == 0 ? -e.x : e.x, (i & 2) == 0 ? -e.y : e.y, (i & 4) == 0 ? -e.z : e.z);
-                var p = view.InverseTransformPoint(corner);
-                if (p.z < 0.02f) continue; // beside or behind the eye: it can't be covered from here
-                var k = depth / p.z;
-                left = Mathf.Min(left, p.x * k);
-                rightEdge = Mathf.Max(rightEdge, p.x * k);
-                top = Mathf.Max(top, p.y * k);
-                seen++;
-            }
-            if (seen == 0) return view.TransformPoint(new Vector3(want.x, want.y, depth));
-
-            var above = new Vector2(want.x, Mathf.Max(want.y, top + FanClear + fanSize.y * 0.5f));
-            above.y = Mathf.Min(above.y, h.y + FanMaxLift);
-            var toLeft = new Vector2(left - FanClear - fanSize.x * 0.5f, want.y);
-            var toRight = new Vector2(rightEdge + FanClear + fanSize.x * 0.5f, want.y);
-            var best = above;
-            var bestCost = (above - want).sqrMagnitude;
-            if ((toLeft - want).sqrMagnitude < bestCost) { best = toLeft; bestCost = (toLeft - want).sqrMagnitude; tieX = 0.42f; }
-            if ((toRight - want).sqrMagnitude < bestCost) { best = toRight; tieX = -0.42f; }
-            return view.TransformPoint(new Vector3(best.x, best.y, depth));
+            var toHead = head - eye;
+            var reach = toHead.magnitude;
+            var level = Vector3.ProjectOnPlane(toHead, up);
+            if (level.sqrMagnitude < 1e-6f) level = Vector3.ProjectOnPlane(Vector3.forward, up);
+            level.Normalize();
+            var distance = ViewBand.Distance(reach);
+            var half = ViewBand.HalfAngle(fanHeight, distance);
+            float? ceiling = slipTop.HasValue ? PitchBelowLevel(slipTop.Value - eye, up) : (float?)null;
+            var pitch = ViewBand.Pitch(PitchBelowLevel(toHead, up), half, FanGapDegrees, ceiling) * Mathf.Deg2Rad;
+            return eye + (level * Mathf.Cos(pitch) - up * Mathf.Sin(pitch)) * distance;
         }
 
-        private static readonly List<Renderer> FanRenderers = new List<Renderer>();
-
-        /// <summary>
-        /// The world bounds of what the player sees of the village: every mesh on the island that is on show,
-        /// leaving out text, particles (smoke, rain, fireflies) and the cards themselves, and anything too big to be
-        /// part of the diorama.
-        /// </summary>
-        private static bool VillageBounds(Transform island, out Bounds bounds)
+        /// <summary>Degrees a direction points below the level plane (negative above it).</summary>
+        private static float PitchBelowLevel(Vector3 direction, Vector3 up)
         {
-            bounds = default;
-            var any = false;
-            island.GetComponentsInChildren(false, FanRenderers);
-            for (var i = 0; i < FanRenderers.Count; i++)
-            {
-                var r = FanRenderers[i];
-                if (r == null || !r.enabled || r is ParticleSystemRenderer) continue;
-                if (r.GetComponentInParent<TMP_Text>() != null || r.GetComponentInParent<CardView>() != null) continue;
-                var b = r.bounds;
-                if (b.size.sqrMagnitude > 1f) continue; // a page, a table, a sky: not the village
-                if (!any) { bounds = b; any = true; }
-                else bounds.Encapsulate(b);
-            }
-            FanRenderers.Clear();
-            return any;
+            if (direction.sqrMagnitude < 1e-10f) return 0f;
+            return Mathf.Asin(Mathf.Clamp(-Vector3.Dot(direction.normalized, up), -1f, 1f)) * Mathf.Rad2Deg;
         }
 
         /// <summary>
@@ -955,6 +953,7 @@ namespace Worldsmith.Book
                 _noteRight.alpha = _noteApplied;
                 _leftFooter.alpha = 1f - _noteApplied;
                 _day.alpha = 1f - _noteApplied;
+                if (_folio != null) _folio.alpha = 1f - _noteApplied;
             }
         }
 

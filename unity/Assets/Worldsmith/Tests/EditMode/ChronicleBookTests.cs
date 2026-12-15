@@ -111,5 +111,51 @@ namespace Worldsmith.Tests
             b.Add(3, "A visitor came.");
             Assert.AreEqual(3, got.Day);
         }
+
+        [Test]
+        public void EntriesAndDaysAreSetApartByGapsThatFitTheBudget()
+        {
+            var b = new ChronicleBook(charsPerLine: 20, linesPerPage: 10);
+            b.Add(2, "The first catch of the season is shared at the Warm Well.");
+            b.Add(3, "The bridge held.");
+            b.Add(3, "They named the new ground Far Table.");
+            var pages = b.Paginate();
+            foreach (var p in pages)
+            {
+                Assert.LessOrEqual(p.Used, 10, "gaps are paid for out of the line budget");
+                Assert.IsFalse(p.GapsBefore.Contains(0), "a page never opens with a gap");
+                foreach (var h in p.Headings)
+                    if (h > 0) Assert.Contains(h, p.GapsBefore, "a day heading after other text has space above it");
+                foreach (var start in p.EntryStarts)
+                {
+                    var afterHeading = p.Headings.Contains(start - 1);
+                    if (!afterHeading) Assert.Contains(start, p.GapsBefore, "two entries never touch");
+                    else Assert.IsFalse(p.GapsBefore.Contains(start), "an entry sits right under its heading");
+                }
+            }
+            var page = pages[pages.Count - 1];
+            var day3 = page.Lines.IndexOf("Day 3");
+            Assert.Greater(day3, 0, "both days share the last page");
+            Assert.Contains(day3, page.GapsBefore, "Day 2's text and Day 3's heading never touch");
+            Assert.AreEqual(3, pages.Sum(p => p.EntryStarts.Count), "every entry starts once");
+        }
+
+        [Test]
+        public void GapsNeverSplitAnEntryThatFitsAPage()
+        {
+            var b = new ChronicleBook(charsPerLine: 20, linesPerPage: 6);
+            for (var day = 1; day <= 4; day++)
+            {
+                b.Add(day, "The well ran dry and the village carried water up from the shore.");
+                b.Add(day, "They sang.");
+            }
+            var pages = b.Paginate();
+            foreach (var p in pages) Assert.LessOrEqual(p.Used, 6);
+            foreach (var e in b.Entries)
+            {
+                var joined = string.Join("\n", ChronicleBook.Wrap(e.Text, 20));
+                Assert.IsTrue(pages.Any(p => string.Join("\n", p.Lines).Contains(joined)), "split entry: " + e.Text);
+            }
+        }
     }
 }
