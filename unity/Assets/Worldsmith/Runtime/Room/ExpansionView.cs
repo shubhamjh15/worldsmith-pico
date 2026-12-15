@@ -8,12 +8,16 @@ using Worldsmith.Net;
 namespace Worldsmith.World
 {
     /// <summary>
-    /// Draws the village leaving the book: the paper bridge, rope or ladder being made (it grows with
-    /// the build, with a tiny porter walking it), then the outpost it leads to, with houses that unfold
-    /// and a vermilion pennant naming the new ground. Fallback plateaus are drawn as folded paper
-    /// columns, because they are not real furniture. Everything is paper, so it matches the island.
-    /// Pieces share PaperMeshes.Box and one tinted paper material (no colliders), are built a few per frame
-    /// on a small time budget so a long ladder never hitches the headset, and only pieces large enough to
+    /// Draws the village leaving the book. A bridge is a paper rope bridge: posts at both ends, two rope
+    /// handrails and planks hung on a sagging curve (Core RopeBridge), laid one plank at a time from the
+    /// island's shore while a tiny porter carries the next one out. A rope or ladder grows along its length.
+    /// The far end is a real surface on a scanned room. In a room the headset could not scan, the village
+    /// raises its own paper table there (legs down to the floor and a soft contact shadow), and only when an
+    /// expedition sets out for it, so nothing hangs in the air beside the book before then. When the
+    /// crossing is done an outpost unfolds at its far end: a tent, a hut, crates, a vermilion flag and a
+    /// paper sign with the new ground's name.
+    /// Pieces share a few paper meshes and one tinted paper material (no colliders), are built a few per frame
+    /// on a small time budget so a long bridge never hitches the headset, and only pieces large enough to
     /// show in the shadow map cast shadows.
     /// </summary>
     public sealed class ExpansionView : MonoBehaviour
@@ -24,33 +28,65 @@ namespace Worldsmith.World
         public IslandBuilder island;
         [Tooltip("Seconds a crossing takes to finish drawing once the build starts.")]
         public float buildSeconds = 6f;
+        [Tooltip("Seconds the village's paper table takes to rise from the floor before the bridge starts.")]
+        public float tableSeconds = 1.4f;
 
         private readonly Dictionary<Expansion, Crossing> _crossings = new Dictionary<Expansion, Crossing>();
-        // The crossings still moving (span being drawn, porter walking, outpost unfolding). Update touches
-        // only these, and switches itself off when there are none, so a settled village costs nothing per frame.
+        // The crossings still moving (table rising, planks going in, porter walking, outpost unfolding). Update
+        // touches only these, and switches itself off when there are none, so a settled village costs nothing.
         private readonly List<Crossing> _moving = new List<Crossing>();
-        private readonly List<GameObject> _plateaus = new List<GameObject>();
         // Pieces still to be made, oldest first; Update makes them on a per-frame time budget.
         private readonly Queue<System.Action> _pending = new Queue<System.Action>();
+        private Crossing _latest, _founded;
 
         // Construction stops for the frame after this many seconds.
         private const float FrameBudget = 0.0015f;
         // A piece casts shadows only if at least two of its sides reach this size (metres).
         private const float ShadowMinSize = 0.01f;
+        // The rope bridge: deck width, plank thickness, post height above the deck and rope thickness (metres).
+        private const float DeckWidth = 0.036f, PlankThick = 0.0026f, PostHeight = 0.032f, RopeThick = 0.0018f;
+        // A plank pops in over this share of the build.
+        private const float PlankPop = 0.07f;
+        private static readonly Vector3 PorterSize = new Vector3(0.008f, 0.02f, 0.002f);
 
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
+        /// <summary>A piece that appears when the build reaches <see cref="At"/>, popping in to its full size.</summary>
+        private struct Bit
+        {
+            public Transform T;
+            public Vector3 Scale, Position;
+            public float At;
+        }
+
         private sealed class Crossing
         {
             public Transform Root;
-            public Transform Span;        // scaled 0..1 along its length as it is built
+            public LinkKind Kind;
+            public Transform Span;        // rope and ladder: scaled 0..1 along its length as it is built
+            public Transform Deck;        // bridge: the pivot at the near end, z along the span, y up
+            public readonly List<Bit> Bits = new List<Bit>();
+            public int Shown;             // bits already at full size, from the front of the list
+            public float Length, Rise, Sag;
             public Transform Porter;
             public Vector3 A, B;          // world-space ends
             public float Started;
+            public float Built;
+            public Transform Table;       // the paper table raised for a fallback surface, or null
+            public Transform TableShadow;
+            public float TableBorn = -1f;
             public Transform Outpost;
             public float Founded = -1f;
+            public Vector3 OutpostAt;
             public bool Moving;
+
+            /// <summary>The world point on the deck (or the straight span) at t, 0 at the near end, 1 at the far.</summary>
+            public Vector3 PointAt(float t)
+            {
+                if (Deck == null) return Vector3.Lerp(A, B, t);
+                return Deck.TransformPoint(new Vector3(0f, Rise * t + RopeBridge.Drop(t, Sag), Length * t));
+            }
         }
 
         private void Awake() => enabled = false; // nothing to animate until the first crossing
@@ -61,18 +97,11 @@ namespace Worldsmith.World
             enabled = true;
         }
 
-        /// <summary>Show the paper plateaus a fallback room invents, so the village has somewhere to go.</summary>
-        public void ShowRoom(RoomMap map)
-        {
-            foreach (var p in _plateaus) if (p != null) Destroy(p);
-            _plateaus.Clear();
-            if (map == null || map.IsRealRoom) return;
-            foreach (var id in new[] { RoomMap.FoldEast, RoomMap.FoldWest })
-            {
-                var s = map.Find(id);
-                if (s != null) _plateaus.Add(MakePlateau(s));
-            }
-        }
+        /// <summary>
+        /// The room is known. Nothing is drawn yet: a surface the village invents in an unscanned room gets its
+        /// paper table only when an expedition sets out for it (see <see cref="Begin"/>).
+        /// </summary>
+        public void ShowRoom(RoomMap map) { }
 
         public void Begin(Expansion e)
         {
@@ -82,12 +111,24 @@ namespace Worldsmith.World
             if (from == null || to == null) return;
 
             EdgePoints(from, to, out var a, out var b);
-            var c = new Crossing { Root = new GameObject($"Crossing {e.FromId}>{e.ToId}").transform, A = a, B = b, Started = Time.time };
+            var c = new Crossing { Root = new GameObject($"Crossing {e.FromId}>{e.ToId}").transform, A = a, B = b, Started = Time.time, Kind = e.Link };
             c.Root.SetParent(transform, false);
-            c.Span = MakeSpan(e.Link, a, b, c.Root);
-            c.Span.localScale = new Vector3(1f, 1f, 0.0001f);
+            if (NeedsTable(to))
+            {
+                MakeTable(c, to);
+                c.TableBorn = Time.time;
+                c.Started = Time.time + tableSeconds; // the planks go out once there is something to reach
+            }
+            if (e.Link == LinkKind.Bridge) MakeBridge(c);
+            else
+            {
+                c.Span = MakeSpan(e.Link, a, b, c.Root);
+                c.Span.localScale = new Vector3(1f, 1f, 0.0001f);
+            }
             c.Porter = MakePorter(c.Root);
+            c.OutpostAt = b;
             _crossings[e] = c;
+            _latest = c;
             Wake(c);
         }
 
@@ -95,13 +136,16 @@ namespace Worldsmith.World
         {
             if (e == null) return;
             if (!_crossings.TryGetValue(e, out var c)) { Begin(e); if (!_crossings.TryGetValue(e, out c)) return; }
-            c.Started = Mathf.Min(c.Started, Time.time - buildSeconds); // finish the span if time jumped
+            // Finish the table and the span if time jumped.
+            c.Started = Mathf.Min(c.Started, Time.time - buildSeconds);
+            if (c.TableBorn >= 0f) c.TableBorn = Mathf.Min(c.TableBorn, Time.time - tableSeconds);
             if (c.Outpost == null)
             {
-                c.Outpost = MakeOutpost(e, c.B, c.Root);
+                c.Outpost = MakeOutpost(e, c, c.Root);
                 c.Founded = Time.time;
             }
             if (c.Porter != null) c.Porter.gameObject.SetActive(false);
+            _founded = c;
             Wake(c);
         }
 
@@ -111,8 +155,33 @@ namespace Worldsmith.World
             foreach (var c in _crossings.Values) if (c.Root != null) Destroy(c.Root.gameObject);
             _crossings.Clear();
             _moving.Clear();
+            _latest = _founded = null;
             enabled = false;
-            ShowRoom(null);
+        }
+
+        /// <summary>
+        /// The crossing most recently begun or founded: its two ends, the point the build has reached and how
+        /// much of it is built (0..1). For a camera that follows the build. False when there is none.
+        /// </summary>
+        public bool TryLatest(out Vector3 from, out Vector3 to, out Vector3 front, out float built)
+        {
+            var c = _latest;
+            if (c == null || c.Root == null) { from = to = front = Vector3.zero; built = 0f; return false; }
+            from = c.A;
+            to = c.B;
+            built = c.Built;
+            front = c.PointAt(built);
+            return true;
+        }
+
+        /// <summary>Where the latest outpost stands, and the way it faces (from the crossing into the new ground).</summary>
+        public bool TryOutpost(out Vector3 at, out Vector3 facing)
+        {
+            var c = _founded;
+            if (c == null || c.Outpost == null) { at = facing = Vector3.zero; return false; }
+            at = c.Outpost.position;
+            facing = c.Outpost.forward;
+            return true;
         }
 
         private void Update()
@@ -134,18 +203,43 @@ namespace Worldsmith.World
         /// <summary>Moves one crossing on; returns false once it has nothing left to animate.</summary>
         private bool Animate(Crossing c)
         {
+            var rising = false;
+            if (c.Table != null && c.TableBorn >= 0f)
+            {
+                var u = Mathf.Clamp01((Time.time - c.TableBorn) / Mathf.Max(0.01f, tableSeconds));
+                var k = Mathf.Max(0.0001f, CubicBezier.EaseOut.Evaluate(u));
+                c.Table.localScale = new Vector3(1f, k, 1f);
+                if (c.TableShadow != null) c.TableShadow.localScale = new Vector3(k, 1f, k);
+                rising = u < 1f;
+            }
+
             var progress = Mathf.Clamp01((Time.time - c.Started) / Mathf.Max(0.01f, buildSeconds));
-            var built = CubicBezier.EaseOut.Evaluate(progress);
-            if (c.Span != null) c.Span.localScale = new Vector3(1f, 1f, Mathf.Max(0.0001f, built));
-            var walking = c.Porter != null && c.Porter.gameObject.activeSelf;
-            if (walking)
+            if (c.Deck != null)
+            {
+                // Plank by plank at a steady pace: a build that eased out would lay the far planks in a rush.
+                c.Built = progress;
+                AnimateBits(c);
+            }
+            else
+            {
+                c.Built = CubicBezier.EaseOut.Evaluate(progress);
+                if (c.Span != null) c.Span.localScale = new Vector3(1f, 1f, Mathf.Max(0.0001f, c.Built));
+            }
+
+            var walking = c.Porter != null && c.Porter.gameObject.activeSelf && progress > 0f;
+            if (c.Porter != null && c.Porter.gameObject.activeSelf)
             {
                 // Walks out to the end of what is built and back, carrying the next fold.
-                var along = Mathf.PingPong(Time.time * 0.35f, 1f) * built;
-                c.Porter.position = Vector3.Lerp(c.A, c.B, along) + Vector3.up * 0.012f;
-                var dir = c.B - c.A; dir.y = 0f;
-                if (dir.sqrMagnitude > 1e-6f) c.Porter.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
+                var along = Mathf.PingPong(Time.time * 0.35f, 1f) * c.Built;
+                var here = c.PointAt(along);
+                var ahead = c.PointAt(Mathf.Min(1f, along + 0.02f));
+                c.Porter.position = here + Vector3.up * (PorterSize.y * 0.5f);
+                var dir = ahead - here; dir.y = 0f;
+                if (dir.sqrMagnitude < 1e-8f) { dir = c.B - c.A; dir.y = 0f; }
+                if (dir.sqrMagnitude > 1e-8f) c.Porter.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
+                c.Porter.localScale = progress > 0f ? PorterSize : Vector3.one * 0.0001f; // waits for the table
             }
+
             var unfolding = false;
             if (c.Outpost != null && c.Founded >= 0f)
             {
@@ -153,7 +247,24 @@ namespace Worldsmith.World
                 c.Outpost.localScale = Vector3.one * Mathf.Max(0.0001f, CubicBezier.EaseOut.Evaluate(u));
                 unfolding = u < 1f;
             }
-            return progress < 1f || walking || unfolding;
+            return rising || progress < 1f || walking || unfolding || _pending.Count > 0 && c.Shown < c.Bits.Count;
+        }
+
+        /// <summary>Pops in the bridge's pieces the build has reached: each drops a little into place as it grows.</summary>
+        private void AnimateBits(Crossing c)
+        {
+            var allDone = true;
+            for (var i = c.Shown; i < c.Bits.Count; i++)
+            {
+                var bit = c.Bits[i];
+                if (bit.T == null) continue;
+                var s = PlankPop <= 0f ? (c.Built >= bit.At ? 1f : 0f) : Mathf.Clamp01((c.Built - bit.At) / PlankPop);
+                var k = CubicBezier.EaseOut.Evaluate(s);
+                bit.T.localScale = s <= 0f ? Vector3.one * 0.0001f : bit.Scale * Mathf.Max(0.0001f, k);
+                bit.T.localPosition = bit.Position + Vector3.up * (0.012f * (1f - k));
+                if (s < 1f) allDone = false;
+                else if (allDone) c.Shown = i + 1;
+            }
         }
 
         /// <summary>Where the crossing leaves the near edge of one surface and lands on the other.</summary>
@@ -165,6 +276,12 @@ namespace Worldsmith.World
             var fa = new Vector2(Mathf.Clamp(tc.x, fc.x - from.HalfX, fc.x + from.HalfX), Mathf.Clamp(tc.y, fc.y - from.HalfZ, fc.y + from.HalfZ));
             var tb = new Vector2(Mathf.Clamp(fa.x, tc.x - to.HalfX, tc.x + to.HalfX), Mathf.Clamp(fa.y, tc.y - to.HalfZ, tc.y + to.HalfZ));
             if (to.Kind == SurfaceKind.Floor) tb = fa + (fa - fc).normalized * 0.06f; // land just beyond the table edge
+            else
+            {
+                // Land a little way onto the far top, not on its very edge, so the posts stand on it.
+                var inward = tc - tb;
+                if (inward.sqrMagnitude > 1e-6f) tb += inward.normalized * Mathf.Min(0.015f, inward.magnitude);
+            }
             a = room.ToWorld(new Vec3(fa.x, from.Top, fa.y));
             b = room.ToWorld(new Vec3(tb.x, to.Top, tb.y));
             if (from == room.Map.Home) a = Shore(b, a);
@@ -189,6 +306,240 @@ namespace Worldsmith.World
             return t.TransformPoint(new Vector3(edge.x, island.TopY, edge.y));
         }
 
+        // ------------------------------------------------------------------ the paper table
+
+        /// <summary>A surface the village invented in an unscanned room: it needs a table under it to stand on.</summary>
+        private bool NeedsTable(RoomSurface to)
+        {
+            if (room?.Map == null || room.Map.IsRealRoom || to == null) return false;
+            if (to.Kind == SurfaceKind.Floor || to == room.Map.Home) return false;
+            return to.Id == RoomMap.FoldEast || to.Id == RoomMap.FoldWest;
+        }
+
+        /// <summary>
+        /// A folded paper table under a fallback surface: a top a little larger than the surface, an apron, four
+        /// legs folded into an L down to the floor with a low stretcher, ink lines along its edges, and a
+        /// contact shadow on the floor, so it reads as furniture standing in the room, not a plate in the air.
+        /// Built at once (a dozen pieces) and raised from the floor in <see cref="Animate"/>.
+        /// </summary>
+        private void MakeTable(Crossing c, RoomSurface s)
+        {
+            var top = room.ToWorld(s.Center);
+            var floor = room.ToWorld(new Vec3(s.Center.x, 0f, s.Center.z));
+            var height = Mathf.Max(0.05f, top.y - floor.y);
+            var right = room.ToWorld(new Vec3(s.Center.x + 1f, 0f, s.Center.z)) - floor;
+            var forward = room.ToWorld(new Vec3(s.Center.x, 0f, s.Center.z + 1f)) - floor;
+            right.y = 0f; forward.y = 0f;
+            var rot = forward.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(forward.normalized, Vector3.up) : Quaternion.identity;
+            if (forward.sqrMagnitude <= 1e-6f && right.sqrMagnitude > 1e-6f) rot = Quaternion.LookRotation(Vector3.Cross(right.normalized, Vector3.up), Vector3.up);
+
+            var t = new GameObject($"Paper table {s.Id}").transform;
+            t.SetParent(c.Root, false);
+            t.SetPositionAndRotation(floor, rot);
+            t.localScale = new Vector3(1f, 0.0001f, 1f);
+            c.Table = t;
+
+            var sx = s.HalfX * 2f * 1.25f;
+            var sz = s.HalfZ * 2f * 1.25f;
+            const float topThick = 0.01f;
+            var none = Quaternion.identity;
+            // The top, with an ink line under its edge, and an apron just below it.
+            Piece(t, new Vector3(sx, topThick, sz), new Vector3(0f, height - topThick * 0.5f, 0f), FolioPalette.Paper, none, true);
+            Piece(t, new Vector3(sx + 0.003f, 0.0035f, sz + 0.003f), new Vector3(0f, height - topThick - 0.0012f, 0f), FolioPalette.Ink, none, false);
+            const float apron = 0.026f, inset = 0.012f;
+            var ay = height - topThick - apron * 0.5f;
+            Piece(t, new Vector3(sx - 2f * inset, apron, 0.002f), new Vector3(0f, ay, -(sz * 0.5f - inset)), FolioPalette.PaperShade, none, false);
+            Piece(t, new Vector3(sx - 2f * inset, apron, 0.002f), new Vector3(0f, ay, sz * 0.5f - inset), FolioPalette.PaperShade, none, false);
+            Piece(t, new Vector3(0.002f, apron, sz - 2f * inset), new Vector3(-(sx * 0.5f - inset), ay, 0f), FolioPalette.PaperShade, none, false);
+            Piece(t, new Vector3(0.002f, apron, sz - 2f * inset), new Vector3(sx * 0.5f - inset, ay, 0f), FolioPalette.PaperShade, none, false);
+
+            // Four legs, each a strip of card folded lengthways into an L, its fold inked.
+            var legH = height - topThick;
+            const float legW = 0.018f, card = 0.0025f, legInset = 0.016f;
+            for (var i = 0; i < 4; i++)
+            {
+                var gx = (i & 1) == 0 ? -1f : 1f;
+                var gz = (i & 2) == 0 ? -1f : 1f;
+                var corner = new Vector3(gx * (sx * 0.5f - legInset), legH * 0.5f, gz * (sz * 0.5f - legInset));
+                Piece(t, new Vector3(legW, legH, card), corner + new Vector3(-gx * legW * 0.5f, 0f, 0f), FolioPalette.Paper, none, true);
+                Piece(t, new Vector3(card, legH, legW), corner + new Vector3(0f, 0f, -gz * legW * 0.5f), FolioPalette.PaperShade, none, true);
+                Piece(t, new Vector3(card * 1.3f, legH, card * 1.3f), corner, FolioPalette.Ink, none, false);
+            }
+            // A low stretcher between the legs, so the four read as one piece of furniture.
+            var sy = legH * 0.16f;
+            Piece(t, new Vector3(sx - 2f * legInset, 0.008f, card), new Vector3(0f, sy, -(sz * 0.5f - legInset)), FolioPalette.PaperShade, none, false);
+            Piece(t, new Vector3(sx - 2f * legInset, 0.008f, card), new Vector3(0f, sy, sz * 0.5f - legInset), FolioPalette.PaperShade, none, false);
+
+            // The contact shadow: soft see-through ink on the floor, darkest under the feet.
+            var material = FolioMaterials.SeeThrough;
+            if (material == null) return;
+            var shadow = new GameObject("Contact shadow").transform;
+            shadow.SetParent(c.Root, false);
+            shadow.SetPositionAndRotation(floor + Vector3.up * 0.0008f, rot);
+            shadow.localScale = new Vector3(0.0001f, 1f, 0.0001f);
+            c.TableShadow = shadow;
+            const int layers = 4;
+            for (var i = 0; i < layers; i++)
+            {
+                var k = Mathf.Lerp(1.25f, 0.9f, i / (float)(layers - 1));
+                Shade(shadow, PaperMeshes.Plinth, new Vector3(sx * k / 1.06f, 0.0001f, sz * k / 1.06f), new Vector3(0f, i * 0.0002f, 0f), 0.07f, material);
+            }
+            for (var i = 0; i < 4; i++)
+            {
+                var gx = (i & 1) == 0 ? -1f : 1f;
+                var gz = (i & 2) == 0 ? -1f : 1f;
+                var foot = new Vector3(gx * (sx * 0.5f - legInset), 0.001f, gz * (sz * 0.5f - legInset));
+                Shade(shadow, PaperMeshes.Blot, new Vector3(0.05f, 0.0001f, 0.05f), foot, 0.12f, material);
+                Shade(shadow, PaperMeshes.Blot, new Vector3(0.026f, 0.0001f, 0.026f), foot + Vector3.up * 0.0002f, 0.2f, material);
+            }
+        }
+
+        private static void Shade(Transform parent, Mesh mesh, Vector3 scale, Vector3 localPos, float alpha, Material material)
+        {
+            var go = new GameObject("Shadow layer");
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = scale;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = material;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            var colour = FolioPalette.Ink;
+            colour.a = alpha;
+            Tint(r, colour);
+        }
+
+        // ------------------------------------------------------------------ the rope bridge
+
+        /// <summary>
+        /// A paper rope bridge from A to B: two posts at each end, planks hung on a catenary (each turned to the
+        /// curve, a little askew, with an ink line under it), two rope handrails on their own shallower curve
+        /// and a string from each rail down to every plank. Every piece is a <see cref="Bit"/> that appears when
+        /// the build reaches it, so the bridge goes out plank by plank with its ropes.
+        /// </summary>
+        private void MakeBridge(Crossing c)
+        {
+            var d = c.B - c.A;
+            var flat = new Vector3(d.x, 0f, d.z);
+            var deck = new GameObject("Rope bridge").transform;
+            deck.SetParent(c.Root, false);
+            deck.SetPositionAndRotation(c.A, Quaternion.LookRotation(flat.sqrMagnitude > 1e-6f ? flat.normalized : Vector3.forward, Vector3.up));
+            c.Deck = deck;
+            c.Length = flat.magnitude;
+            c.Rise = d.y;
+            var span = Mathf.Max(0.01f, Mathf.Sqrt(c.Length * c.Length + c.Rise * c.Rise));
+            c.Sag = RopeBridge.Sag(span);
+            var n = RopeBridge.Planks(span);
+            var pitch = c.Length / n;
+            var halfW = DeckWidth * 0.5f;
+            var seed = ((int)(c.A.x * 1000f) * 73856093 ^ (int)(c.B.z * 1000f) * 19349663) & 0x3fffffff;
+            var lastAt = 1f - PlankPop;
+
+            // Near posts first, far posts last: the far ones are planted when the planks reach them.
+            for (var side = -1; side <= 1; side += 2)
+            {
+                Post(c, new Vector3(side * (halfW + 0.003f), 0f, -0.004f), 0f);
+                Post(c, new Vector3(side * (halfW + 0.003f), c.Rise, c.Length + 0.004f), lastAt);
+            }
+
+            var railSag = c.Sag * RopeBridge.RailSagShare;
+            for (var i = 0; i < n; i++)
+            {
+                var t = RopeBridge.PlankAt(i, n);
+                var at = i / (float)n * lastAt;
+                var y = c.Rise * t + RopeBridge.Drop(t, c.Sag);
+                var slope = c.Length > 1e-4f ? (c.Rise + RopeBridge.Slope(t, c.Sag)) / c.Length : 0f;
+                var pitchDeg = -Mathf.Atan(slope) * Mathf.Rad2Deg;
+                var h = Hash(seed + i * 31);
+                var yaw = (h - 0.5f) * 9f;
+                var roll = (Hash(seed + i * 17 + 5) - 0.5f) * 5f;
+                var rot = Quaternion.Euler(pitchDeg, yaw, roll);
+                var length = DeckWidth * (0.94f + 0.12f * Hash(seed + i * 7 + 3));
+                var plank = new Vector3(length, PlankThick, pitch * 0.74f);
+                var tone = Color.Lerp(FolioPalette.Paper, FolioPalette.PaperShade, 0.35f + 0.5f * h);
+                var centre = new Vector3((Hash(seed + i * 13) - 0.5f) * 0.003f, y - PlankThick * 0.5f, t * c.Length);
+                LaterBit(c, deck, plank, centre, tone, rot, at, true);
+                // An ink line under each plank, a hair larger, so the planks are drawn, not just lit.
+                LaterBit(c, deck, new Vector3(length + 0.0016f, 0.0012f, plank.z + 0.0016f), centre + rot * new Vector3(0f, -PlankThick * 0.5f - 0.0004f, 0f),
+                         FolioPalette.Ink, rot, at, false);
+
+                // The handrail ropes: one segment per plank on each side, hung from the posts, and a string
+                // from the rail down to the plank's end.
+                for (var side = -1; side <= 1; side += 2)
+                {
+                    var x = side * (halfW + 0.003f);
+                    var t0 = i / (float)n;
+                    var t1 = (i + 1) / (float)n;
+                    var p0 = new Vector3(x, PostHeight + c.Rise * t0 + RopeBridge.Drop(t0, railSag), t0 * c.Length);
+                    var p1 = new Vector3(x, PostHeight + c.Rise * t1 + RopeBridge.Drop(t1, railSag), t1 * c.Length);
+                    Rope(c, deck, p0, p1, RopeThick, FolioPalette.InkDim, at);
+                    var railAt = new Vector3(x, PostHeight + c.Rise * t + RopeBridge.Drop(t, railSag), t * c.Length);
+                    var plankEnd = new Vector3(side * length * 0.5f, y, t * c.Length);
+                    Rope(c, deck, plankEnd, railAt, RopeThick * 0.5f, FolioPalette.InkDim, at);
+                }
+                // The lower ropes the planks are tied to, along both edges of the deck.
+                for (var side = -1; side <= 1; side += 2)
+                {
+                    var t0 = i / (float)n;
+                    var t1 = (i + 1) / (float)n;
+                    var x = side * length * 0.5f;
+                    var p0 = new Vector3(x, c.Rise * t0 + RopeBridge.Drop(t0, c.Sag) - PlankThick * 0.5f, t0 * c.Length);
+                    var p1 = new Vector3(x, c.Rise * t1 + RopeBridge.Drop(t1, c.Sag) - PlankThick * 0.5f, t1 * c.Length);
+                    Rope(c, deck, p0, p1, RopeThick * 0.8f, FolioPalette.Ink, at);
+                }
+            }
+        }
+
+        /// <summary>A paper post with an ink cap and a knot of rope at its top.</summary>
+        private void Post(Crossing c, Vector3 foot, float at)
+        {
+            var h = PostHeight + 0.006f;
+            LaterBit(c, c.Deck, new Vector3(0.0045f, h, 0.0045f), foot + Vector3.up * (h * 0.5f - 0.003f), FolioPalette.PaperShade, Quaternion.identity, at, false);
+            LaterBit(c, c.Deck, new Vector3(0.0058f, 0.004f, 0.0058f), foot + Vector3.up * (h - 0.003f), FolioPalette.Ink, Quaternion.identity, at, false);
+        }
+
+        /// <summary>A straight length of rope between two deck-space points.</summary>
+        private void Rope(Crossing c, Transform deck, Vector3 p0, Vector3 p1, float thick, Color colour, float at)
+        {
+            var d = p1 - p0;
+            var len = d.magnitude;
+            if (len < 1e-5f) return;
+            var rot = Quaternion.LookRotation(d / len, Mathf.Abs(d.y) > len * 0.95f ? Vector3.forward : Vector3.up);
+            LaterBit(c, deck, new Vector3(thick, thick, len + thick * 0.6f), (p0 + p1) * 0.5f, colour, rot, at, false);
+        }
+
+        /// <summary>Queues a bridge piece; once made it is registered to pop in when the build reaches <paramref name="at"/>.</summary>
+        private void LaterBit(Crossing c, Transform parent, Vector3 size, Vector3 localPos, Color colour, Quaternion rotation, float at, bool? shadows)
+        {
+            _pending.Enqueue(() =>
+            {
+                if (parent == null) return;
+                var t = Piece(parent, size, localPos, colour, rotation, shadows);
+                c.Bits.Add(new Bit { T = t, Scale = size, Position = localPos, At = at });
+                // Sorted by when they appear, so AnimateBits can skip the finished front of the list.
+                var i = c.Bits.Count - 1;
+                while (i > 0 && c.Bits[i - 1].At > at) { var tmp = c.Bits[i - 1]; c.Bits[i - 1] = c.Bits[i]; c.Bits[i] = tmp; i--; }
+                if (i < c.Shown) c.Shown = i;
+                if (c.Built < at || PlankPop > 0f && c.Built < at + PlankPop) t.localScale = Vector3.one * 0.0001f;
+                if (!c.Moving) Wake(c);
+            });
+            enabled = true; // Update makes it
+        }
+
+        private static float Hash(int n)
+        {
+            unchecked
+            {
+                var h = (uint)n * 747796405u + 2891336453u;
+                h = ((h >> (int)((h >> 28) + 4u)) ^ h) * 277803737u;
+                h = (h >> 22) ^ h;
+                return (h & 0xFFFFFF) / (float)0x1000000;
+            }
+        }
+
+        // ------------------------------------------------------------------ ropes and ladders
+
         private Transform MakeSpan(LinkKind link, Vector3 a, Vector3 b, Transform parent)
         {
             // A pivot at the start, pointing at the end, so scaling z grows the span from a towards b.
@@ -203,11 +554,6 @@ namespace Worldsmith.World
             // appear in place; the long members come first, the rungs and pennants follow.
             switch (link)
             {
-                case LinkKind.Bridge:
-                    Later(pivot, new Vector3(0.035f, 0.002f, len), new Vector3(0f, 0f, len * 0.5f), FolioPalette.Paper);
-                    Later(pivot, new Vector3(0.002f, 0.012f, len), new Vector3(-0.018f, 0.006f, len * 0.5f), FolioPalette.PaperShade);
-                    Later(pivot, new Vector3(0.002f, 0.012f, len), new Vector3(0.018f, 0.006f, len * 0.5f), FolioPalette.PaperShade);
-                    break;
                 case LinkKind.Ladder:
                     Later(pivot, new Vector3(0.002f, 0.002f, len), new Vector3(-0.012f, 0f, len * 0.5f), FolioPalette.Ink);
                     Later(pivot, new Vector3(0.002f, 0.002f, len), new Vector3(0.012f, 0f, len * 0.5f), FolioPalette.Ink);
@@ -223,67 +569,92 @@ namespace Worldsmith.World
             return pivot;
         }
 
-        private Transform MakeOutpost(Expansion e, Vector3 landing, Transform parent)
+        // ------------------------------------------------------------------ the outpost
+
+        /// <summary>
+        /// The outpost at the crossing's far end, facing from the crossing into the new ground: a vermilion flag
+        /// by the bridge head, a tent and a hut with a lit window a little way in, two crates, and a paper sign on
+        /// a stake with the place's name. It unfolds from a point over most of a second, so its pieces are made
+        /// over the first few frames of that without being missed.
+        /// </summary>
+        private Transform MakeOutpost(Expansion e, Crossing c, Transform parent)
         {
             var root = new GameObject($"Outpost {e.OutpostName}").transform;
             root.SetParent(parent, false);
-            root.position = landing;
-            root.localScale = Vector3.one * 0.0001f;
-
-            // Three paper houses in a loose arc, leader first. The outpost unfolds from a point over most
-            // of a second, so its pieces are made over the first few frames of that without being missed.
-            var idLength = e.ToId != null ? e.ToId.Length : 0;
-            for (var i = 0; i < 3; i++)
+            var into = c.B - c.A;
+            var to = room?.Map?.Find(e.ToId);
+            if (to != null && to.Kind != SurfaceKind.Floor)
             {
-                var angle = (i - 1) * 40f * Mathf.Deg2Rad;
-                var pos = new Vector3(Mathf.Sin(angle) * 0.045f, 0f, Mathf.Cos(angle) * 0.045f + 0.03f);
-                var h = 0.022f + 0.008f * ((i + idLength) % 3);
-                Later(root, new Vector3(0.024f, h, 0.024f), pos + Vector3.up * h * 0.5f, FolioPalette.Paper);
-                Later(root, new Vector3(0.018f, 0.018f, 0.025f), pos + Vector3.up * h, FolioPalette.PaperShade, Quaternion.Euler(0f, 0f, 45f));
+                var centre = room.ToWorld(to.Center) - c.B;
+                if (new Vector2(centre.x, centre.z).sqrMagnitude > 0.0004f) into = centre;
             }
+            into.y = 0f;
+            root.SetPositionAndRotation(c.OutpostAt, Quaternion.LookRotation(into.sqrMagnitude > 1e-6f ? into.normalized : Vector3.forward, Vector3.up));
+            root.localScale = Vector3.one * 0.0001f;
+            var none = Quaternion.identity;
 
-            // The pennant: an ink pole and a vermilion flag, the one accent in the outpost.
-            Later(root, new Vector3(0.0015f, 0.07f, 0.0015f), new Vector3(0f, 0.035f, -0.01f), FolioPalette.Ink);
-            Later(root, new Vector3(0.028f, 0.016f, 0.001f), new Vector3(0.014f, 0.062f, -0.01f), FolioPalette.Accent);
+            // The flag by the bridge head: an ink pole and a vermilion pennant, the one accent here.
+            Later(root, new Vector3(0.0018f, 0.078f, 0.0018f), new Vector3(0.03f, 0.039f, 0.012f), FolioPalette.Ink);
+            Later(root, new Vector3(0.028f, 0.016f, 0.0012f), new Vector3(0.044f, 0.068f, 0.012f), FolioPalette.Accent, Quaternion.Euler(0f, -12f, 0f));
+
+            // The tent: a folded gable of paper with an ink ridge and a dark doorway.
+            var tent = Child(root, "Tent", new Vector3(-0.03f, 0f, 0.058f), Quaternion.Euler(0f, 24f, 0f));
+            LaterMesh(tent, PaperMeshes.GableRoof, new Vector3(0.044f, 0.058f, 0.05f), Vector3.zero, FolioPalette.Paper, none);
+            Later(tent, new Vector3(0.0016f, 0.0016f, 0.052f), new Vector3(0f, 0.6f * 0.058f, 0f), FolioPalette.Ink);
+            Later(tent, new Vector3(0.01f, 0.016f, 0.0008f), new Vector3(0f, 0.008f, -0.0253f), FolioPalette.Ink);
+
+            // The hut: card walls, a shaded roof, an ink door and a lit window.
+            var hut = Child(root, "Hut", new Vector3(0.034f, 0f, 0.08f), Quaternion.Euler(0f, -16f, 0f));
+            Later(hut, new Vector3(0.032f, 0.024f, 0.03f), new Vector3(0f, 0.012f, 0f), FolioPalette.Paper);
+            LaterMesh(hut, PaperMeshes.GableRoof, new Vector3(0.04f, 0.032f, 0.036f), new Vector3(0f, 0.024f, 0f), FolioPalette.PaperShade, none);
+            Later(hut, new Vector3(0.041f, 0.0015f, 0.037f), new Vector3(0f, 0.0238f, 0f), FolioPalette.Ink);
+            Later(hut, new Vector3(0.008f, 0.014f, 0.0008f), new Vector3(-0.006f, 0.007f, -0.0153f), FolioPalette.Ink);
+            Later(hut, new Vector3(0.006f, 0.006f, 0.0008f), new Vector3(0.008f, 0.014f, -0.0153f), FolioPalette.Glow);
+
+            // Two crates carried over the bridge.
+            Later(root, new Vector3(0.012f, 0.012f, 0.012f), new Vector3(-0.004f, 0.006f, 0.022f), FolioPalette.PaperShade, Quaternion.Euler(0f, 18f, 0f));
+            Later(root, new Vector3(0.009f, 0.009f, 0.009f), new Vector3(0.008f, 0.0045f, 0.03f), FolioPalette.PaperShade, Quaternion.Euler(0f, -9f, 0f));
+
+            // The sign: a stake and a paper slip with the place's name, turned to the viewer.
+            Later(root, new Vector3(0.0016f, 0.052f, 0.0016f), new Vector3(-0.036f, 0.026f, 0.012f), FolioPalette.Ink);
+            var sign = Child(root, "Sign", new Vector3(-0.036f, 0.062f, 0.012f), none);
+            sign.gameObject.AddComponent<FaceCamera>();
+            Later(sign, new Vector3(0.116f, 0.026f, 0.0015f), new Vector3(0f, 0f, 0.0012f), FolioPalette.Ink);
+            Later(sign, new Vector3(0.112f, 0.022f, 0.002f), Vector3.zero, FolioPalette.Paper);
 
             var label = new GameObject("Name").AddComponent<TextMeshPro>();
-            label.transform.SetParent(root, false);
-            label.transform.localPosition = new Vector3(0f, 0.09f, -0.01f);
+            label.transform.SetParent(sign, false);
+            label.transform.localPosition = new Vector3(0f, 0f, -0.0016f);
             label.text = ModelText.Safe(e.OutpostName);
-            label.fontSize = 0.12f;
+            label.fontSize = 0.13f;
             label.alignment = TextAlignmentOptions.Center;
             label.color = FolioPalette.Ink;
-            label.rectTransform.sizeDelta = new Vector2(0.3f, 0.04f);
+            label.rectTransform.sizeDelta = new Vector2(0.104f, 0.02f);
             label.textWrappingMode = TextWrappingModes.NoWrap;
             label.Voice();
             label.FitInside(0.5f); // one line that shrinks to fit, never cut
-            label.gameObject.AddComponent<FaceCamera>();
             return root;
         }
 
-        private GameObject MakePlateau(RoomSurface s)
+        private static Transform Child(Transform parent, string name, Vector3 localPos, Quaternion localRot)
         {
-            var go = new GameObject($"Paper plateau {s.Id}");
-            go.transform.SetParent(transform, false);
-            var top = room.ToWorld(s.Center);
-            var floor = room.ToWorld(new Vec3(s.Center.x, 0f, s.Center.z));
-            var height = Mathf.Max(0.02f, top.y - floor.y);
-            go.transform.position = floor;
-            // A folded paper column: a pleated stand with a flat cap the village can live on.
-            Piece(go.transform, new Vector3(s.HalfX * 1.2f, height, s.HalfZ * 1.2f), new Vector3(0f, height * 0.5f, 0f), FolioPalette.PaperShade,
-                  Quaternion.Euler(0f, 45f, 0f), null);
-            Piece(go.transform, new Vector3(s.HalfX * 2f, 0.004f, s.HalfZ * 2f), new Vector3(0f, height, 0f), FolioPalette.Paper, Quaternion.identity, null);
-            return go;
+            var t = new GameObject(name).transform;
+            t.SetParent(parent, false);
+            t.localPosition = localPos;
+            t.localRotation = localRot;
+            return t;
         }
 
         private Transform MakePorter(Transform parent)
         {
-            var p = Piece(parent, new Vector3(0.008f, 0.02f, 0.002f), Vector3.zero, FolioPalette.Ink, Quaternion.identity, false);
+            var p = Piece(parent, PorterSize, Vector3.zero, FolioPalette.Ink, Quaternion.identity, false);
             p.name = "Porter";
             var load = Piece(p, new Vector3(1.6f, 0.5f, 3f), new Vector3(0f, 0.7f, 0f), FolioPalette.Paper, Quaternion.identity, false);
             load.name = "Fold";
             return p;
         }
+
+        // ------------------------------------------------------------------ pieces
 
         /// <summary>Queues a piece to be made on a later frame (skipped if its parent is gone by then).</summary>
         private void Later(Transform parent, Vector3 size, Vector3 localPos, Color colour, Quaternion? rotation = null)
@@ -291,6 +662,17 @@ namespace Worldsmith.World
             var rot = rotation ?? Quaternion.identity;
             _pending.Enqueue(() => { if (parent != null) Piece(parent, size, localPos, colour, rot, null); });
             enabled = true; // Update makes it
+        }
+
+        private void LaterMesh(Transform parent, Mesh mesh, Vector3 size, Vector3 localPos, Color colour, Quaternion rotation)
+        {
+            _pending.Enqueue(() =>
+            {
+                if (parent == null) return;
+                var t = Piece(parent, size, localPos, colour, rotation, null);
+                t.GetComponent<MeshFilter>().sharedMesh = mesh;
+            });
+            enabled = true;
         }
 
         /// <summary>
@@ -310,11 +692,16 @@ namespace Worldsmith.World
             if (m != null) r.sharedMaterial = m;
             var cast = shadows ?? CastsShadow(size);
             if (!cast) r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            Tint(r, colour);
+            return go.transform;
+        }
+
+        private static void Tint(Renderer r, Color colour)
+        {
             if (_block == null) _block = new MaterialPropertyBlock();
             _block.Clear();
             _block.SetColor(BaseColorId, colour);
             r.SetPropertyBlock(_block);
-            return go.transform;
         }
 
         private static bool CastsShadow(Vector3 size)
