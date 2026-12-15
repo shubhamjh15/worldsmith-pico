@@ -79,22 +79,16 @@ namespace Worldsmith.World
         public RainbowView Rainbow => _rainbow != null && _rainbow.Showing ? _rainbow : null;
 
         /// <summary>
-        /// Stands a paper rainbow (RainbowView) on the island, its feet in the top sheet near the middle and drawn a
-        /// little toward over (where the rain fell), so it arches over the village rather than off its edge. False if
-        /// there is no island or no paper to make it from: then there is no rainbow, and nobody should say there is.
+        /// Stands a paper rainbow (RainbowView) behind the island as the viewer sees it, its feet on the sea round the
+        /// island, arching over the bay with the village in front of it (over, where the rain fell, is used only by an
+        /// island with no shape yet). False if there is no island or no paper to make it from: then there is no
+        /// rainbow, and nobody should say there is.
         /// </summary>
         public bool ShowRainbow(Vector3 over)
         {
             if (island == null) return false;
             // A rainbow is a daylight thing: none at dusk or after, so nobody calls out one that can't be there.
             if (!Worldsmith.Core.Design.RainbowArc.SkyAllows(_night)) return false;
-            var t = island.transform;
-            var up = t.up;
-            var size = island.islandSize * t.lossyScale.x;
-            var top = t.position + up * (island.TopY * t.lossyScale.y);
-            var toward = Vector3.ProjectOnPlane(over - top, up);
-            // The feet sink 3 mm into the paper, so the strips stand in the island rather than on a point.
-            var foot = top + Vector3.ClampMagnitude(toward, size * 0.1f) - up * 0.003f;
             if (_rainbow == null)
             {
                 var go = new GameObject("Rainbow");
@@ -102,7 +96,16 @@ namespace Worldsmith.World
                 _rainbow = go.AddComponent<RainbowView>();
             }
             _rainbow.Sky(_night, _villageClock, _villagePace);
-            if (_rainbow.Show(foot, up, size * 0.34f)) return true;
+            // Behind the village from the viewer, its feet on the sea round the island (RainbowFeet).
+            if (_rainbow.Show(island)) return true;
+            // An island with no shape yet: over its middle, a little toward where the rain fell, feet in the top sheet.
+            var t = island.transform;
+            var up = t.up;
+            var size = island.islandSize * t.lossyScale.x;
+            var top = t.position + up * (island.TopY * t.lossyScale.y);
+            var toward = Vector3.ProjectOnPlane(over - top, up);
+            var foot = top + Vector3.ClampMagnitude(toward, size * 0.1f) - up * 0.003f;
+            if (_rainbow.Show(foot, up, size * Worldsmith.Core.Design.RainbowFeet.Radius)) return true;
             _rainbow.gameObject.SetActive(false);
             return false;
         }

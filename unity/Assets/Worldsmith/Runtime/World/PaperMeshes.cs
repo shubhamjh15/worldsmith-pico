@@ -32,38 +32,186 @@ namespace Worldsmith.World
             }
         }
 
-        private static Mesh _dollBody, _dollHead;
+        private static Mesh _dollBody, _dollHead, _dollCap, _dollTallCap;
+
+        // The doll's tunic as rows up its height (figure units): y, half width, half depth. The depth is about two
+        // fifths of the width here, and the body's 1.4 depth scale makes it 55 to 60% of the width as seen, so the
+        // tunic reads as a folded card prism from any side, not a sheet.
+        private static readonly float[] TunicY = { -0.62f, 0.2f, 0.31f };
+        private static readonly float[] TunicW = { 0.42f, 0.3f, 0.12f };
+        private static readonly float[] TunicD = { 0.17f, 0.13f, 0.07f };
+        // The head: a faceted ball, round across, a little shallower front to back (figure units, before the depth scale).
+        private const float HeadY = 0.63f, HeadR = 0.32f, HeadDepth = 0.2f;
 
         /// <summary>
         /// A paper doll's tunic, in the same figure units as <see cref="Figure"/> (2 tall, y from -1 to 1, facing +z):
-        /// a flared hem at y = -0.62, sloping shoulders at 0.24 and a short neck up to 0.31. Legs, arms and the head
-        /// are separate pieces (see <see cref="DollHead"/>), so they can move and be outlined on their own.
+        /// a flared hem at y = -0.62, sloping shoulders at 0.2 and a short neck up to 0.31. Its cross-section is a
+        /// rounded, faceted card prism (each facet flat, so it reads as folded card), so the doll has body seen from the
+        /// side as well as the front. Legs, arms and the head are separate pieces (see <see cref="DollHead"/>), so they
+        /// can move and be outlined on their own.
         /// </summary>
         public static Mesh DollBody
         {
             get
             {
                 if (_dollBody != null) return _dollBody;
-                _dollBody = Extrude(new[]
-                {
-                    new Vector2(-0.42f, -0.62f), new Vector2(0.42f, -0.62f), new Vector2(0.3f, 0.2f),
-                    new Vector2(0.12f, 0.31f), new Vector2(-0.12f, 0.31f), new Vector2(-0.3f, 0.2f),
-                }, 0.12f);
+                _dollBody = Loft(TunicY, TunicW, TunicD, 12, 3f);
                 _dollBody.name = "Paper doll body";
                 return _dollBody;
             }
         }
 
-        /// <summary>A paper doll's head: a round card disc of radius 0.32 centred at y = 0.63, 0.12 thick, in figure units.</summary>
+        /// <summary>
+        /// A paper doll's head: a faceted ball of radius 0.32 centred at y = 0.63, 0.2 deep front to back (in figure
+        /// units), so it is a round head from the side as well as the front.
+        /// </summary>
         public static Mesh DollHead
         {
             get
             {
                 if (_dollHead != null) return _dollHead;
-                _dollHead = Extrude(Circle(new Vector2(0f, 0.63f), 0.32f, 16), 0.12f);
+                _dollHead = Ball(new Vector3(0f, HeadY, 0f), new Vector3(HeadR, HeadR, HeadDepth), 12, 7);
                 _dollHead.name = "Paper doll head";
                 return _dollHead;
             }
+        }
+
+        /// <summary>
+        /// How far the front of the doll (tunic or head) stands out at height y, in figure units before the body's depth
+        /// scale: where an apron, a sash or a pair of goggles goes so it lies on the doll rather than inside it.
+        /// </summary>
+        public static float DollFront(float y)
+        {
+            if (y >= TunicY[TunicY.Length - 1])
+            {
+                var k = (y - HeadY) / HeadR;
+                return k >= 1f ? 0f : HeadDepth * Mathf.Sqrt(Mathf.Max(0f, 1f - k * k));
+            }
+            if (y <= TunicY[0]) return TunicD[0];
+            for (var i = 1; i < TunicY.Length; i++)
+                if (y <= TunicY[i]) return Mathf.Lerp(TunicD[i - 1], TunicD[i], (y - TunicY[i - 1]) / (TunicY[i] - TunicY[i - 1]));
+            return TunicD[TunicD.Length - 1];
+        }
+
+        /// <summary>
+        /// A peaked cap for a doll: a faceted cone, 1 wide at its base, 0.55 tall and 0.4 deep, resting on y = 0, so it
+        /// sits on the round head as a hat from every side.
+        /// </summary>
+        public static Mesh DollCap
+        {
+            get
+            {
+                if (_dollCap != null) return _dollCap;
+                _dollCap = Loft(new[] { 0f, 0.55f }, new[] { 0.5f, 0.02f }, new[] { 0.2f, 0.01f }, 10, 2.2f);
+                _dollCap.name = "Paper doll cap";
+                return _dollCap;
+            }
+        }
+
+        /// <summary>A tall pointed hat for a doll: 1 wide at its base, 1.15 tall and 0.4 deep, its tip leaning a little.</summary>
+        public static Mesh DollTallCap
+        {
+            get
+            {
+                if (_dollTallCap != null) return _dollTallCap;
+                _dollTallCap = Loft(new[] { 0f, 1.15f }, new[] { 0.5f, 0.02f }, new[] { 0.2f, 0.01f }, 10, 2.2f, new Vector2(0.08f, 0f));
+                _dollTallCap.name = "Paper doll tall hat";
+                return _dollTallCap;
+            }
+        }
+
+        /// <summary>
+        /// A faceted prism lofted up y through rows of rounded cross-sections: at ys[i], a superellipse (power
+        /// <paramref name="power"/>, 2 is an ellipse, higher is squarer) of half width ws[i] (x) and half depth ds[i]
+        /// (z), with <paramref name="segments"/> facets round. Every facet is flat (split vertices), so it reads as
+        /// folded card; the top and bottom are capped. <paramref name="lean"/> shifts the last row (x, z), for a tip that leans.
+        /// </summary>
+        public static Mesh Loft(IList<float> ys, IList<float> ws, IList<float> ds, int segments, float power, Vector2 lean = default)
+        {
+            var rows = ys.Count;
+            var ring = new Vector3[rows, segments];
+            for (var r = 0; r < rows; r++)
+            {
+                var shift = r == rows - 1 ? lean : Vector2.zero;
+                for (var i = 0; i < segments; i++)
+                {
+                    var a = i * Mathf.PI * 2f / segments;
+                    float c = Mathf.Cos(a), s = Mathf.Sin(a);
+                    var x = Mathf.Sign(c) * Mathf.Pow(Mathf.Abs(c), 2f / power) * ws[r];
+                    var z = Mathf.Sign(s) * Mathf.Pow(Mathf.Abs(s), 2f / power) * ds[r];
+                    ring[r, i] = new Vector3(x + shift.x, ys[r], z + shift.y);
+                }
+            }
+            var v = new List<Vector3>();
+            var n = new List<Vector3>();
+            var t = new List<int>();
+            var centre = Vector3.zero;
+            for (var r = 0; r < rows; r++) for (var i = 0; i < segments; i++) centre += ring[r, i];
+            centre /= rows * segments;
+            for (var r = 0; r + 1 < rows; r++)
+                for (var i = 0; i < segments; i++)
+                {
+                    var j = (i + 1) % segments;
+                    Tri(v, n, t, ring[r, i], ring[r, j], ring[r + 1, j], centre);
+                    Tri(v, n, t, ring[r, i], ring[r + 1, j], ring[r + 1, i], centre);
+                }
+            // Caps, fanned from each end row's middle.
+            for (var e = 0; e < 2; e++)
+            {
+                var r = e == 0 ? 0 : rows - 1;
+                var mid = Vector3.zero;
+                for (var i = 0; i < segments; i++) mid += ring[r, i];
+                mid /= segments;
+                for (var i = 0; i < segments; i++) Tri(v, n, t, mid, ring[r, i], ring[r, (i + 1) % segments], centre);
+            }
+            var mesh = new Mesh();
+            mesh.SetVertices(v);
+            mesh.SetNormals(n);
+            mesh.SetTriangles(t, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>A faceted ellipsoid of the given radii about a centre: <paramref name="around"/> facets round, <paramref name="up"/> bands from pole to pole.</summary>
+        public static Mesh Ball(Vector3 centre, Vector3 radii, int around, int up)
+        {
+            var v = new List<Vector3>();
+            var n = new List<Vector3>();
+            var t = new List<int>();
+            Vector3 P(int band, int i)
+            {
+                var lat = Mathf.PI * band / up - Mathf.PI * 0.5f;
+                var lon = Mathf.PI * 2f * i / around;
+                var c = Mathf.Cos(lat);
+                return centre + new Vector3(Mathf.Cos(lon) * c * radii.x, Mathf.Sin(lat) * radii.y, Mathf.Sin(lon) * c * radii.z);
+            }
+            for (var b = 0; b < up; b++)
+                for (var i = 0; i < around; i++)
+                {
+                    var j = (i + 1) % around;
+                    if (b > 0) Tri(v, n, t, P(b, i), P(b, j), P(b + 1, j), centre);
+                    if (b < up - 1 || b == 0) Tri(v, n, t, P(b, i), P(b + 1, j), P(b + 1, i), centre);
+                }
+            var mesh = new Mesh();
+            mesh.SetVertices(v);
+            mesh.SetNormals(n);
+            mesh.SetTriangles(t, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>One flat triangle, wound so its front faces away from <paramref name="inside"/>; skipped when it has no area.</summary>
+        private static void Tri(List<Vector3> v, List<Vector3> n, List<int> t, Vector3 a, Vector3 b, Vector3 c, Vector3 inside)
+        {
+            var normal = Vector3.Cross(b - a, c - a);
+            if (normal.sqrMagnitude < 1e-12f) return;
+            normal.Normalize();
+            if (Vector3.Dot(normal, (a + b + c) / 3f - inside) < 0f) { normal = -normal; var tmp = b; b = c; c = tmp; }
+            var s = v.Count;
+            v.Add(a); v.Add(b); v.Add(c);
+            n.Add(normal); n.Add(normal); n.Add(normal);
+            // Unity's front faces are clockwise seen from the front: Cross(b - a, c - a) points out of the front.
+            t.Add(s); t.Add(s + 1); t.Add(s + 2);
         }
 
         /// <summary>A folded gable roof, 1 unit wide (x), 1 deep (z), 0.6 tall (y), resting on y = 0.</summary>

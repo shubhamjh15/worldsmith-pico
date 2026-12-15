@@ -8,14 +8,16 @@ namespace Worldsmith.World
     /// Dresses a villager's paper cut-out for its role (see Core Costumes): a hat, an apron, a basket or a
     /// tool, each a few pieces of tinted card on the shared paper material, so the silhouette tells a fisher
     /// from a smith at arm's length. Pieces are children of the figure's body, in the figure's own units
-    /// (2 tall, y from -1 to 1, the head's top at 0.97, facing +z), so they hop, lean and squash with it.
+    /// (2 tall, y from -1 to 1, the head's top at 0.95, facing +z), so they hop, lean and squash with it. The doll has
+    /// real depth (PaperDoll), so anything worn on its front or back sits on its surface there (PaperMeshes.DollFront),
+    /// and hats are rounded cones that sit on the round head from every side.
     /// Built once when the villager is made; nothing here runs per frame.
     /// Tools stay close to the body (a rod at most 14 degrees off upright, nothing past 0.9 figure units to the
     /// side), so a villager at a building's door never pokes a rod or a plank through its wall or roof.
     /// </summary>
     public static class VillagerCostume
     {
-        private static Mesh _cone, _tallCone, _bell, _star;
+        private static Mesh _bell, _star;
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
@@ -38,8 +40,8 @@ namespace Worldsmith.World
                     top = 1.13f;
                     break;
                 case Costume.Smith:
-                    Piece(body, PaperMeshes.Box, new Vector3(0f, -0.38f, 0.07f), Vector3.zero, new Vector3(0.64f, 1.05f, 0.04f), Color.Lerp(ink, dim, 0.4f), material);
-                    Piece(body, PaperMeshes.Box, new Vector3(0f, 0.1f, 0.07f), Vector3.zero, new Vector3(0.36f, 0.3f, 0.04f), Color.Lerp(ink, dim, 0.4f), material);
+                    Piece(body, PaperMeshes.Box, new Vector3(0f, -0.38f, Front(-0.38f, 0.02f)), Vector3.zero, new Vector3(0.64f, 1.05f, 0.04f), Color.Lerp(ink, dim, 0.4f), material);
+                    Piece(body, PaperMeshes.Box, new Vector3(0f, 0.1f, Front(0.1f, 0.02f)), Vector3.zero, new Vector3(0.36f, 0.3f, 0.04f), Color.Lerp(ink, dim, 0.4f), material);
                     Piece(body, PaperMeshes.Box, new Vector3(-0.55f, -0.25f, 0.06f), new Vector3(0f, 0f, 20f), new Vector3(0.07f, 0.8f, 0.06f), leather, material);
                     Piece(body, PaperMeshes.Box, new Vector3(-0.69f, 0.13f, 0.06f), new Vector3(0f, 0f, 20f), new Vector3(0.36f, 0.17f, 0.13f), dim, material);
                     break;
@@ -51,7 +53,7 @@ namespace Worldsmith.World
                     top = 1.08f;
                     break;
                 case Costume.Lookout:
-                    Piece(body, Cone, new Vector3(0f, 0.86f, 0f), Vector3.zero, new Vector3(0.85f, 0.85f, 1.2f), Color.Lerp(FolioPalette.Help, ink, 0.25f), material);
+                    Piece(body, PaperMeshes.DollCap, new Vector3(0f, 0.84f, 0f), Vector3.zero, new Vector3(0.85f, 0.85f, 1f), Color.Lerp(FolioPalette.Help, ink, 0.25f), material);
                     Piece(body, PaperMeshes.Box, new Vector3(0.5f, 0.64f, 0.08f), new Vector3(0f, 0f, 12f), new Vector3(0.62f, 0.13f, 0.13f), dim, material);
                     Piece(body, PaperMeshes.Box, new Vector3(0.82f, 0.71f, 0.08f), new Vector3(0f, 0f, 12f), new Vector3(0.1f, 0.2f, 0.18f), ink, material);
                     top = 1.33f;
@@ -64,34 +66,34 @@ namespace Worldsmith.World
                     top = 1.12f;
                     break;
                 case Costume.StarHat:
-                    Piece(body, TallCone, new Vector3(0f, 0.84f, 0f), Vector3.zero, new Vector3(0.84f, 1f, 1.2f), Color.Lerp(FolioPalette.Help, ink, 0.4f), material);
-                    Piece(body, PaperMeshes.Box, new Vector3(0f, 0.85f, 0f), Vector3.zero, new Vector3(1.05f, 0.06f, 0.55f), Color.Lerp(FolioPalette.Help, ink, 0.4f), material);
-                    Piece(body, Star, new Vector3(0.02f, 1.22f, 0.1f), Vector3.zero, new Vector3(0.3f, 0.3f, 1f), FolioPalette.Wonder, material);
+                    Piece(body, PaperMeshes.DollTallCap, new Vector3(0f, 0.84f, 0f), Vector3.zero, new Vector3(0.84f, 1f, 1f), Color.Lerp(FolioPalette.Help, ink, 0.4f), material);
+                    Piece(body, PaperMeshes.Blot, new Vector3(0f, 0.85f, 0f), Vector3.zero, new Vector3(1.05f, 0.06f, 0.6f), Color.Lerp(FolioPalette.Help, ink, 0.4f), material);
+                    Piece(body, Star, new Vector3(0.05f, 1.22f, 0.16f), Vector3.zero, new Vector3(0.3f, 0.3f, 1f), FolioPalette.Wonder, material);
                     top = 1.98f;
                     break;
                 case Costume.Trader:
-                    Piece(body, PaperMeshes.Box, new Vector3(0f, -0.08f, -0.2f), Vector3.zero, new Vector3(0.82f, 0.85f, 0.32f), leather, material);
-                    Piece(body, PaperMeshes.Blot, new Vector3(0f, 0.42f, -0.2f), new Vector3(0f, 0f, 90f), new Vector3(0.28f, 1.15f, 0.28f), Color.Lerp(FolioPalette.Mischief, FolioPalette.Paper, 0.35f), material);
+                    Piece(body, PaperMeshes.Box, new Vector3(0f, -0.08f, -Front(-0.08f, 0.15f)), Vector3.zero, new Vector3(0.82f, 0.85f, 0.32f), leather, material);
+                    Piece(body, PaperMeshes.Blot, new Vector3(0f, 0.42f, -Front(-0.08f, 0.15f)), new Vector3(0f, 0f, 90f), new Vector3(0.28f, 1.15f, 0.28f), Color.Lerp(FolioPalette.Mischief, FolioPalette.Paper, 0.35f), material);
                     break;
                 case Costume.Goggles:
                     Piece(body, PaperMeshes.Box, new Vector3(0f, 0.95f, 0f), Vector3.zero, new Vector3(0.7f, 0.12f, 0.5f), dim, material);
-                    Piece(body, PaperMeshes.Box, new Vector3(0f, 0.66f, 0.07f), Vector3.zero, new Vector3(0.8f, 0.07f, 0.04f), ink, material);
+                    Piece(body, PaperMeshes.Box, new Vector3(0f, 0.66f, 0f), Vector3.zero, new Vector3(0.68f, 0.07f, 0.44f), ink, material);
                     for (var side = -1; side <= 1; side += 2)
                     {
-                        Piece(body, PaperMeshes.Blot, new Vector3(0.17f * side, 0.66f, 0.1f), new Vector3(90f, 0f, 0f), new Vector3(0.27f, 0.04f, 0.27f), Color.Lerp(FolioPalette.Glow, Color.white, 0.5f), material);
-                        Piece(body, PaperMeshes.Ring, new Vector3(0.17f * side, 0.66f, 0.12f), new Vector3(90f, 0f, 0f), new Vector3(0.32f, 0.04f, 0.32f), ink, material);
+                        Piece(body, PaperMeshes.Blot, new Vector3(0.17f * side, 0.66f, Front(0.66f, 0.01f) * 0.85f), new Vector3(90f, 0f, 0f), new Vector3(0.27f, 0.04f, 0.27f), Color.Lerp(FolioPalette.Glow, Color.white, 0.5f), material);
+                        Piece(body, PaperMeshes.Ring, new Vector3(0.17f * side, 0.66f, Front(0.66f, 0.03f) * 0.85f), new Vector3(90f, 0f, 0f), new Vector3(0.32f, 0.04f, 0.32f), ink, material);
                     }
                     top = 1.01f;
                     break;
                 case Costume.Bell:
                     Piece(body, PaperMeshes.Box, new Vector3(0.6f, 0.16f, 0.06f), Vector3.zero, new Vector3(0.06f, 0.3f, 0.06f), leather, material);
                     Piece(body, BellMesh, new Vector3(0.6f, -0.2f, 0.06f), Vector3.zero, new Vector3(1f, 1f, 1f), Color.Lerp(FolioPalette.Wonder, ink, 0.25f), material);
-                    Piece(body, PaperMeshes.Box, new Vector3(0f, -0.2f, 0.065f), new Vector3(0f, 0f, 35f), new Vector3(0.12f, 1.25f, 0.03f), Color.Lerp(FolioPalette.Help, FolioPalette.Paper, 0.2f), material);
+                    Piece(body, PaperMeshes.Box, new Vector3(0f, -0.2f, Front(-0.2f, 0.015f)), new Vector3(0f, 0f, 35f), new Vector3(0.12f, 1.25f, 0.03f), Color.Lerp(FolioPalette.Help, FolioPalette.Paper, 0.2f), material);
                     break;
                 case Costume.Baker:
                     Piece(body, PaperMeshes.Box, new Vector3(0f, 1.08f, 0f), Vector3.zero, new Vector3(0.5f, 0.36f, 0.38f), Color.Lerp(FolioPalette.Paper, Color.white, 0.6f), material);
                     Piece(body, PaperMeshes.Blot, new Vector3(0f, 1.28f, 0f), Vector3.zero, new Vector3(0.74f, 0.22f, 0.5f), Color.Lerp(FolioPalette.Paper, Color.white, 0.6f), material);
-                    Piece(body, PaperMeshes.Box, new Vector3(0f, -0.38f, 0.07f), Vector3.zero, new Vector3(0.6f, 1f, 0.03f), Color.Lerp(FolioPalette.Paper, Color.white, 0.4f), material);
+                    Piece(body, PaperMeshes.Box, new Vector3(0f, -0.38f, Front(-0.38f, 0.015f)), Vector3.zero, new Vector3(0.6f, 1f, 0.03f), Color.Lerp(FolioPalette.Paper, Color.white, 0.4f), material);
                     top = 1.39f;
                     break;
                 case Costume.Crook:
@@ -100,16 +102,16 @@ namespace Worldsmith.World
                     top = 1.24f;
                     break;
                 case Costume.Builder:
-                    Piece(body, PaperMeshes.Box, new Vector3(0.12f, 0.36f, -0.02f), new Vector3(0f, 0f, -12f), new Vector3(1.3f, 0.09f, 0.2f), Color.Lerp(FolioPalette.Glow, ink, 0.3f), material);
+                    Piece(body, PaperMeshes.Box, new Vector3(0.12f, 0.36f, -0.02f), new Vector3(0f, 0f, -12f), new Vector3(1.3f, 0.09f, 0.3f), Color.Lerp(FolioPalette.Glow, ink, 0.3f), material);
                     Piece(body, PaperMeshes.Box, new Vector3(0f, 0.95f, 0f), Vector3.zero, new Vector3(0.74f, 0.11f, 0.5f), Color.Lerp(FolioPalette.Mischief, ink, 0.3f), material);
                     top = 1.01f;
                     break;
                 case Costume.Satchel:
-                    Piece(body, PaperMeshes.Box, new Vector3(0f, -0.12f, 0.065f), new Vector3(0f, 0f, -38f), new Vector3(0.08f, 1.45f, 0.03f), Color.Lerp(ink, dim, 0.3f), material);
+                    Piece(body, PaperMeshes.Box, new Vector3(0f, -0.12f, Front(-0.12f, 0.015f)), new Vector3(0f, 0f, -38f), new Vector3(0.08f, 1.45f, 0.03f), Color.Lerp(ink, dim, 0.3f), material);
                     Piece(body, PaperMeshes.Box, new Vector3(0.52f, -0.55f, 0.07f), Vector3.zero, new Vector3(0.42f, 0.34f, 0.16f), leather, material);
                     break;
                 default: // Scarf
-                    Piece(body, PaperMeshes.Box, new Vector3(0f, 0.27f, 0f), Vector3.zero, new Vector3(0.62f, 0.12f, 0.2f), Color.Lerp(FolioPalette.Mischief, FolioPalette.Paper, 0.2f), material);
+                    Piece(body, PaperMeshes.Box, new Vector3(0f, 0.27f, 0f), Vector3.zero, new Vector3(0.62f, 0.12f, 2f * Front(0.27f, 0.04f)), Color.Lerp(FolioPalette.Mischief, FolioPalette.Paper, 0.2f), material);
                     Piece(body, PaperMeshes.Box, new Vector3(-0.55f, 0.2f, 0f), new Vector3(0f, 0f, -70f), new Vector3(0.12f, 0.6f, 0.06f), Color.Lerp(FolioPalette.Mischief, FolioPalette.Paper, 0.2f), material);
                     break;
             }
@@ -133,20 +135,15 @@ namespace Worldsmith.World
             r.SetPropertyBlock(_block);
         }
 
-        /// <summary>A peaked cap: a low paper triangle, 1 wide, 0.55 tall, resting on y = 0.</summary>
-        private static Mesh Cone => _cone != null ? _cone : (_cone = Named(PaperMeshes.Extrude(new[]
-            { new Vector2(-0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 0.55f) }, 0.1f), "Costume cap"));
-
-        /// <summary>A tall pointed hat leaning a little: 1 wide, 1.15 tall.</summary>
-        private static Mesh TallCone => _tallCone != null ? _tallCone : (_tallCone = Named(PaperMeshes.Extrude(new[]
-            { new Vector2(-0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.08f, 1.15f) }, 0.1f), "Costume tall hat"));
-
         /// <summary>A hand bell: a flared trapezoid in figure units.</summary>
         private static Mesh BellMesh => _bell != null ? _bell : (_bell = Named(PaperMeshes.Extrude(new[]
             { new Vector2(-0.2f, -0.15f), new Vector2(0.2f, -0.15f), new Vector2(0.1f, 0.15f), new Vector2(-0.1f, 0.15f) }, 0.22f), "Costume bell"));
 
         /// <summary>A five-pointed paper star, 1 across.</summary>
         private static Mesh Star => _star != null ? _star : (_star = PaperIcons.Star);
+
+        /// <summary>Where a piece worn at height y sits on the doll's front (or, negated, its back), plus a little standoff.</summary>
+        private static float Front(float y, float standoff) => PaperMeshes.DollFront(y) + standoff;
 
         private static Mesh Named(Mesh m, string name)
         {

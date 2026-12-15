@@ -17,6 +17,10 @@ namespace Worldsmith.World
     /// hangs out over the shore rather than over the village), tied to the head by a thin ink thread, so
     /// the words never cover the one saying them or the houses around them. Only the newest speaker's caption shows, so a chatty village
     /// never stacks slips over the island.
+    /// The figure is a paper doll (PaperDoll) of folded card with real thickness, and it never shows the viewer its
+    /// edge (DollFacing): walking across the view it turns three-quarter on toward where it goes, walking away it shows
+    /// its back three-quarter on, and when its way swings from one to the other it flips like a paper figure rather
+    /// than turning through the edge.
     /// Each role is dressed in its own paper silhouette (VillagerCostume): a hat, an apron, a basket, a tool.
     /// When the giant's look is noticed (Notice), the villager hops, an ink "!" slip pops up over its head;
     /// while watched it stops where it stands and looks up (SetWatched), and neighbours glance up too (Glance).
@@ -135,17 +139,17 @@ namespace Worldsmith.World
             body.transform.SetParent(root.transform, false);
             float s = island.CellSize * 0.45f * FigureScale;
             view._figure = s;
-            body.transform.localScale = new Vector3(s, s, s * 1.4f);
+            body.transform.localScale = new Vector3(s, s, s * PaperDoll.Depth);
             body.transform.localPosition = new Vector3(0f, s, 0f);
             var paper = island.paperMaterial != null ? island.paperMaterial : FolioMaterials.Paper;
             view._body = body.transform;
 
             // The role's silhouette: a hat, an apron, a basket or a tool, in the figure's own units.
             view.Costume = Costumes.For(state.Plan.role);
-            view.BuildDoll(paper, colour, SkinFor(state.Plan.id ?? state.Plan.name));
+            view.BuildDoll(paper, colour, PaperDoll.SkinFor(state.Plan.id ?? state.Plan.name));
             var dressedTop = VillagerCostume.Dress(body.transform, view.Costume, paper, colour);
             view._top = s * (1f + dressedTop);
-            view.InkCostume();
+            PaperDoll.InkCostume(body.transform);
 
             // Generous: fingertips and eyes are not precise. The box is on the root, so it never squashes
             // with a hop; it stands from the feet up.
@@ -204,17 +208,8 @@ namespace Worldsmith.World
         }
 
         // ---- the paper doll ----------------------------------------------------------------------
-
-        // Where the limbs hang from, in figure units: shoulders just inside the tunic's shoulders, arms in front of
-        // the tunic (and of an apron), hips just above the hem.
-        private static readonly Vector3 Shoulder = new Vector3(0.33f, 0.19f, 0.13f);
-        private static readonly Vector3 Hip = new Vector3(0.15f, -0.56f, 0f);
-        private const float ArmLength = 0.6f, ArmWidth = 0.13f, HandSize = 0.16f;
-        private const float LegLength = 0.38f, LegWidth = 0.17f;
-        // How wide the arms hang from the body at rest, and how far arms and legs swing with each step (degrees).
-        private const float ArmSpread = 9f, ArmSwing = 30f, LegSwing = 24f;
-        /// <summary>Width of the ink line round every piece of the doll, in figure units (about 1 mm at arm's length).</summary>
-        private const float InkLine = 0.065f;
+        // The doll itself (tunic, head, arms and legs, all folded card with an ink line) is PaperDoll's, shared with the
+        // porter and the settlers at an outpost.
 
         private Transform _armL, _armR, _legL, _legR;
         private int _holding;            // which arm holds the role's tool still: +1 right, -1 left, 0 neither
@@ -222,37 +217,17 @@ namespace Worldsmith.World
         private float _limbSet = float.NaN;
         private bool _bodyShown = true;
 
-        /// <summary>A small, steady range of paper skin tones, picked from the villager's id (never random).</summary>
-        private static Color SkinFor(string id)
-        {
-            unchecked
-            {
-                var h = 2166136261u;
-                foreach (var ch in id ?? "") { h ^= ch; h *= 16777619u; }
-                var tones = new[] { 0.12f, 0.35f, 0.6f, 0.85f };
-                var k = tones[(int)(h % (uint)tones.Length)];
-                return Color.Lerp(Color.Lerp(FolioPalette.Paper, FolioPalette.Glow, 0.15f), new Color(0.48f, 0.32f, 0.22f), k);
-            }
-        }
-
         /// <summary>
-        /// Builds the doll under the body: legs, tunic, head with two ink eyes, and arms (the one that holds the role's
-        /// tool is posed on it and never swings), each piece with its ink line. Costume pieces go on afterwards.
+        /// Builds the doll under the body (PaperDoll) and puts the arm that holds the role's tool on it, where it stays
+        /// and never swings. Costume pieces go on afterwards.
         /// </summary>
         private void BuildDoll(Material paper, Color colour, Color skin)
         {
-            var sleeve = Color.Lerp(colour, FolioPalette.Ink, 0.18f);
-            var hose = Color.Lerp(FolioPalette.InkDim, colour, 0.2f);
-            _legL = Limb("Leg L", new Vector3(-Hip.x, Hip.y, Hip.z), LegLength, LegWidth, 0.1f, hose, Color.Lerp(hose, FolioPalette.Ink, 0.4f), paper);
-            _legR = Limb("Leg R", Hip, LegLength, LegWidth, 0.1f, hose, Color.Lerp(hose, FolioPalette.Ink, 0.4f), paper);
-            var torso = DollPiece(_body, "Tunic", PaperMeshes.DollBody, Vector3.zero, Vector3.one, colour, paper);
-            InkRim(torso);
-            var head = DollPiece(_body, "Head", PaperMeshes.DollHead, Vector3.zero, Vector3.one, skin, paper);
-            InkRim(head);
-            for (var side = -1; side <= 1; side += 2)
-                DollPiece(head, "Eye", PaperMeshes.Box, new Vector3(0.11f * side, 0.66f, 0.065f), new Vector3(0.065f, 0.075f, 0.02f), FolioPalette.Ink, paper);
-            _armL = Limb("Arm L", new Vector3(-Shoulder.x, Shoulder.y, Shoulder.z), ArmLength, ArmWidth, 0.09f, sleeve, skin, paper);
-            _armR = Limb("Arm R", Shoulder, ArmLength, ArmWidth, 0.09f, sleeve, skin, paper);
+            var parts = PaperDoll.Build(_body, paper, colour, skin);
+            _armL = parts.ArmL;
+            _armR = parts.ArmR;
+            _legL = parts.LegL;
+            _legR = parts.LegR;
 
             // An arm with a tool in its hand reaches for the grip and stays there.
             if (Grip(Costume, out var grip))
@@ -264,8 +239,8 @@ namespace Worldsmith.World
                 _holdPose = Quaternion.Euler(0f, 0f, angle);
                 arm.localRotation = _holdPose;
                 // The arm is as long as the reach to the grip, within reason, so the hand lands on the tool.
-                var reach = Mathf.Clamp(d.magnitude, ArmLength * 0.6f, ArmLength * 1.15f);
-                var k = reach / ArmLength;
+                var reach = Mathf.Clamp(d.magnitude, PaperDoll.ArmLength * 0.6f, PaperDoll.ArmLength * 1.35f);
+                var k = reach / PaperDoll.ArmLength;
                 if (arm.childCount > 0) arm.GetChild(0).localScale = new Vector3(1f, k, 1f);
             }
         }
@@ -291,101 +266,6 @@ namespace Worldsmith.World
         }
 
         /// <summary>
-        /// An arm or a leg: a pivot at the shoulder or hip with a strip of card hanging from it and, at its end, a hand
-        /// or a foot. The strip and its end hang under one child, so stretching that child stretches the limb.
-        /// </summary>
-        private Transform Limb(string name, Vector3 pivot, float length, float width, float depth, Color colour, Color end, Material paper)
-        {
-            var root = new GameObject(name).transform;
-            root.SetParent(_body, false);
-            root.localPosition = pivot;
-            var hang = new GameObject("Hang").transform;
-            hang.SetParent(root, false);
-            var strip = DollPiece(hang, "Strip", PaperMeshes.Box, new Vector3(0f, -length * 0.5f, 0f), new Vector3(width, length, depth), colour, paper);
-            InkRim(strip);
-            // A round card hand or foot, its face turned to the front (the blot's thin axis is its y).
-            var tip = DollPiece(hang, "End", PaperMeshes.Blot, new Vector3(0f, -length, 0f), new Vector3(HandSize, depth * 1.1f, HandSize), end, paper,
-                                Quaternion.Euler(90f, 0f, 0f));
-            InkRim(tip);
-            return root;
-        }
-
-        private static Transform DollPiece(Transform parent, string name, Mesh mesh, Vector3 pos, Vector3 scale, Color colour, Material paper,
-                                           Quaternion? rotation = null)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = pos;
-            go.transform.localRotation = rotation ?? Quaternion.identity;
-            go.transform.localScale = scale;
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            var r = go.AddComponent<MeshRenderer>();
-            r.sharedMaterial = paper;
-            if (_dollBlock == null) _dollBlock = new MaterialPropertyBlock();
-            _dollBlock.Clear();
-            _dollBlock.SetColor(BaseColorId, colour);
-            r.SetPropertyBlock(_dollBlock);
-            return go.transform;
-        }
-
-        private static MaterialPropertyBlock _dollBlock;
-        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
-
-        /// <summary>
-        /// The ink line round a piece: a copy of its mesh, a line's width larger on every side, that draws only its
-        /// back faces (OutlineShell's trick), in ink. Named like a hover shell, so the hover outline skips it.
-        /// </summary>
-        private static void InkRim(Transform piece)
-        {
-            var mf = piece != null ? piece.GetComponent<MeshFilter>() : null;
-            var material = FolioMaterials.BackFaces;
-            if (mf == null || mf.sharedMesh == null || material == null) return;
-            var bounds = mf.sharedMesh.bounds;
-            var size = Vector3.Scale(bounds.size, piece.localScale);
-            var grow = new Vector3(Grow(size.x, bounds.size.x), Grow(size.y, bounds.size.y), Grow(size.z, bounds.size.z));
-            var shell = new GameObject(OutlineShellName);
-            shell.transform.SetParent(piece, false);
-            // Grown about the mesh's own centre, so a piece pivoted off its middle still gets an even line.
-            shell.transform.localPosition = bounds.center - Vector3.Scale(bounds.center, grow);
-            shell.transform.localScale = grow;
-            shell.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
-            var r = shell.AddComponent<MeshRenderer>();
-            r.sharedMaterial = material;
-            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            r.receiveShadows = false;
-            if (_dollBlock == null) _dollBlock = new MaterialPropertyBlock();
-            _dollBlock.Clear();
-            _dollBlock.SetColor(BaseColorId, FolioPalette.Ink);
-            r.SetPropertyBlock(_dollBlock);
-        }
-
-        /// <summary>The scale that grows a side of <paramref name="size"/> (figure units) by an ink line at each end.</summary>
-        private static float Grow(float size, float meshSize) =>
-            size > 1e-4f && meshSize > 1e-6f ? 1f + 2f * InkLine / size : 1f;
-
-        /// <summary>The hover outline's shell name (OutlineShell skips pieces with it).</summary>
-        private const string OutlineShellName = "Outline shell";
-
-        /// <summary>
-        /// Inks the costume too: hats, aprons, packs and baskets get the same line; thin rods and threads do not (an
-        /// ink line round a fishing rod would turn it into a black bar across the village).
-        /// </summary>
-        private void InkCostume()
-        {
-            if (_body == null) return;
-            for (var i = 0; i < _body.childCount; i++)
-            {
-                var c = _body.GetChild(i);
-                if (c.name != "Costume") continue;
-                var mf = c.GetComponent<MeshFilter>();
-                if (mf == null || mf.sharedMesh == null) continue;
-                var size = Vector3.Scale(mf.sharedMesh.bounds.size, c.localScale);
-                if (Mathf.Min(size.x, size.y) < 0.12f) continue;
-                InkRim(c);
-            }
-        }
-
-        /// <summary>
         /// Swings the arms and legs with the walk (phase is the walk's bob), opposite to each other; the holding arm
         /// stays on its tool. A wave lifts the free right arm over the head. Written only when it changes.
         /// </summary>
@@ -394,17 +274,10 @@ namespace Worldsmith.World
             var key = phase * 1000f + stride * 10f + wave;
             if (key == _limbSet) return;
             _limbSet = key;
-            var swing = Mathf.Sin(phase) * stride;
-            if (_armL != null && _holding != -1) _armL.localRotation = Quaternion.Euler(swing * ArmSwing, 0f, -ArmSpread);
-            if (_armR != null && _holding != 1)
-            {
-                var r = Quaternion.Euler(-swing * ArmSwing, 0f, ArmSpread);
-                // A wave: the arm swings up beside the head and back and forth there.
-                if (wave > 0f) r = Quaternion.Slerp(r, Quaternion.Euler(0f, 0f, 150f + 15f * Mathf.Sin(Time.time * 14f)), wave);
-                _armR.localRotation = r;
-            }
-            if (_legL != null) _legL.localRotation = Quaternion.Euler(-swing * LegSwing, 0f, 0f);
-            if (_legR != null) _legR.localRotation = Quaternion.Euler(swing * LegSwing, 0f, 0f);
+            PaperDoll.Walk(_holding != -1 ? _armL : null, _holding != 1 ? _armR : null, _legL, _legR, phase, stride);
+            // A wave: the free right arm swings up beside the head and back and forth there.
+            if (_armR != null && _holding != 1 && wave > 0f)
+                _armR.localRotation = Quaternion.Slerp(_armR.localRotation, Quaternion.Euler(0f, 0f, 150f + 15f * Mathf.Sin(Time.time * 14f)), wave);
         }
 
         /// <summary>
@@ -673,16 +546,7 @@ namespace Worldsmith.World
             bool moving = !holding && flat.sqrMagnitude > 1e-6f && step.sqrMagnitude > (0.004f * dt) * (0.004f * dt);
             var cam = Camera.main;
             var glancing = Time.time < _glanceUntil;
-            if ((_watched || _listening || glancing || Time.time < _waveUntil) && cam != null)
-            {
-                var toCam = transform.parent.InverseTransformPoint(cam.transform.position) - next;
-                toCam.y = 0f;
-                if (toCam.sqrMagnitude > 1e-6f) Turn(Quaternion.LookRotation(toCam), glancing && !_watched ? 8f : 12f, dt);
-            }
-            else if (moving)
-            {
-                Turn(Quaternion.LookRotation(flat), 10f, dt);
-            }
+            Face(cam, next, flat, moving, glancing, dt);
 
             _bob = moving ? _bob + dt * 14f : 0f;
             float wave = Time.time < _waveUntil && !Comfort.Enabled ? Mathf.Abs(Mathf.Sin((_waveUntil - Time.time) * 8f)) * 0.35f : 0f;
@@ -713,11 +577,14 @@ namespace Worldsmith.World
                 // them, only a little, so the head never tips into the house.
                 var lean = -(WallBehind(next) ? LookUpLeanByWall : LookUpLean) * _lookUp;
                 if (lean != _bodyLeanSet) { _body.localRotation = Quaternion.Euler(lean, 0f, 0f); _bodyLeanSet = lean; }
-                if (squash != _bodySquashSet)
+                // A flip folds the doll's width through nothing (DollFacing), as a paper figure turning round.
+                var width = DollFacing.FlipWidth(_flip);
+                var shape = squash * 10f + width;
+                if (shape != _bodySquashSet)
                 {
                     var w = 1f / Mathf.Sqrt(squash);
-                    _body.localScale = new Vector3(s * w, s * squash, s * 1.4f * w);
-                    _bodySquashSet = squash;
+                    _body.localScale = new Vector3(s * w * Mathf.Max(0.02f, width), s * squash, s * PaperDoll.Depth * w);
+                    _bodySquashSet = shape;
                 }
             }
             var stand = Mathf.Max(0.001f, _stand);
@@ -848,6 +715,58 @@ namespace Worldsmith.World
                 at.z += sz;
             }
             return at;
+        }
+
+        // Facing: whether the doll shows the viewer its back, and a flip under way (seconds in, or past FlipSeconds).
+        private bool _showsBack;
+        private float _flip = DollFacing.FlipSeconds;
+        private float _flipTo;
+
+        /// <summary>
+        /// Turns the doll. Watched, listening, glancing up or waving, it turns to the viewer. Otherwise it never shows
+        /// the viewer its edge (DollFacing): walking, it faces them three-quarter on, turned toward where it goes (or
+        /// shows its back three-quarter on, walking away); standing, it turns back from side-on as the viewer walks
+        /// round it. A turn that would pass the edge is a quick flip instead, the width folding through nothing.
+        /// </summary>
+        private void Face(Camera cam, Vector3 at, Vector3 walk, bool moving, bool glancing, float dt)
+        {
+            var yaw = transform.localEulerAngles.y;
+            if (_flip < DollFacing.FlipSeconds)
+            {
+                var was = _flip;
+                _flip += dt;
+                // Half-way, edge-on and no width at all: turned round at once.
+                if (!DollFacing.FlipTurned(was) && DollFacing.FlipTurned(_flip)) transform.localRotation = Quaternion.Euler(0f, _flipTo, 0f);
+                return;
+            }
+            if (cam == null || transform.parent == null)
+            {
+                if (moving) Turn(Quaternion.LookRotation(walk), 10f, dt);
+                return;
+            }
+            var toCam = transform.parent.InverseTransformPoint(cam.transform.position) - at;
+            toCam.y = 0f;
+            if (toCam.sqrMagnitude < 1e-8f) return;
+            var camYaw = Mathf.Atan2(toCam.x, toCam.z) * Mathf.Rad2Deg;
+            var current = DollFacing.Wrap(yaw - camYaw);
+            float goal;
+            var rate = 10f;
+            if (_watched || _listening || glancing || Time.time < _waveUntil)
+            {
+                goal = 0f;
+                rate = glancing && !_watched ? 8f : 12f;
+            }
+            else if (moving && walk.sqrMagnitude > 1e-10f)
+                goal = DollFacing.Toward(Mathf.Atan2(walk.x, walk.z) * Mathf.Rad2Deg - camYaw, ref _showsBack);
+            else
+                goal = DollFacing.Settle(current, ref _showsBack);
+            if (DollFacing.NeedsFlip(current, goal))
+            {
+                _flip = 0f;
+                _flipTo = camYaw + goal;
+                return;
+            }
+            Turn(Quaternion.Euler(0f, camYaw + goal, 0f), rate, dt);
         }
 
         private void Turn(Quaternion to, float rate, float dt)

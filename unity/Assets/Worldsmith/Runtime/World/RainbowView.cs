@@ -5,12 +5,16 @@ using Worldsmith.Core.Design;
 namespace Worldsmith.World
 {
     /// <summary>
-    /// The rainbow that sun after rain leaves over the island: six strips of matte card in a half circle, red outside
-    /// to violet inside (RainbowArc.Bands), standing with their feet in the island top. The strips ink in one after
-    /// another from the outside, each sweeping from one foot over the top to the other, hold while the villagers
-    /// point at it, then fade. It is cut short, fading in a moment (RainbowArc.CutSeconds), as soon as dusk comes or
-    /// the village's time is pulled forward past it (Sky, fed every frame by WeatherView). Like the rain cloud it is a
-    /// paper prop: its face turns (about the vertical only, and slowly) toward the viewer, so it always reads as an arc and never as an edge.
+    /// The rainbow that sun after rain leaves over the island: six strips of thin pastel tissue in a half circle, red
+    /// outside to violet inside (RainbowArc.Bands, softened toward the paper), a little see-through so the village
+    /// shows through it, between two hairlines of ink that draw its outer and inner edges. It stands behind the
+    /// village as the viewer sees it, its two feet planted on the sea (or sand, or ice) round the island, in the band
+    /// between the rock's coast and the sheet's edge (RainbowFeet), never in the village, and about a quarter of the
+    /// island wide. The strips ink in one after another from the outside, each sweeping from one foot over the top to
+    /// the other, hold while the villagers point at it, then fade. It is cut short, fading in a moment
+    /// (RainbowArc.CutSeconds), as soon as dusk comes or the village's time is pulled forward past it (Sky, fed every
+    /// frame by WeatherView). Like the rain cloud it is a paper prop: as the viewer walks round, it walks round the
+    /// sea with them (slowly), so it always stands behind the village, faces them and reads as an arc, never an edge.
     /// Each strip is one small mesh (a curved card with a thickness) whose vertices are moved while it sweeps in;
     /// nothing is allocated per frame once it is built.
     /// </summary>
@@ -18,10 +22,20 @@ namespace Worldsmith.World
     {
         private const int Segments = 40;
         private const float Thickness = 0.0016f;
-        // Each strip is this share of the outer radius wide, with a hair of a gap to the next, like cut strips laid side by side.
-        private const float BandShare = 0.062f;
-        private const float GapShare = 0.008f;
+        // Each strip is this share of the outer radius wide, with a hair of a gap to the next, like cut strips laid side
+        // by side: six of them and their gaps make up RainbowFeet.BandsShare, so the feet land where RainbowFeet put them.
+        private const float BandShare = 0.045f;
+        private const float GapShare = 0.005f;
+        // The ink hairlines along the outer and inner edges, as a share of the outer radius (about a millimetre).
+        private const float InkShare = 0.014f;
+        // How far the colours are softened toward the paper, and how solid the tissue is.
+        private const float Pastel = 0.38f;
+        private const float TissueAlpha = 0.75f;
         private const float TurnDegreesPerSecond = 60f;
+        // The arc is moved round the sea once the viewer has walked this far round it (degrees).
+        private const float ReplaceDegrees = 1.5f;
+        // The feet sink this far into the sea sheet (metres), so they stand in it rather than on a point.
+        private const float FootSink = 0.003f;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
         private sealed class Strip
@@ -33,6 +47,9 @@ namespace Worldsmith.World
             public float Inner, Outer, Z;
             public float Drawn = -1f;
             public Color Colour;
+            public float Depth;     // its thickness (metres)
+            public int Band;        // which band's sweep it follows (RainbowArc.Drawn)
+            public bool Ink;        // an ink hairline (opaque) rather than a tissue band (see-through)
         }
 
         private readonly List<Strip> _strips = new List<Strip>();
@@ -46,6 +63,9 @@ namespace Worldsmith.World
         private float _opacityApplied = -1f;
         private bool _seeThrough;
         private Vector3 _up = Vector3.up;
+        // Standing on an island's sea: the island, and the direction (island space, level) from the viewer it stands for.
+        private IslandBuilder _island;
+        private float _awayDeg = float.NaN, _placedDeg = float.NaN;
 
         /// <summary>True from the moment it starts inking in until it has faded away.</summary>
         public bool Showing => _started >= 0f && !RainbowArc.Over(Time.time - _started, _cutAt);
@@ -71,17 +91,44 @@ namespace Worldsmith.World
         public float OuterRadius { get; private set; }
 
         /// <summary>
-        /// Starts a rainbow standing at foot (the middle between its feet, on the island top), with the given outer
-        /// radius, upright along up. A rainbow already showing starts over in the new place.
+        /// Starts a rainbow on an island: behind it as the viewer sees it, its feet planted on the sea round it
+        /// (RainbowFeet), and walking round the sea with the viewer while it shows. A rainbow already showing starts over.
+        /// False when there is no paper to make it from, or the island has no shape yet.
+        /// </summary>
+        public bool Show(IslandBuilder island)
+        {
+            if (island == null || island.Shape == null || island.islandSize <= 1e-4f) return false;
+            var t = island.transform;
+            _island = island;
+            _awayDeg = _placedDeg = float.NaN;
+            RainbowFeet.Place(island.Shape, 0f, 1f, out _, out _, out _, out var unit);
+            var radius = unit * island.islandSize * Mathf.Abs(t.lossyScale.x);
+            if (!Begin(t.up, radius)) { _island = null; return false; }
+            Stand(true);
+            Apply(0f);
+            return true;
+        }
+
+        /// <summary>
+        /// Starts a rainbow standing at foot (the middle between its feet), with the given outer radius, upright along
+        /// up and turned to the viewer. A rainbow already showing starts over in the new place.
         /// </summary>
         public bool Show(Vector3 foot, Vector3 up, float outerRadius)
         {
-            var paper = FolioMaterials.Paper;
-            if (paper == null || outerRadius <= 0.01f) return false;
-            _up = up.sqrMagnitude > 1e-6f ? up.normalized : Vector3.up;
-            if (_strips.Count == 0 || Mathf.Abs(outerRadius - OuterRadius) > 1e-4f) Build(outerRadius);
+            _island = null;
+            if (!Begin(up, outerRadius)) return false;
             transform.position = foot;
             transform.rotation = Facing(true);
+            Apply(0f);
+            return true;
+        }
+
+        private bool Begin(Vector3 up, float outerRadius)
+        {
+            var paper = FolioMaterials.Paper;
+            if (paper == null || FolioMaterials.SeeThrough == null || outerRadius <= 0.01f) return false;
+            _up = up.sqrMagnitude > 1e-6f ? up.normalized : Vector3.up;
+            if (_strips.Count == 0 || Mathf.Abs(outerRadius - OuterRadius) > 1e-4f) Build(outerRadius);
             _started = Time.time;
             _cutAt = -1f;
             _clockAtStart = _clock;
@@ -89,8 +136,45 @@ namespace Worldsmith.World
             SetSeeThrough(false);
             foreach (var s in _strips) { s.Drawn = -1f; Sweep(s, 0f); }
             gameObject.SetActive(true);
-            Apply(0f);
             return true;
+        }
+
+        /// <summary>
+        /// Stands the arc on its island's sea, behind the island from the viewer: the way it stands for turns toward the
+        /// viewer's at a slow paper-prop pace (at once when <paramref name="now"/>), and the feet are placed again
+        /// (RainbowFeet.Place) whenever that has moved a degree and a half.
+        /// </summary>
+        private void Stand(bool now)
+        {
+            var island = _island;
+            if (island == null || island.Shape == null) return;
+            var t = island.transform;
+            var cam = Camera.main;
+            var away = cam != null ? t.InverseTransformDirection(t.position - cam.transform.position) : Vector3.forward;
+            away.y = 0f;
+            if (away.sqrMagnitude > 1e-8f)
+            {
+                var goal = Mathf.Atan2(away.x, away.z) * Mathf.Rad2Deg;
+                _awayDeg = now || float.IsNaN(_awayDeg) ? goal : Mathf.MoveTowardsAngle(_awayDeg, goal, TurnDegreesPerSecond * Time.deltaTime);
+            }
+            else if (float.IsNaN(_awayDeg)) _awayDeg = 0f;
+            if (!now && !float.IsNaN(_placedDeg) && Mathf.Abs(Mathf.DeltaAngle(_placedDeg, _awayDeg)) < ReplaceDegrees) return;
+            _placedDeg = _awayDeg;
+            var a = _awayDeg * Mathf.Deg2Rad;
+            float ax = Mathf.Sin(a), az = Mathf.Cos(a);
+            RainbowFeet.Place(island.Shape, ax, az, out var x, out var z, out var tilt, out _);
+            var size = island.islandSize;
+            // The sea sheet's top, lift and all, with the feet sunk a little into it.
+            var seaY = IslandBuilder.SeaY + (island.TopY - IslandBuilder.SurfaceY);
+            var foot = t.TransformPoint(new Vector3(x * size, seaY, z * size)) - t.up * FootSink;
+            // The arc's plane: square-on to the viewer, turned by the tilt so each foot lands on the sea where it stands.
+            var right = new Vector3(az, 0f, -ax);
+            var awayDir = new Vector3(ax, 0f, az);
+            var r = tilt * Mathf.Deg2Rad;
+            var forward = awayDir * Mathf.Cos(r) - right * Mathf.Sin(r);
+            transform.position = foot;
+            transform.rotation = t.rotation * Quaternion.LookRotation(forward, Vector3.up);
+            _up = t.up;
         }
 
         private void Update()
@@ -108,23 +192,24 @@ namespace Worldsmith.World
                 gameObject.SetActive(false);
                 return;
             }
-            transform.rotation = Facing(false);
+            if (_island != null) Stand(false);
+            else transform.rotation = Facing(false);
             Apply(t);
         }
 
         private void Apply(float t)
         {
-            for (var i = 0; i < _strips.Count; i++) Sweep(_strips[i], RainbowArc.Drawn(i, t));
+            for (var i = 0; i < _strips.Count; i++) Sweep(_strips[i], RainbowArc.Drawn(_strips[i].Band, t));
             var opacity = RainbowArc.Opacity(t, _cutAt);
             if (Mathf.Abs(opacity - _opacityApplied) < 0.004f) return;
             _opacityApplied = opacity;
-            // Opaque card while it stands (it casts its shadow on the island); see-through paper only to fade.
+            // The tissue is always a little see-through; the ink lines are opaque until it fades.
             if (opacity < 0.999f) SetSeeThrough(true);
             if (_block == null) _block = new MaterialPropertyBlock();
             foreach (var s in _strips)
             {
                 var c = s.Colour;
-                c.a = opacity;
+                c.a = s.Ink ? opacity : opacity * TissueAlpha;
                 s.Renderer.GetPropertyBlock(_block);
                 _block.SetColor(BaseColorId, c);
                 s.Renderer.SetPropertyBlock(_block);
@@ -144,12 +229,13 @@ namespace Worldsmith.World
 
         private void SetSeeThrough(bool on)
         {
-            if (_seeThrough == on && _strips.Count > 0 && _strips[0].Renderer.sharedMaterial != null) return;
+            if (_seeThrough == on && _strips.Count > 0 && _strips[_strips.Count - 1].Renderer.sharedMaterial != null) return;
             var material = on ? FolioMaterials.SeeThrough : FolioMaterials.Paper;
             if (material == null) return;
             _seeThrough = on;
             foreach (var s in _strips)
             {
+                if (!s.Ink) continue; // the tissue bands are see-through from the start (Build)
                 s.Renderer.sharedMaterial = material;
                 s.Renderer.shadowCastingMode = on ? UnityEngine.Rendering.ShadowCastingMode.Off : UnityEngine.Rendering.ShadowCastingMode.On;
             }
@@ -163,23 +249,38 @@ namespace Worldsmith.World
             var bands = RainbowArc.Bands;
             var band = outerRadius * BandShare;
             var gap = outerRadius * GapShare;
-            for (var i = 0; i < bands.Length; i++)
+            var ink = outerRadius * InkShare;
+            var innermost = outerRadius - bands.Length * band - (bands.Length - 1) * gap;
+            // The tissue bands, outside in, then the two ink hairlines just outside the outer edge and inside the inner,
+            // each drawn with the band it borders.
+            for (var i = 0; i < bands.Length + 2; i++)
             {
-                var outer = outerRadius - i * (band + gap);
-                var go = new GameObject($"Rainbow strip {i + 1}");
+                var isInk = i >= bands.Length;
+                float outer, inner;
+                if (!isInk) { outer = outerRadius - i * (band + gap); inner = outer - band; }
+                else if (i == bands.Length) { outer = outerRadius + ink * 0.5f; inner = outerRadius - ink * 0.5f; }
+                else { outer = innermost + ink * 0.5f; inner = innermost - ink * 0.5f; }
+                var go = new GameObject(isInk ? "Rainbow ink line" : $"Rainbow strip {i + 1}");
                 go.transform.SetParent(transform, false);
                 var mesh = new Mesh { name = go.name };
                 mesh.MarkDynamic();
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var r = go.AddComponent<MeshRenderer>();
-                r.sharedMaterial = FolioMaterials.Paper;
-                r.receiveShadows = true;
+                // Tissue: see-through, casting no shadow (see-through paper never does); ink: opaque card until it fades.
+                r.sharedMaterial = isInk ? FolioMaterials.Paper : FolioMaterials.SeeThrough;
+                r.shadowCastingMode = isInk ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = isInk;
+                var colour = isInk ? FolioPalette.Ink : Color.Lerp(FolioPalette.Hex(bands[i], FolioPalette.Paper), FolioPalette.Paper, Pastel);
                 var strip = new Strip
                 {
-                    Mesh = mesh, Renderer = r, Outer = outer, Inner = outer - band,
-                    // Alternate strips sit a hair forward and back, so they read as separate cards laid edge to edge.
-                    Z = (i % 2 == 0 ? 1f : -1f) * Thickness * 0.35f,
-                    Colour = FolioPalette.Hex(bands[i], FolioPalette.Paper),
+                    Mesh = mesh, Renderer = r, Outer = outer, Inner = inner,
+                    // Alternate strips sit a hair forward and back, so they read as separate sheets laid edge to edge;
+                    // the ink lines stand a little proud of both faces.
+                    Z = isInk ? 0f : (i % 2 == 0 ? 1f : -1f) * Thickness * 0.35f,
+                    Colour = colour,
+                    Depth = isInk ? Thickness * 2.2f : Thickness,
+                    Band = !isInk ? i : i == bands.Length ? 0 : bands.Length - 1,
+                    Ink = isInk,
                 };
                 strip.Vertices = new Vector3[8 * (Segments + 1) + 8];
                 strip.Normals = new Vector3[strip.Vertices.Length];
@@ -203,7 +304,7 @@ namespace Worldsmith.World
             s.Drawn = drawn;
             var v = s.Vertices;
             var n = s.Normals;
-            var hz = Thickness * 0.5f;
+            var hz = s.Depth * 0.5f;
             // A hair of every strip is always there, so a strip just starting is a sliver, never a zero-area mesh.
             var sweep = Mathf.PI * Mathf.Max(0.002f, drawn);
             for (var k = 0; k <= Segments; k++)
