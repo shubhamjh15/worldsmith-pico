@@ -73,10 +73,16 @@ namespace Worldsmith.Tests
             // The bootstrap moves the atlas in front of the head after up to two seconds; let it settle first.
             for (var i = 0; i < Fps * 2 + 10; i++) yield return null;
             _anchor = boot.transform;
+            // From here the atlas stays put: the film moves around it, the atlas never moves under the set.
+            boot.placeInView = false;
+            // Frames take far longer than real time on a software renderer, and the creation watchdog counts
+            // real time: give it room, or it calls a healthy creation stuck and closes the world mid-shot.
+            app.creationWatchdogSeconds = 3600f;
 
             // The headset camera would render passthrough; switch it off and film with our own.
             foreach (var c in UnityEngine.Object.FindObjectsByType<Camera>()) c.enabled = false;
             BuildSet();
+            LogSet("set built");
 
             // 1. The open atlas with its seed cards, the camera drifting in.
             yield return Shot(4f, t => Orbit(-28f + 6f * t, 0.86f - 0.08f * t, 0.42f, 0.06f));
@@ -93,6 +99,8 @@ namespace Worldsmith.Tests
 
             // 4. Living: a slow half orbit while the villagers go about their day.
             yield return Shot(7f, t => Orbit(-6f + 56f * Ease(t), 0.68f, 0.34f + 0.04f * Mathf.Sin(t * Mathf.PI), 0.05f), at: 4f, still: "04-village-living");
+            LogSet("village living");
+            Assert.AreEqual(ExperienceState.Living, app.Flow.State, "The world closed before the village could be filmed.");
 
             var director = app.director;
             var island = director.island;
@@ -163,14 +171,35 @@ namespace Worldsmith.Tests
             Assert.Greater(_frame, Fps * 30, "Too few frames were written.");
         }
 
+        /// <summary>Where the atlas, its pages and the island are, so a film that misses them can be explained.</summary>
+        private void LogSet(string when)
+        {
+            var book = _app.book.transform;
+            Debug.Log($"[DemoCapture] {when}: anchor {_anchor.position:F3} up {_anchor.up:F2}, atlas {book.position:F3}, state {_app.Flow.State}");
+            foreach (var r in book.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!r.name.Contains("page") && !r.name.Contains("Cover") && !r.name.Contains("table")) continue;
+                Debug.Log($"[DemoCapture]   {r.name}: shown {r.enabled && r.gameObject.activeInHierarchy}, top {r.bounds.max.y:F3}, size {r.bounds.size:F3}, shader {(r.sharedMaterial != null ? r.sharedMaterial.shader.name : "none")}");
+            }
+            var island = _app.director != null && _app.director.island != null ? _app.director.island.transform : null;
+            if (island != null)
+            {
+                var rs = island.GetComponentsInChildren<Renderer>();
+                Debug.Log($"[DemoCapture]   island at {island.position:F3} with {rs.Length} renderers");
+            }
+        }
+
         /// <summary>A plain dark table and a soft fill, so the paper reads the way it does on a real desk.</summary>
         private void BuildSet()
         {
             var table = GameObject.CreatePrimitive(PrimitiveType.Cube);
             table.name = "Capture table";
             UnityEngine.Object.Destroy(table.GetComponent<Collider>());
-            table.transform.position = _anchor.position + Vector3.down * 0.03f;
-            table.transform.rotation = _anchor.rotation;
+            // The table rides with the atlas, its top just under the open cover (1.3 cm below the pages' base),
+            // so it can never slice through the pages or the island.
+            table.transform.SetParent(_app.book.transform, false);
+            table.transform.localPosition = new Vector3(0f, -0.0145f - 0.02f, 0f);
+            table.transform.localRotation = Quaternion.identity;
             table.transform.localScale = new Vector3(4f, 0.04f, 4f);
             var r = table.GetComponent<Renderer>();
             r.sharedMaterial = FolioMaterials.Paper;
