@@ -27,6 +27,20 @@ namespace Worldsmith.Core.Interaction
         public float Dwell { get; private set; }
         public bool HasNoticed { get; private set; }
 
+        /// <summary>
+        /// How far a noticed look has come toward a stare: 0 when the villager notices, 1 at the stare, and 0
+        /// while nothing is noticed. The ground ring under a watched villager fills by it.
+        /// </summary>
+        public float StareProgress
+        {
+            get
+            {
+                if (!HasNoticed) return 0f;
+                var k = (Dwell - NoticeAfter) / (StareAfter - NoticeAfter);
+                return k < 0f ? 0f : k > 1f ? 1f : k;
+            }
+        }
+
         private bool _stared;
         private float _away;
 
