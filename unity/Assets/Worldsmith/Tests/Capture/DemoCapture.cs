@@ -251,10 +251,11 @@ namespace Worldsmith.Tests
             if (director.Simulation != null)
                 director.FastForward(Mathf.Repeat(8f - director.Simulation.Hour, 24f) + 0.25f);
             HoldDaylight();
-            yield return Shot(7f, t => Wide(-10f + 20f * t, 0.12f), at: 5.5f, still: "11-bridge", mark: "bridge");
+            //     Short, and pushing in: a wide that sits still on a small diorama for ten seconds loses the viewer.
+            yield return Shot(4f, t => Wide(t, -10f + 14f * t, 1.12f - 0.2f * Ease(t)), at: 3.4f, still: "11-bridge", mark: "bridge");
             LogExpansion("bridge");
             director.FastForward(24f);
-            yield return Shot(5f, t => Wide(10f + 10f * t, 0.1f), at: 4f, still: "12-outpost", mark: "outpost");
+            yield return Shot(3.5f, t => Wide(t, 8f + 8f * t, 0.98f - 0.16f * Ease(t)), at: 3f, still: "12-outpost", mark: "outpost");
 
             // 11. The chronicle: a pinch on the Chronicle ribbon opens the village's history.
             var ribbon = Ribbon(BookView.ChronicleId);
@@ -567,17 +568,45 @@ namespace Worldsmith.Tests
             return _buildingBoxes;
         }
 
-        /// <summary>A wide view that takes in the book and everything the village has built beside it.</summary>
-        private void Wide(float yaw, float lookUp)
+        /// <summary>
+        /// A wide view that takes in the book and everything the village has built beside it, framed on what
+        /// stands above the table: the paper plateaus' columns run down to the room's floor, under the table,
+        /// and counting them aimed the old wide below the table and left the diorama small at the top of frame.
+        /// zoom scales the distance (1 frames everything; less pushes in). The framing is measured on the
+        /// shot's first frame (t = 0) and kept, so smoke or a porter moving can't make the camera drift.
+        /// </summary>
+        private void Wide(float t, float yaw, float zoom)
         {
-            var bounds = new Bounds(_anchor.position, Vector3.one * 0.4f);
-            var built = _app.director.expansion;
-            if (built != null)
-                foreach (var r in built.GetComponentsInChildren<Renderer>())
-                    if (r.enabled && r.bounds.size.sqrMagnitude < 25f) bounds.Encapsulate(r.bounds);
-            var reach = Mathf.Clamp(bounds.extents.magnitude * 2.2f, 0.9f, 2.2f);
-            OrbitAt(bounds.center + _anchor.up * lookUp, yaw, reach, reach * 0.55f);
+            if (t > 0f && _wide.HasValue) { OrbitAt(_wide.Value.center, yaw, WideReach(_wide.Value) * zoom, WideReach(_wide.Value) * zoom * 0.5f); return; }
+            var up = _anchor.up;
+            var book = _app.book.transform;
+            var tableTop = book.position - up * 0.0145f; // see BuildSet
+            var bounds = new Bounds(book.position, Vector3.zero);
+            foreach (var root in new Component[] { book, _app.director.island, _app.director.expansion })
+            {
+                if (root == null) continue;
+                foreach (var r in root.GetComponentsInChildren<Renderer>())
+                {
+                    // Not the capture's own table, and nothing room-sized.
+                    if (!r.enabled || r.transform == _table || r.bounds.size.sqrMagnitude > 4f) continue;
+                    var b = r.bounds;
+                    for (var c = 0; c < 8; c++)
+                    {
+                        var p = new Vector3((c & 1) == 0 ? b.min.x : b.max.x, (c & 2) == 0 ? b.min.y : b.max.y, (c & 4) == 0 ? b.min.z : b.max.z);
+                        var above = Vector3.Dot(p - tableTop, up);
+                        if (above < 0f) p -= up * above; // clamp to the table top: what is under it can't be seen
+                        bounds.Encapsulate(p);
+                    }
+                }
+            }
+            _wide = bounds;
+            var reach = WideReach(bounds) * zoom;
+            OrbitAt(bounds.center, yaw, reach, reach * 0.5f);
         }
+
+        private Bounds? _wide;
+
+        private static float WideReach(Bounds b) => Mathf.Clamp(b.extents.magnitude * 2.1f, 0.6f, 1.6f);
 
         /// <summary>Keeps the viewer at the film camera, looking at _lookAt, or up into empty air when there is none.</summary>
         private void Follow()
