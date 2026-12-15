@@ -2,8 +2,11 @@
 // 30 frames a second while each frame takes far longer than that to render, so a recording of the live audio
 // output would drift away from the pictures. Instead every sound the app plays is handed here with its gain and
 // its place left or right of the listener, and the mix advances by exactly one frame's worth of samples for every
-// frame, so the sound lands on the frame that caused it. One-shots play to their end; beds (rain, ambience) loop
-// and have their level set every frame, ramped across the frame so a fade has no steps.
+// frame, so the sound lands on the frame that caused it. One-shots play to their end, ramped in and out over their
+// first and last 2 ms so a sound that starts or stops off zero can't click; beds (rain, ambience) loop and have their
+// level set every frame, ramped across the frame so a fade has no steps. A sample that isn't a number is heard as
+// silence: one broken clip must not turn everything sounding with it into NaN (round 5's chronicle cut lost half a
+// second of the whole mix to one NaN page turn).
 using System;
 using System.Collections.Generic;
 
@@ -12,6 +15,9 @@ namespace Worldsmith.Core.Audio
     public sealed class FilmMix
     {
         public int SampleRate { get; }
+
+        /// <summary>Seconds over which a one-shot is ramped in at its start and out at its end.</summary>
+        public const double EdgeSeconds = 0.002;
 
         private readonly List<Voice> _voices = new List<Voice>();
         private readonly Dictionary<string, Voice> _beds = new Dictionary<string, Voice>();
@@ -33,7 +39,8 @@ namespace Worldsmith.Core.Audio
         {
             if (samples == null || samples.Length == 0 || rate <= 0 || gain <= 0f || pitch <= 0f) return;
             var (l, r) = Pan(pan, gain);
-            _voices.Add(new Voice { Samples = samples, Step = pitch * rate / (double)SampleRate, L = l, R = r, ToL = l, ToR = r });
+            var edge = Math.Max(1.0, EdgeSeconds * SampleRate);
+            _voices.Add(new Voice { Samples = samples, Step = pitch * rate / (double)SampleRate, L = l, R = r, ToL = l, ToR = r, Edge = edge });
         }
 
         /// <summary>
@@ -104,10 +111,22 @@ namespace Worldsmith.Core.Audio
                     var at = (int)v.Position;
                     var f = (float)(v.Position - at);
                     var next = at + 1 < n ? v.Samples[at + 1] : v.Loop ? v.Samples[0] : 0f;
-                    var s = v.Samples[at] + (next - v.Samples[at]) * f;
+                    var here = v.Samples[at];
+                    if (float.IsNaN(here) || float.IsInfinity(here)) here = 0f;
+                    if (float.IsNaN(next) || float.IsInfinity(next)) next = 0f;
+                    var s = here + (next - here) * f;
+                    if (!v.Loop)
+                    {
+                        // Ramped in over the first output samples, and out over the last (counted in output samples, so
+                        // a pitched-up take ramps over the same time).
+                        var left = (n - 1 - v.Position) / v.Step;
+                        var edge = Math.Min(1.0, Math.Min((v.Played + 1) / v.Edge, left / v.Edge));
+                        s *= (float)Math.Max(0.0, edge);
+                    }
                     output[i * 2] += s * l;
                     output[i * 2 + 1] += s * r;
                 }
+                v.Played++;
                 v.Position += v.Step;
                 if (v.Loop && v.Position >= n) v.Position -= n * Math.Floor(v.Position / n);
             }
@@ -121,6 +140,8 @@ namespace Worldsmith.Core.Audio
             public float[] Samples;
             public double Position;
             public double Step;
+            public double Edge = 1.0;  // output samples a one-shot is ramped over at each end
+            public long Played;        // output samples rendered so far
             public float L, R, ToL, ToR;
             public bool Loop;
         }

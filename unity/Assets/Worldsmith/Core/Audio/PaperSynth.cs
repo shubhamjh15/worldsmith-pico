@@ -141,14 +141,8 @@ namespace Worldsmith.Core.Audio
             return a <= 0 || i >= a ? 1f : i / a;
         }
 
-        private static void Normalize(float[] s)
-        {
-            float max = 0f;
-            foreach (var v in s) max = Math.Max(max, Math.Abs(v));
-            if (max <= 0f) return;
-            float k = Peak / max;
-            for (int i = 0; i < s.Length; i++) s[i] *= k;
-        }
+        // Anything that isn't a number is made silent first, so it can neither become the peak nor spread NaN.
+        private static void Normalize(float[] s) => FolioSynth.Normalize(s, Peak);
 
         private sealed class LowPass
         {

@@ -9,8 +9,11 @@
 //   lossy encoder rebuilds the waveform and a peak that falls between two samples comes back as an over. The
 //   limiter looks 5 ms ahead and lowers the gain smoothly before a peak arrives, then lets it back up over about
 //   80 ms, so nothing clips and nothing clicks; on a soundtrack this quiet it rarely does anything at all.
-// Flaw checks a recording before it is used at all: a take with a clipped, stuck or offset stretch is refused, so
-// the mastering can't quietly hide a broken take under the limiter.
+// After the DC blocker the programme is faded in over 30 ms from its first sound and out over 30 ms into its last.
+// Flaws checks a recording before it is used at all, and lists every flaw it has: a take with a clipped, stuck,
+// silent or offset stretch is refused, so the mastering can't quietly hide a broken take under the limiter. The
+// mastered result is checked again as the 16-bit file will hold it (Quantise16), where a decaying tail that is not
+// quite zero in floats is the silence it really is.
 using System;
 
 namespace Worldsmith.Core.Audio
@@ -38,6 +41,7 @@ namespace Worldsmith.Core.Audio
             if (interleaved == null) throw new ArgumentNullException(nameof(interleaved));
             var clean = Sanitise(interleaved);
             BlockDc(clean, channels, sampleRate);
+            FadeEnds(clean, channels, sampleRate);
             var before = Loudness.Integrated(clean, channels, sampleRate);
             if (double.IsNegativeInfinity(before))
             {
@@ -290,60 +294,153 @@ namespace Worldsmith.Core.Audio
             return taps;
         }
 
+        /// <summary>Below this a sample is silence: it rounds to zero in a 16-bit file.</summary>
+        public const float Silent = 1f / 32768f;
+        /// <summary>A gap of silence longer than this (seconds) between the first and last sound is a dropout.</summary>
+        public const double DropoutSeconds = 0.15;
+        /// <summary>A repeated value has to be at least this loud to count as stuck (quieter, a 16-bit file holds still on its own).</summary>
+        public const float StuckFloor = 0.002f;
+        /// <summary>At most this many flaws are listed; the rest are counted.</summary>
+        public const int MaxListed = 24;
+
         /// <summary>
-        /// Why a recording shouldn't be used, or null if it looks sound: a sample that isn't a number; a clip (a sample
-        /// at full scale, or a run longer than 1 ms at 98% of it); a stuck stretch (the same non-zero value repeated
-        /// for more than 2 ms, or digital silence for more than 200 ms in the middle of the take); or an offset (any
-        /// 20 ms stretch whose mean is more than 0.05 away from zero and makes up most of its level, which no sound
-        /// above 25 Hz does). Real paper and air never do any of these.
+        /// Why a recording shouldn't be used, or null if it looks sound: every flaw Flaws finds, joined with "; ".
         /// </summary>
         public static string Flaw(float[] interleaved, int channels, int sampleRate)
         {
-            if (interleaved == null) return "no samples";
+            var flaws = Flaws(interleaved, channels, sampleRate);
+            return flaws.Count == 0 ? null : string.Join("; ", flaws);
+        }
+
+        /// <summary>
+        /// Every reason a recording shouldn't be used (empty if it looks sound), each once per stretch it lasts: a sample
+        /// that isn't a number; a clip (a sample at full scale, or a run longer than 1 ms at 98% of it); a stuck stretch
+        /// (the same audible value repeated for more than 2 ms); a dropout (silence, under one 16-bit step, for more than
+        /// 150 ms between the take's first and last sound); or an offset (any 20 ms stretch whose mean is more than 0.05
+        /// away from zero and makes up most of its level, which no sound above 25 Hz does). Real paper and air never do
+        /// any of these. Past MaxListed flaws the rest are counted in one last line.
+        /// </summary>
+        public static System.Collections.Generic.List<string> Flaws(float[] interleaved, int channels, int sampleRate)
+        {
+            var flaws = new System.Collections.Generic.List<string>();
+            if (interleaved == null) { flaws.Add("no samples"); return flaws; }
             if (channels < 1 || sampleRate < 1) throw new ArgumentOutOfRangeException(nameof(channels));
             var frames = interleaved.Length / channels;
             var clipRun = Math.Max(1, sampleRate / 1000);
             var stuckRun = Math.Max(2, sampleRate / 500);
-            var silentRun = Math.Max(2, sampleRate / 5);
+            var silentRun = Math.Max(2, (int)(DropoutSeconds * sampleRate));
             var window = Math.Max(1, sampleRate / 50);
+            var more = 0;
+            void Add(string flaw)
+            {
+                if (flaws.Count < MaxListed) flaws.Add(flaw);
+                else more++;
+            }
             for (var c = 0; c < channels; c++)
             {
                 // Where the take starts and stops sounding, so leading and trailing silence aren't called dropouts.
                 int first = -1, last = -1;
                 for (var i = 0; i < frames; i++)
-                    if (interleaved[i * channels + c] != 0f) { if (first < 0) first = i; last = i; }
+                {
+                    var v = interleaved[i * channels + c];
+                    if (!(Math.Abs(v) < Silent)) { if (first < 0) first = i; last = i; } // NaN counts as sounding
+                }
 
                 int hot = 0, same = 1, zero = 0;
+                bool broken = false, full = false, offset = false;
                 double mean = 0, power = 0;
                 var prev = float.NaN;
                 for (var i = 0; i < frames; i++)
                 {
-                    var v = interleaved[i * channels + c];
-                    if (float.IsNaN(v) || float.IsInfinity(v)) return $"a non-finite sample in channel {c + 1} at {Seconds(i, sampleRate)}";
+                    var raw = interleaved[i * channels + c];
+                    var finite = !float.IsNaN(raw) && !float.IsInfinity(raw);
+                    if (!finite)
+                    {
+                        if (!broken) Add($"a non-finite sample in channel {c + 1} at {Seconds(i, sampleRate)}");
+                        broken = true;
+                    }
+                    else broken = false;
+                    var v = finite ? raw : 0f;
                     var a = Math.Abs(v);
-                    if (a >= 0.999f) return $"a full-scale sample ({v:F3}) in channel {c + 1} at {Seconds(i, sampleRate)}";
+                    if (a >= 0.999f)
+                    {
+                        if (!full) Add($"a full-scale sample ({v:F3}) in channel {c + 1} at {Seconds(i, sampleRate)}");
+                        full = true;
+                    }
+                    else full = false;
                     hot = a >= 0.98f ? hot + 1 : 0;
-                    if (hot > clipRun) return $"clipping in channel {c + 1} from {Seconds(i - hot + 1, sampleRate)}";
-                    same = v == prev ? same + 1 : 1;
-                    prev = v;
-                    if (v != 0f && same > stuckRun) return $"a stuck value ({v:F4}) in channel {c + 1} from {Seconds(i - same + 1, sampleRate)}";
-                    zero = v == 0f && i > first && i < last ? zero + 1 : 0;
-                    if (zero > silentRun) return $"a dropout to digital silence in channel {c + 1} from {Seconds(i - zero + 1, sampleRate)}";
+                    if (hot == clipRun + 1) Add($"clipping in channel {c + 1} from {Seconds(i - hot + 1, sampleRate)}");
+                    same = finite && v == prev ? same + 1 : 1;
+                    prev = finite ? v : float.NaN;
+                    if (a >= StuckFloor && same == stuckRun + 1) Add($"a stuck value ({v:F4}) in channel {c + 1} from {Seconds(i - same + 1, sampleRate)}");
+                    zero = finite && a < Silent && i > first && i < last ? zero + 1 : 0;
+                    if (zero == silentRun + 1) Add($"a dropout to digital silence in channel {c + 1} from {Seconds(i - zero + 1, sampleRate)}");
                     mean += v;
                     power += (double)v * v;
                     if (i >= window)
                     {
                         var gone = interleaved[(i - window) * channels + c];
+                        if (float.IsNaN(gone) || float.IsInfinity(gone)) gone = 0f;
                         mean -= gone;
                         power -= (double)gone * gone;
                     }
                     if (i < window - 1) continue;
                     var m = mean / window;
                     var rms = Math.Sqrt(Math.Max(0.0, power / window));
-                    if (Math.Abs(m) > 0.05 && Math.Abs(m) > 0.7 * rms) return $"a DC offset ({m:F3}) in channel {c + 1} at {Seconds(i - window + 1, sampleRate)}";
+                    var off = Math.Abs(m) > 0.05 && Math.Abs(m) > 0.7 * rms;
+                    if (off && !offset) Add($"a DC offset ({m:F3}) in channel {c + 1} at {Seconds(i - window + 1, sampleRate)}");
+                    offset = off;
                 }
             }
-            return null;
+            if (more > 0) flaws.Add($"and {more} more");
+            return flaws;
+        }
+
+        /// <summary>
+        /// A copy as a 16-bit file will hold it (each sample clamped to -1..1 and rounded to a 16-bit step, as Wav
+        /// writes it), so the last check can look at the soundtrack that ships rather than at the floats before it.
+        /// </summary>
+        public static float[] Quantise16(float[] samples)
+        {
+            if (samples == null) throw new ArgumentNullException(nameof(samples));
+            var result = new float[samples.Length];
+            for (var i = 0; i < samples.Length; i++)
+            {
+                var v = samples[i];
+                if (float.IsNaN(v)) v = 0f;
+                v = v > 1f ? 1f : v < -1f ? -1f : v;
+                result[i] = (float)Math.Round(v * 32767f) / 32767f;
+            }
+            return result;
+        }
+
+        /// <summary>Ramp in and out of a whole programme, in seconds: no click on the film's first or last sound.</summary>
+        public const double EdgeSeconds = 0.03;
+
+        /// <summary>
+        /// Fades the programme in over EdgeSeconds from its first sound and out over EdgeSeconds into its last (in
+        /// place), so it neither starts nor stops with a step, whatever lead-in or padding surrounds it.
+        /// </summary>
+        public static void FadeEnds(float[] interleaved, int channels, int sampleRate, double seconds = EdgeSeconds)
+        {
+            if (interleaved == null || channels < 1 || sampleRate < 1) return;
+            var frames = interleaved.Length / channels;
+            int first = -1, last = -1;
+            for (var i = 0; i < frames; i++)
+                for (var c = 0; c < channels; c++)
+                    if (Math.Abs(interleaved[i * channels + c]) >= Silent) { if (first < 0) first = i; last = i; break; }
+            if (first < 0) return;
+            var ramp = Math.Max(1, (int)(seconds * sampleRate));
+            for (var i = 0; i < ramp && first + i <= last; i++)
+            {
+                var k = (float)i / ramp;
+                for (var c = 0; c < channels; c++) interleaved[(first + i) * channels + c] *= k;
+            }
+            for (var i = 0; i < ramp && last - i >= first; i++)
+            {
+                var k = (float)i / ramp;
+                for (var c = 0; c < channels; c++) interleaved[(last - i) * channels + c] *= k;
+            }
         }
 
         private static string Seconds(int frame, int rate) => $"{frame / (double)rate:F2} s";
