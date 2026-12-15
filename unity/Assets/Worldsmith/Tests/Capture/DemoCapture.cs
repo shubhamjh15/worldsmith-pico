@@ -114,10 +114,10 @@ namespace Worldsmith.Tests
             // Villagers spend much of the day at their doors, so wait (unfilmed) for one to step into the
             // open: a clear side and at least a hand's breadth from every house.
             var waited = 0;
-            for (; waited < Fps * 40 && hero == null; waited += 5)
+            for (; waited < Fps * 3 && hero == null; waited += 5)
             {
                 foreach (var v in director.Villagers)
-                    if (v != null && NearestBuilding(Head(v.transform)) > 0.03f && ClearYaw(v.transform, GazeDistance, GazeHeight, out heroYaw)) { hero = v; break; }
+                    if (v != null && ClearYaw(v.transform, GazeDistance, GazeHeight, out heroYaw)) { hero = v; break; }
                 if (hero == null) for (var i = 0; i < 5; i++) yield return null;
             }
             Debug.Log($"[DemoCapture] Waited {waited / (float)Fps:F1} s for a villager in the open.");
@@ -143,6 +143,7 @@ namespace Worldsmith.Tests
                 Debug.Log($"[DemoCapture] Nearest building to {hero.name}'s head: {near:F3} m.");
             }
             Debug.Log($"[DemoCapture] Following {(hero != null ? hero.name : "nobody")} from yaw {heroYaw:F0}.");
+            DropSightColliders();
 
             if (hero != null)
             {
@@ -359,23 +360,57 @@ namespace Worldsmith.Tests
         }
 
         /// <summary>
-        /// Whether the camera sees the target from here: no building of the island stands in the line of
-        /// sight, and the target isn't indoors. Judged per building, by its pinch collider's box (or a
-        /// small box at its cell when it has none), since the paper pieces may be drawn in shared batches
-        /// whose bounds say nothing about where one house is.
+        /// Whether the camera sees the target from here, judged against the island's real geometry: every
+        /// mesh on the island gets a collider for the capture (houses are drawn in shared batches, so no
+        /// box per house tells the truth), and both the head and the body must be in plain sight.
         /// </summary>
         private bool Clear(Vector3 from, Vector3 to, Transform target)
         {
+            EnsureSightColliders();
+            return Seen(from, to, target) && Seen(from, to - _anchor.up * 0.015f, target);
+        }
+
+        private bool Seen(Vector3 from, Vector3 to, Transform target)
+        {
             var d = to - from;
-            var ray = new Ray(from, d.normalized);
-            foreach (var b in BuildingBoxes())
-            {
-                var box = b;
-                box.Expand(0.012f); // a margin, so a villager pressed against a wall counts as hidden
-                if (box.Contains(to)) return false; // indoors, or in the doorway
-                if (box.IntersectRay(ray, out var at) && at < d.magnitude) return false;
-            }
+            foreach (var hit in Physics.RaycastAll(from, d.normalized, d.magnitude - 0.004f, ~0, QueryTriggerInteraction.Collide))
+                if (!hit.transform.IsChildOf(target)) return false;
             return true;
+        }
+
+        private bool _sightColliders;
+        private readonly List<MeshCollider> _addedColliders = new List<MeshCollider>();
+
+        /// <summary>Takes the capture's sight colliders away again, so the app's own taps see the island as before.</summary>
+        private void DropSightColliders()
+        {
+            foreach (var c in _addedColliders) if (c != null) UnityEngine.Object.Destroy(c);
+            _addedColliders.Clear();
+            Physics.SyncTransforms();
+        }
+
+        private void EnsureSightColliders()
+        {
+            if (_sightColliders) return;
+            _sightColliders = true;
+            var added = 0;
+            foreach (var root in new Component[] { _app.director.island, _app.director.expansion })
+            {
+                if (root == null) continue;
+                foreach (var mf in root.GetComponentsInChildren<MeshFilter>())
+                {
+                    if (mf.sharedMesh == null || mf.GetComponent<Collider>() != null) continue;
+                    if (mf.GetComponentInParent<VillagerView>() != null) continue; // villagers keep their own
+                    var r = mf.GetComponent<Renderer>();
+                    if (r == null || !r.enabled) continue;
+                    var mc = mf.gameObject.AddComponent<MeshCollider>();
+                    mc.sharedMesh = mf.sharedMesh;
+                    _addedColliders.Add(mc);
+                    added++;
+                }
+            }
+            Physics.SyncTransforms();
+            Debug.Log($"[DemoCapture] {added} island meshes given colliders for the gaze sight test.");
         }
 
         private float NearestBuilding(Vector3 p)
