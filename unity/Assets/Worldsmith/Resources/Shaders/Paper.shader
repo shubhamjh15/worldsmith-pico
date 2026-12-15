@@ -110,6 +110,11 @@ Shader "Worldsmith/Paper"
 
             // Set once per frame by DayCycleView: 0 by day, 1 at night. Only lanterns (_Glow > 0) light up.
             float _WorldsmithNight;
+            // Also set by DayCycleView: the page's plane (xyz its up, w = -dot(up, a point on it)). Night belongs to the
+            // island, which stands on struts above the page: paper on or under the page (the atlas, the cards lying on it,
+            // the table) stays paper in the room, a little dimmer and cooler, and is never washed blue. Unset (all zero),
+            // every piece takes the whole night, as before.
+            float4 _WorldsmithNightPlane;
 
             struct Attributes
             {
@@ -234,12 +239,21 @@ Shader "Worldsmith/Paper"
                 lit = lerp(lit, max(lit, 0.75h), under);
                 half3 paper = baseColor * lerp(_ShadeRatio.rgb, half3(1.0h, 1.0h, 1.0h), lit);
 
+                // How much of the night this piece takes: all of it from 2 cm above the page (the island), none on the page.
+                float4 nightPlane = _WorldsmithNightPlane;
+                half above = dot(nightPlane.xyz, nightPlane.xyz) > 0.25
+                    ? (half)smoothstep(0.004, 0.02, dot(nightPlane.xyz, i.positionWS) + nightPlane.w) : 1.0h;
+                half nightAll = (half)_WorldsmithNight;
+                half night = nightAll * above;
+
                 // The light's own colour (half strength, so paper stays paper) and its strength: dusk warms,
-                // moonlight cools and dims, the player's sunshine brightens.
+                // moonlight cools and dims, the player's sunshine brightens. Under the night the page keeps a near-neutral,
+                // faintly cool light of its own instead of the moon's blue.
                 half3 lightColor = (half3)light.color;
                 half lum = dot(lightColor, half3(0.3h, 0.59h, 0.11h));
-                half night = (half)_WorldsmithNight;
-                paper *= lerp(half3(1.0h, 1.0h, 1.0h), lightColor / max(lum, 0.001h), 0.5h) * lerp(0.55h - 0.25h * night, 1.25h, saturate(lum / 1.2h));
+                half3 hue = lerp(lightColor / max(lum, 0.001h), half3(0.95h, 0.99h, 1.07h), nightAll * (1.0h - above));
+                lightColor = hue * lum;
+                paper *= lerp(half3(1.0h, 1.0h, 1.0h), hue, 0.5h) * lerp(0.55h - 0.25h * night, 1.25h, saturate(lum / 1.2h));
                 paper += i.ambient * baseColor * (0.35h + 0.3h * under) * (1.0h - 0.7h * night);
                 // Night is deep ink-blue, not grey or lavender: the paper dims a little and takes a saturated blue
                 // (the red and green channels drop well below the blue), so the warm lantern glow added below stands
@@ -268,14 +282,18 @@ Shader "Worldsmith/Paper"
                 // Each lit piece flickers a little (about 2 Hz, +-15%), out of step with its neighbours.
                 half flicker = 1.0h;
                 UNITY_BRANCH
-                if (glow * night > 0.001h)
+                if (glow * nightAll > 0.001h)
                 {
                     float3 origin = float3(GetObjectToWorldMatrix()[0].w, GetObjectToWorldMatrix()[1].w, GetObjectToWorldMatrix()[2].w);
                     float phase = Hash(floor(origin * 400.0)) * 6.2831853;
                     flicker = 1.0h + (half)(0.1 * sin(_Time.y * 12.566 + phase) + 0.05 * sin(_Time.y * 29.0 + phase * 2.0));
                 }
                 half emission = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Emission);
-                paper += baseColor * lightColor * back * 0.5h + _GlowColor.rgb * (glow * night * 1.4h * flicker);
+                // Lanterns: lit paper takes on the glow's own warm colour (it saturates toward it rather than adding past
+                // white, which read pale), with a little extra brightness past full, so windows are plainly warm at night.
+                half lantern = glow * nightAll * flicker;
+                paper += baseColor * lightColor * back * 0.5h;
+                paper = lerp(paper, _GlowColor.rgb, saturate(lantern * 0.85h)) + _GlowColor.rgb * (0.25h * saturate(lantern - 0.6h));
                 // Self light (lava): its own colour, brighter than any lit paper, day or night.
                 paper += tint.rgb * emission;
                 // Wet ink pools darker at its spreading front.

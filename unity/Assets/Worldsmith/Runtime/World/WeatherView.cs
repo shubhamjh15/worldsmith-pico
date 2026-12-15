@@ -8,7 +8,8 @@ namespace Worldsmith.World
     /// scale against both the paper and a dark room, each emitted only where it has something of the
     /// island's to land on (a roof, the landmark's slopes, the top sheet, a coast ledge, the sea sheet), living just
     /// long enough to reach it, and leaving a small ring that spreads and fades exactly where it lands. Nothing falls through the
-    /// floating island onto the page below, and nothing falls past the sea's edge.
+    /// floating island onto the page below, and nothing falls past the sea's edge. Sun soon after rain stands a
+    /// paper rainbow over the island (ShowRainbow, RainbowView).
     /// Procedural, so it works with no art; without an assigned particle material it uses the Folio particle
     /// material (or, failing that, URP's unlit particles, or the paper in its see-through mode).
     /// Mobile-minded: two small particle systems, no collision queries (the landing height is known when a drop is
@@ -48,6 +49,7 @@ namespace Worldsmith.World
         private float _cloudShown, _cloudApplied = -1f;
         private float _sunUntil;
         private float _baseIntensity = 1f;
+        private RainbowView _rainbow;
         private static Material _fallback;
 
         private void Start()
@@ -71,6 +73,35 @@ namespace Worldsmith.World
         public bool Raining => Time.time < _rainUntil;
 
         public void Sun() => _sunUntil = Time.time + seconds;
+
+        /// <summary>The rainbow while it is up, or null.</summary>
+        public RainbowView Rainbow => _rainbow != null && _rainbow.Showing ? _rainbow : null;
+
+        /// <summary>
+        /// Stands a paper rainbow (RainbowView) on the island, its feet in the top sheet near the middle and drawn a
+        /// little toward over (where the rain fell), so it arches over the village rather than off its edge. False if
+        /// there is no island or no paper to make it from: then there is no rainbow, and nobody should say there is.
+        /// </summary>
+        public bool ShowRainbow(Vector3 over)
+        {
+            if (island == null) return false;
+            var t = island.transform;
+            var up = t.up;
+            var size = island.islandSize * t.lossyScale.x;
+            var top = t.position + up * (island.TopY * t.lossyScale.y);
+            var toward = Vector3.ProjectOnPlane(over - top, up);
+            // The feet sink 3 mm into the paper, so the strips stand in the island rather than on a point.
+            var foot = top + Vector3.ClampMagnitude(toward, size * 0.1f) - up * 0.003f;
+            if (_rainbow == null)
+            {
+                var go = new GameObject("Rainbow");
+                go.transform.SetParent(transform, false);
+                _rainbow = go.AddComponent<RainbowView>();
+            }
+            if (_rainbow.Show(foot, up, size * 0.34f)) return true;
+            _rainbow.gameObject.SetActive(false);
+            return false;
+        }
 
         /// <summary>The time of day's sun strength; the player's sunshine brightens it from here.</summary>
         public void SetDaylight(float intensity) => _baseIntensity = Mathf.Max(0f, intensity);

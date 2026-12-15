@@ -241,6 +241,7 @@ namespace Worldsmith.App
         {
             if (from == ExperienceState.Open && to != ExperienceState.Open) _fallback.LeftFirstPage();
             book.SetLiving(to == ExperienceState.Living);
+            if (sound != null) sound.BookOpen = to != ExperienceState.Closed;
             if (to != ExperienceState.Living) { ReleaseGaze(); ReleaseListener(); }
             _creatingFor = to == ExperienceState.Creating ? 0f : -1f;
             switch (to)
@@ -253,6 +254,8 @@ namespace Worldsmith.App
                     break;
                 case ExperienceState.Living:
                     director.Running = true;
+                    // A rainbow happens only if it is drawn, so no villager ever points at one that isn't there.
+                    if (director.Simulation != null) director.Simulation.ShowRainbow = DrawRainbow;
                     // The title is the model's words: shown as written, never as markup.
                     if (from == ExperienceState.Reading) book.CloseChronicle(ModelText.Safe(Flow.World?.title));
                     else book.ShowLiving(ModelText.Safe(Flow.World?.title));
@@ -456,6 +459,21 @@ namespace Worldsmith.App
                 case IntentKind.OpenChronicle:
                     break; // the atlas page itself: nothing to do
             }
+        }
+
+        /// <summary>
+        /// Sun after rain: the village asks for a rainbow over where the rain fell (null for the whole village). True
+        /// once the paper rainbow is standing, with its shimmer; false if it can't be drawn, and then there is none.
+        /// </summary>
+        private bool DrawRainbow(StructurePlan over)
+        {
+            if (weather == null || director == null || director.island == null) return false;
+            var island = director.island;
+            var place = over != null ? island.FindStructure(over.id) : null;
+            if (!weather.ShowRainbow(place != null ? place.position : island.transform.position)) return false;
+            var arc = weather.Rainbow;
+            if (sound != null) sound.Rainbow(arc != null ? arc.Crown : island.transform.position);
+            return true;
         }
 
         /// <summary>A whisper card reached its villager: a puff of its colour, a hop, a pop and a firm buzz.</summary>

@@ -352,7 +352,7 @@ namespace Worldsmith.World
                 _folds[s.id] = fold;
                 _footprintsDirty = true;
                 // Lived-in buildings throw a warm pool of light on the ground at night.
-                if (LanternFor(s.kind) > 0f && _biome != null) _biome.AddLightPool(piece.localPosition, CellSize * (s.kind == "tower" || s.kind == "temple" ? 3.4f : 2.7f));
+                if (LanternFor(s.kind) > 0f && _biome != null) _biome.AddLightPool(piece.localPosition, CellSize * (s.kind == "tower" || s.kind == "temple" ? 4.6f : 3.8f));
                 SetFold(fold, 0f);
                 pieces.Add(fold);
 
@@ -878,7 +878,7 @@ namespace Worldsmith.World
             hit.size = new Vector3(1.3f, 1.1f, 1.3f);
             var lantern = LanternFor(s.kind);
             // Lived-in buildings: the walls warm a little at night, the windows carry the light.
-            Lantern(body.gameObject, lantern * 0.2f);
+            Lantern(body.gameObject, lantern * 0.3f);
             if (lantern > 0f && s.kind != "monument") Openings(content, w, h);
             else if (s.kind == "farm") Furrows(content, w, h, wash, index);
 
@@ -913,7 +913,7 @@ namespace Worldsmith.World
             var hit = body.gameObject.AddComponent<BoxCollider>();
             hit.center = new Vector3(0f, 0.05f, 0f);
             hit.size = new Vector3(1.4f, 1.1f, 1.4f);
-            Lantern(body.gameObject, LanternFor(s.kind) * 0.2f);
+            Lantern(body.gameObject, LanternFor(s.kind) * 0.3f);
 
             // A door, then two tall recessed windows up each face (front and both flanks).
             var inset = 0.0006f;

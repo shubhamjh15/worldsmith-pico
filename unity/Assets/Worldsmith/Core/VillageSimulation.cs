@@ -154,6 +154,13 @@ namespace Worldsmith.Core
         public int SunTurn { get; private set; } = -1;
         public StructurePlan RainbowPlace { get; private set; }
         public int RainbowTurn { get; private set; } = -1;
+
+        /// <summary>
+        /// Draws the rainbow that sun after rain makes, over the place given, and says whether it is on screen. When
+        /// set, a rainbow only happens (and so only goes into the chronicle and the villagers' mouths) if this returns
+        /// true, so nobody calls out a rainbow the player can't see. Unset (headless tests, tools) it always happens.
+        /// </summary>
+        public Func<StructurePlan, bool> ShowRainbow { get; set; }
         public int DroughtBrokenTurn { get; private set; } = -1;
         /// <summary>The giant's latest gift until it has been found and shown, or null.</summary>
         public Gift Gift { get; private set; }
@@ -403,8 +410,10 @@ namespace Worldsmith.Core
             SunTurn = Turn;
             Faith?.Note(IntentKind.Sun, place != null ? VillageText.Place(place) : "the whole village");
             if (Clock - _lastRainAt > RainbowHours) return;
+            var over = RainPlace ?? place;
+            if (ShowRainbow != null && !ShowRainbow(over)) return;
             _lastRainAt = float.NegativeInfinity; // one rainbow per rain
-            RainbowPlace = RainPlace ?? place;
+            RainbowPlace = over;
             RainbowTurn = Turn;
             QueueChronicle(VillageStory.RainbowLine(RainbowPlace));
         }

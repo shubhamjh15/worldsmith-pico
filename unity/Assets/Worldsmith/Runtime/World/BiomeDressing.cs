@@ -750,7 +750,7 @@ namespace Worldsmith.World
                 _poolNight = night;
                 var on = night > 0.02f;
                 var c = FolioPalette.Glow;
-                c.a = 0.34f * night;
+                c.a = 0.5f * night; // strong enough to read as warm light on the ground from across the table
                 foreach (var pool in _pools)
                 {
                     if (pool == null) continue;

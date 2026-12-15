@@ -25,6 +25,14 @@ namespace Worldsmith.Core.Design
         /// <summary>The "Comfort" ribbon: ochre.</summary>
         public const string RibbonComfort = "#D6A23A";
 
+        /// <summary>
+        /// The rainbow's paper strips, outermost first, in the order every rainbow has (red, orange, yellow, green,
+        /// blue, violet), so it reads as a rainbow to everyone. Lightness steps up to the yellow and back down to the
+        /// violet, which keeps neighbouring strips apart where hue alone would merge them (orange and yellow for
+        /// deuteranopes, green and blue for tritanopes, blue and violet for protanopes).
+        /// </summary>
+        public static readonly string[] Rainbow = { "#D2553A", "#E8963A", "#EFD45A", "#2F8F62", "#5AA6DC", "#6A4A97" };
+
         /// <summary>The whisper colours in intent order (help, mischief, wonder).</summary>
         public static readonly string[] Whisper = { Help, Mischief, Wonder };
 
