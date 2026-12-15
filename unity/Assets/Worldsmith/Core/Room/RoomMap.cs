@@ -157,7 +157,7 @@ namespace Worldsmith.Core.Room
         /// <summary>
         /// For when there is no room scan (emulator without scene data, or no room setup on the headset).
         /// Built around the book so nothing floats in the wrong place: the patch of table the book lies on,
-        /// two folded paper plateaus the village raises beside the book (drawn as paper, since they are
+        /// two paper tables the village raises beside the book once it sets out for them (drawn as paper, since they are
         /// not real furniture), and the real floor, whose height is known from floor-level tracking.
         /// </summary>
         /// <param name="bookTop">Centre of the open book's page, in room space (y = height above the floor).</param>

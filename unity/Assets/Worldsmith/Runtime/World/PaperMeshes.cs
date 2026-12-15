@@ -32,6 +32,40 @@ namespace Worldsmith.World
             }
         }
 
+        private static Mesh _dollBody, _dollHead;
+
+        /// <summary>
+        /// A paper doll's tunic, in the same figure units as <see cref="Figure"/> (2 tall, y from -1 to 1, facing +z):
+        /// a flared hem at y = -0.62, sloping shoulders at 0.24 and a short neck up to 0.31. Legs, arms and the head
+        /// are separate pieces (see <see cref="DollHead"/>), so they can move and be outlined on their own.
+        /// </summary>
+        public static Mesh DollBody
+        {
+            get
+            {
+                if (_dollBody != null) return _dollBody;
+                _dollBody = Extrude(new[]
+                {
+                    new Vector2(-0.42f, -0.62f), new Vector2(0.42f, -0.62f), new Vector2(0.3f, 0.2f),
+                    new Vector2(0.12f, 0.31f), new Vector2(-0.12f, 0.31f), new Vector2(-0.3f, 0.2f),
+                }, 0.12f);
+                _dollBody.name = "Paper doll body";
+                return _dollBody;
+            }
+        }
+
+        /// <summary>A paper doll's head: a round card disc of radius 0.32 centred at y = 0.63, 0.12 thick, in figure units.</summary>
+        public static Mesh DollHead
+        {
+            get
+            {
+                if (_dollHead != null) return _dollHead;
+                _dollHead = Extrude(Circle(new Vector2(0f, 0.63f), 0.32f, 16), 0.12f);
+                _dollHead.name = "Paper doll head";
+                return _dollHead;
+            }
+        }
+
         /// <summary>A folded gable roof, 1 unit wide (x), 1 deep (z), 0.6 tall (y), resting on y = 0.</summary>
         public static Mesh GableRoof
         {

@@ -102,6 +102,24 @@ namespace Worldsmith.Book
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
+        private static readonly System.Collections.Generic.List<CardView> LiveCards = new System.Collections.Generic.List<CardView>();
+
+        /// <summary>Every card on show, so the ghost hand can keep off their faces.</summary>
+        public static System.Collections.Generic.IReadOnlyList<CardView> Live => LiveCards;
+
+        private void OnEnable() { if (!LiveCards.Contains(this)) LiveCards.Add(this); }
+        private void OnDisable() => LiveCards.Remove(this);
+
+        /// <summary>The four corners of the card's face in world space, as it is drawn now (pop and all).</summary>
+        public void FaceCorners(Vector3[] corners)
+        {
+            var t = transform;
+            corners[0] = t.TransformPoint(new Vector3(-0.5f, -0.5f, 0f));
+            corners[1] = t.TransformPoint(new Vector3(0.5f, -0.5f, 0f));
+            corners[2] = t.TransformPoint(new Vector3(0.5f, 0.5f, 0f));
+            corners[3] = t.TransformPoint(new Vector3(-0.5f, 0.5f, 0f));
+        }
+
         /// <param name="localRotation">A fixed pose relative to the parent; null turns the card to the player every frame.</param>
         public static CardView Create(Transform parent, string text, Vector3 localPosition, float delay, Material material = null,
                                       Quaternion? localRotation = null) =>

@@ -25,7 +25,10 @@
 // _Reveal (per instance, 1 = whole) lets a flat sheet appear as ink spreading over paper: a fanned cap carries
 // its radius as uv.x (0 at its centre, 1 at the coast), and below 1 only the part inside a ragged, creeping
 // front shows, wet and darker at the front with a faint capillary halo beyond it. Everything else leaves it at 1
-// and skips the branch. At night paper dims a little and turns a deep ink-blue (not lavender-grey), and lit windows
+// and skips the branch. The front is two octaves of grain over a few broad lobes, so it feathers like ink in paper,
+// with fine capillary fingers running out along the fibres, and it is stained indigo where it is still wet.
+// _Dry (per instance, 0 = wet) dries the same sheet from its middle outward behind a ragged tide line, so a wash
+// never fades to grey: it stays near-black and recedes to the coast, where the inked outline is left. At night paper dims a little and turns a deep ink-blue (not lavender-grey), and lit windows
 // flicker softly.
 // _Backing (per instance, 0..1): faces whose object-space normal points down show the sheet's plain paper back
 // (_BackColor) instead of its coloured front, and never fall into deep shade. Coloured card is white on the back,
@@ -48,6 +51,7 @@ Shader "Worldsmith/Paper"
         _GlowColor ("Lantern glow", Color) = (1, 0.784, 0.439, 1)
         _Glow ("Glow", Range(0, 2)) = 0
         _Reveal ("Ink reveal (1 = whole)", Range(0, 1)) = 1
+        _Dry ("Ink dried back from the middle (0 = wet)", Range(0, 1)) = 0
         _Backing ("Paper back on down-facing faces", Range(0, 1)) = 0
         _Emission ("Self light (day and night)", Range(0, 3)) = 0
         _BackColor ("Paper back", Color) = (0.965, 0.945, 0.902, 1)
@@ -92,6 +96,7 @@ Shader "Worldsmith/Paper"
                 UNITY_DEFINE_INSTANCED_PROP(half4, _BaseColor)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Glow)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Reveal)
+                UNITY_DEFINE_INSTANCED_PROP(half, _Dry)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Backing)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Emission)
             UNITY_INSTANCING_BUFFER_END(PaperPerInstance)
@@ -199,24 +204,36 @@ Shader "Worldsmith/Paper"
                 half3 baseColor = lerp(tint.rgb, _BackColor.rgb, under);
                 half glow = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Glow);
                 half reveal = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Reveal);
+                half dry = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Dry);
                 half alpha = tint.a;
                 half wetEdge = 0.0h;
                 UNITY_BRANCH
-                if (reveal < 0.999h)
+                if (reveal < 0.999h || dry > 0.001h)
                 {
-                    // Ink spreading: a few broad lobes (ink runs further along some fibres than others) and fine
-                    // grain that shifts as the front advances, so the edge creeps rather than scales.
+                    // Ink spreading: a few broad lobes (ink runs further along some fibres than others) and two octaves
+                    // of grain that shift as the front advances, so the edge creeps and feathers rather than scales.
                     float2 q = i.reveal.xy;
+                    half r = (half)i.reveal.z;
                     float ang = atan2(q.y, q.x);
                     half lobes = 0.5h + (half)(0.22 * sin(ang * 3.0 + 1.3) + 0.16 * sin(ang * 7.0 + 4.1) + 0.1 * sin(ang * 13.0 + 0.7));
-                    half grain = Noise(float3(q * 90.0, reveal * 4.0));
-                    half ragged = saturate(lobes * 0.7h + grain * 0.3h);
-                    half front = reveal * 1.35h - 0.35h * ragged; // at reveal 1 the front is past every point
-                    half d = front - (half)i.reveal.z;            // > 0 inside the ink
-                    half inside = smoothstep(-0.006h, 0.006h, d);
-                    wetEdge = inside * (1.0h - smoothstep(0.0h, 0.035h, d));
-                    half halo = smoothstep(-0.06h, 0.0h, d) * (1.0h - inside) * grain;
-                    alpha = tint.a * (inside * (0.88h + 0.12h * wetEdge) + 0.25h * halo);
+                    half grain = Noise(float3(q * 90.0, reveal * 4.0)) * 0.65h + Noise(float3(q * 260.0, reveal * 7.0 + 3.0)) * 0.35h;
+                    half ragged = saturate(lobes * 0.6h + grain * 0.4h);
+                    half front = reveal * 1.4h - 0.4h * ragged;   // at reveal 1 the front is past every point
+                    half d = front - r;                           // > 0 inside the ink
+                    half inside = smoothstep(-0.008h, 0.004h, d);
+                    // Capillary fingers: thin runs of ink just beyond the front, along the paper's fibres.
+                    half fibres = Noise(float3(ang * 26.0, i.reveal.z * 9.0, reveal * 2.0));
+                    half fingers = smoothstep(-0.07h, 0.0h, d) * (1.0h - inside) * smoothstep(0.5h, 0.85h, fibres);
+                    // Drying: a ragged line moving from the middle out to the coast, the ink behind it gone.
+                    half dryFront = dry * 1.25h - 0.25h * saturate(lobes * 0.4h + grain * 0.6h); // at dry 1 past every point
+                    half dd = r - dryFront;                       // > 0 still wet
+                    half drying = step(0.001h, dry);
+                    half wet = lerp(1.0h, smoothstep(-0.01h, 0.01h, dd), drying);
+                    // The wet front and the tide line a drying wash leaves are the darkest, most indigo ink.
+                    wetEdge = inside * wet * max(1.0h - smoothstep(0.0h, 0.04h, d), drying * (1.0h - smoothstep(0.0h, 0.03h, dd)));
+                    // Ink pools a little unevenly inside the wash.
+                    half pooling = 0.9h + 0.1h * Noise(float3(q * 18.0, 0.5));
+                    alpha = tint.a * wet * (inside * pooling + 0.55h * fingers);
                     clip(alpha - 0.004h);
                 }
 
@@ -296,8 +313,9 @@ Shader "Worldsmith/Paper"
                 paper = lerp(paper, _GlowColor.rgb, saturate(lantern * 0.85h)) + _GlowColor.rgb * (0.25h * saturate(lantern - 0.6h));
                 // Self light (lava): its own colour, brighter than any lit paper, day or night.
                 paper += tint.rgb * emission;
-                // Wet ink pools darker at its spreading front.
-                paper *= 1.0h - 0.4h * wetEdge;
+                // Wet ink pools darker at its spreading front, and is stained indigo there.
+                paper = lerp(paper, half3(0.09h, 0.08h, 0.24h), wetEdge * 0.55h);
+                paper *= 1.0h - 0.25h * wetEdge;
 
                 return half4(paper, alpha);
             }
