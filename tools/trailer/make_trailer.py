@@ -62,8 +62,8 @@ def load_cut(path):
     """A cut file (JSON) swaps in another edit of the same film, such as a devlog:
     {"edit": [["title-open", []], ["d-atlas", ["atlas"]], ...], "offset": {...}, "zoom": {...},
      "titles": {...}, "tagline": "...", "flash": "d-alive", "cues": {"alive": ["d-alive", 0.2], ...},
-     "prefix": "devlog-1"}"""
-    global EDIT, OFFSET, ZOOM, TITLES, TAGLINE, FLASH, CUES
+     "prefix": "devlog-1", "label": "..."}"""
+    global EDIT, OFFSET, ZOOM, TITLES, TAGLINE, FLASH, CUES, LABEL
     c = json.loads(pathlib.Path(path).read_text())
     EDIT = [(e[0], e[1]) for e in c["edit"]]
     OFFSET = c.get("offset", {})
@@ -72,6 +72,7 @@ def load_cut(path):
     TAGLINE = c.get("tagline", TAGLINE)
     FLASH = c.get("flash")
     CUES = {k: tuple(v) for k, v in c.get("cues", {}).items()}
+    LABEL = c.get("label", LABEL)
     return c.get("prefix", "trailer")
 
 
