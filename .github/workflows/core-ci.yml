@@ -6,9 +6,15 @@ on:
     paths: ["unity/Assets/Worldsmith/Core/**", "unity/Assets/Worldsmith/Tests/**", "tools/core-tests/**", ".github/workflows/core-ci.yml"]
   pull_request:
     paths: ["unity/Assets/Worldsmith/Core/**", "unity/Assets/Worldsmith/Tests/**", "tools/core-tests/**"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4

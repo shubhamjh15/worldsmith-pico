@@ -134,3 +134,11 @@ This project is built with an AI coding agent (Claude Code) working alongside th
   docs lagged the code and had no visuals, so the docs were brought in line with the latest commit, two diagrams
   were drawn by hand in SVG (`docs/media/`), and the in-engine capture was extended to film a gaze, a whisper, rain
   over a building, days 2 and 3 and the chronicle. Round 2 has not been re-scored yet.
+
+## Dec 15: release v0.2.0 and round 3 (Claude Code, cloud session)
+
+- Released v0.2.0 from the cloud build, cut two vertical devlog clips from the in-engine film with ffmpeg in CI, and
+  pointed the docs at the new release.
+- Village ticks now time out at the relay after 6 seconds, matching the app, so a slow answer the app has stopped
+  waiting for doesn't keep using tokens. The Core and relay CI jobs got read-only permissions, a time limit and
+  cancellation of superseded runs. Relay tests: 46 passing.

@@ -23,6 +23,9 @@ export const MAX_BODY_BYTES = 32 * 1024;
 /** How long an upstream call (Anthropic or Tripo) may take before the client gets a 504. */
 export const UPSTREAM_TIMEOUT_MS = 40_000;
 
+/** A village tick is short, and the app stops waiting after 6 seconds, so the relay stops there too. */
+export const TICK_TIMEOUT_MS = 6_000;
+
 /** Cloudflare Workers Rate Limiting binding. Typed loosely so the relay runs without it. */
 export interface RateLimitBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -170,6 +173,8 @@ export interface HandlerOptions {
   limiter?: RateLimiter;
   /** Upstream timeout; tests shorten it. */
   timeoutMs?: number;
+  /** Upstream timeout for village ticks; defaults to the shorter of TICK_TIMEOUT_MS and timeoutMs. */
+  tickTimeoutMs?: number;
   /** Where internal error details go. They are never sent to clients. */
   log?: (message: string) => void;
 }
@@ -178,6 +183,7 @@ export function createHandler(opts: HandlerOptions = {}) {
   const f = opts.fetch ?? fetch;
   const limiter = opts.limiter ?? new RateLimiter(60, 60_000);
   const timeoutMs = opts.timeoutMs ?? UPSTREAM_TIMEOUT_MS;
+  const tickTimeoutMs = opts.tickTimeoutMs ?? Math.min(timeoutMs, TICK_TIMEOUT_MS);
   const log = opts.log ?? ((m: string) => console.error(m));
 
   async function allowed(env: Env, key: string): Promise<boolean> {
@@ -217,7 +223,7 @@ export function createHandler(opts: HandlerOptions = {}) {
         if (!checked.ok) return json({ error: checked.error }, 400);
         const body = checked.value;
         const ids = body.world.villagers.map((v) => v.id);
-        const out = await callClaude(env, f, timeoutMs, env.TICK_MODEL ?? "claude-haiku-5-5", TICK_SYSTEM, TICK_TOOL,
+        const out = await callClaude(env, f, tickTimeoutMs, env.TICK_MODEL ?? "claude-haiku-5-5", TICK_SYSTEM, TICK_TOOL,
           tickUserMessage(body), 1500);
         const { value, issues } = validateTick(out, ids);
         return json({ ...value, issues });

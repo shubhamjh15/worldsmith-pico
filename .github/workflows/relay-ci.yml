@@ -4,9 +4,15 @@ on:
     paths: ["relay/**", ".github/workflows/relay-ci.yml"]
   pull_request:
     paths: ["relay/**"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: relay

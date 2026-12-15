@@ -15,7 +15,7 @@ also has a route for optional Tripo hero models (`/v1/asset`), which the app doe
 
 ```bash
 cd relay
-npm ci && npm run typecheck && npm test   # 45 tests
+npm ci && npm run typecheck && npm test   # 46 tests
 npx wrangler login                         # opens Cloudflare in your browser
 npx wrangler secret put ANTHROPIC_API_KEY
 npx wrangler secret put CLIENT_KEY         # any long random string; the app sends it in x-worldsmith-key
@@ -56,7 +56,8 @@ memory from today or yesterday instead.
 - The relay rate limits each IP (or uses a Workers `RATE_LIMITER` binding if you add one), rejects seeds outside 8 to
   140 characters, and repairs or rejects bad model output, so a broken answer never reaches the headset.
 - Requests over 32 KB get a 413, malformed requests a 400, more than 60 requests a minute from one client a 429, a
-  failed upstream call a 502 and one that takes over 40 seconds a 504. Error details are logged, never returned.
+  failed upstream call a 502, and a 504 when Claude takes over 40 seconds for a world or over 6 seconds for a village
+  tick (the app stops waiting at 6). Error details are logged, never returned.
 - A tick request is capped at 8 villagers, 14 structures, 12 memories per villager, 16 recent events, 8 recent
   chronicle lines and 200 characters per text field; anything over is rejected, not trimmed.
 - On the headset, the relay client has its own timeouts and a circuit breaker: after repeated failures it stops

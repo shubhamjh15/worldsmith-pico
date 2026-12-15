@@ -237,6 +237,18 @@ test("upstream timeouts become 504", async () => {
   assert.equal((await h(req("/v1/asset/task-1"), env)).status, 504);
 });
 
+test("village ticks give up sooner than world creation", async () => {
+  let seen = 0;
+  const watch = (async (_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_, reject) => {
+    const started = Date.now();
+    const keepAlive = setTimeout(() => reject(new Error("fake upstream was never aborted")), 5000);
+    init?.signal?.addEventListener("abort", () => { seen = Date.now() - started; clearTimeout(keepAlive); reject(init.signal!.reason); });
+  })) as typeof fetch;
+  const h = createHandler({ fetch: watch, timeoutMs: 400, tickTimeoutMs: 20, log: quiet });
+  assert.equal((await h(req("/v1/tick", tick()), env)).status, 504);
+  assert.ok(seen < 300, `tick waited ${seen} ms`);
+});
+
 test("internal error details are logged, never returned", async () => {
   const logged: string[] = [];
   const h = createHandler({ fetch: (async () => { throw new Error("secret internal detail"); }) as typeof fetch, log: (m) => logged.push(m) });
