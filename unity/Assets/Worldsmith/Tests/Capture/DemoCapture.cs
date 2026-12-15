@@ -347,7 +347,10 @@ namespace Worldsmith.Tests
                 if (r.transform == target || r.transform.IsChildOf(target)) continue;
                 if (r.GetComponent<TMPro.TMP_Text>() != null) continue; // captions and cards
                 var b = r.bounds;
-                if (b.Contains(feet) || b.Contains(to)) continue; // the ground under them, the island itself
+                // The island, the book and the table are wider than anything that can stand in the way.
+                if (b.size.x > 0.2f || b.size.z > 0.2f) continue;
+                if (b.Contains(to)) return false; // indoors: a house drawn around their head
+                if (b.Contains(feet)) continue;   // a path stone or a dock plank under their feet
                 if (b.IntersectRay(ray, out var at) && at < d.magnitude - 0.005f) return false;
             }
             return true;

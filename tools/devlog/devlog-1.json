@@ -1,11 +1,105 @@
-{"prefix": "devlog-1",
- "edit": [["title-open", []], ["d1-atlas", ["atlas"]], ["d1-unfold", ["creation"]], ["d1-design", ["living"]],
-          ["d1-check", ["close", "sun"]], ["d1-shader", ["whisper", "reply"]], ["d1-night", ["night"]],
-          ["d1-sound", ["rain"]], ["d1-offline", ["chronicle", "outpost"]], ["title-end", []]],
- "offset": {"d1-unfold": 0.6},
- "titles": {"d1-atlas": "Devlog 1  ·  An atlas on your table", "d1-unfold": "A pop-up book", "d1-design": "Claude designs the world",
-            "d1-check": "The simulation decides", "d1-shader": "One paper shader", "d1-night": "Night, same shader",
-            "d1-sound": "No sound files", "d1-offline": "Runs offline"},
- "tagline": "Devlog 1  ·  How a sentence becomes an island",
+{
+ "prefix": "devlog-1",
+ "edit": [
+  [
+   "title-open",
+   []
+  ],
+  [
+   "d1-atlas",
+   [
+    "atlas",
+    "creation"
+   ]
+  ],
+  [
+   "d1-unfold",
+   [
+    "creation",
+    "living"
+   ]
+  ],
+  [
+   "d1-design",
+   [
+    "close",
+    "sun"
+   ]
+  ],
+  [
+   "d1-check",
+   [
+    "outpost",
+    "bridge"
+   ]
+  ],
+  [
+   "d1-shader",
+   [
+    "whisper",
+    "reply"
+   ]
+  ],
+  [
+   "d1-night",
+   [
+    "night"
+   ]
+  ],
+  [
+   "d1-sound",
+   [
+    "rain",
+    "living"
+   ]
+  ],
+  [
+   "d1-offline",
+   [
+    "gaze",
+    "chronicle"
+   ]
+  ],
+  [
+   "title-end",
+   []
+  ]
+ ],
+ "offset": {
+  "d1-unfold": 3.0
+ },
+ "titles": {
+  "d1-atlas": "Devlog 1  \u00b7  An atlas on your table",
+  "d1-unfold": "A pop-up book",
+  "d1-design": "Claude designs the world",
+  "d1-check": "The simulation decides",
+  "d1-shader": "One paper shader",
+  "d1-night": "Night, same shader",
+  "d1-sound": "No sound files",
+  "d1-offline": "Runs offline"
+ },
+ "tagline": "Devlog 1  \u00b7  How a sentence becomes an island",
  "flash": "d1-design",
- "cues": {"alive": ["d1-design", 0.2], "rain": ["d1-sound", 0.0], "night": ["d1-night", 0.0], "day2": ["d1-offline", 0.0], "title": ["title-end", 0.3]}}
+ "cues": {
+  "alive": [
+   "d1-design",
+   0.2
+  ],
+  "rain": [
+   "d1-sound",
+   0.0
+  ],
+  "night": [
+   "d1-night",
+   0.0
+  ],
+  "day2": [
+   "d1-offline",
+   0.0
+  ],
+  "title": [
+   "title-end",
+   0.3
+  ]
+ }
+}
