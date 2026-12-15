@@ -33,7 +33,7 @@ EDIT = [
     ("unfold", ["creation"]),
     ("alive", ["living"]),
     ("gaze", ["gaze"]),
-    ("whisper", ["whisper", "reply"]),
+    ("whisper", ["reply", "gaze"]),
     ("rain", ["rain", "close"]),
     ("night", ["night"]),
     ("bridge", ["bridge", "outpost"]),
@@ -42,6 +42,8 @@ EDIT = [
 ]
 # Seconds into a shot to start from, where the opening frames are dull.
 OFFSET = {"write": 0.0, "unfold": 1.6, "gaze": 0.3}
+# Punch in on wide shots: zoom, and the centre of the crop as fractions of the frame.
+ZOOM = {"bridge": (1.9, 0.60, 0.33)}
 GAP = 0.45      # breath between lines
 XFADE = 0.4     # crossfade between shots
 LABEL = "In-engine footage. On the headset, the island sits on your real table."
@@ -93,8 +95,8 @@ def centred(draw, text, fnt, cx, y, fill, spacing=10):
 def typed_card(path, w, h, line, seconds, vertical):
     """The opening: the question types itself in ink on a blank page, with a blinking caret."""
     frames = int(seconds * FPS)
-    big = font(SERIF, 118 if not vertical else 104, 500)
-    text = line if not vertical else "\n".join(textwrap.wrap(line, 16))
+    big = font(SERIF, 112 if not vertical else 104, 500)
+    text = "\n".join(textwrap.wrap(line, 24 if not vertical else 16))
     base = paper(w, h)
     tmp = path.with_suffix("")
     tmp.mkdir(exist_ok=True)
@@ -264,10 +266,15 @@ def main():
                     s0, take = p[0], p[1]
                     slow = p[2] if len(p) > 2 else 1.0
                     inputs += ["-ss", f"{s0:.3f}", "-t", f"{take:.3f}", "-i", a.film]
+                    z, zx, zy = ZOOM.get(name, (1.0, 0.5, 0.5))
+                    pre = ""
+                    if z > 1.0:
+                        pre = (f"crop=iw/{z}:ih/{z}:max(0\\,min(iw-iw/{z}\\,iw*{zx}-iw/{z}/2)):"
+                               f"max(0\\,min(ih-ih/{z}\\,ih*{zy}-ih/{z}/2)),")
                     if vertical:
-                        geo = "scale=-2:1000:flags=lanczos,crop=1000:1000"
+                        geo = pre + "scale=-2:1000:flags=lanczos,crop=1000:1000"
                     else:
-                        geo = "scale=1920:1080:flags=lanczos"
+                        geo = pre + "scale=1920:1080:flags=lanczos"
                     chains.append(f"[{p_i}:v]{geo},setpts={slow:.4f}*(PTS-STARTPTS),fps={FPS},setsar=1[p{p_i}]")
                 cat = "".join(f"[p{i}]" for i in range(len(pieces)))
                 fc = ";".join(chains) + f";{cat}concat=n={len(pieces)}:v=1:a=0[f]"
