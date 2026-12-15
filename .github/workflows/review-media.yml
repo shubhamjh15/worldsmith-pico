@@ -53,6 +53,9 @@ jobs:
           ls -la media
           mapfile -t files < <(find media -maxdepth 2 -type f -name '*.mp4' | sort)
           [ "${#files[@]}" -gt 0 ] || { echo "No videos found"; exit 1; }
+          # Shot marks, stills and logs ride along in one zip, so the trailer can be cut from the marks.
+          extras=$(find media -type f \( -name 'shots.txt' -o -name '*.png' -o -name '*.jpg' -o -name 'results.xml' -o -name '*.log' \) | sort)
+          if [ -n "$extras" ]; then echo "$extras" | zip -q -j media/extras.zip -@; files+=(media/extras.zip); fi
           old=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$DRAFT\") | .id")
           for id in $old; do gh api -X DELETE "repos/$GH_REPO/releases/$id"; done
           gh release create "$DRAFT-${{ github.run_id }}" --draft --title "$DRAFT" \
