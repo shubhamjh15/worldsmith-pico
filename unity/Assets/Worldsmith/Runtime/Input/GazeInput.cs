@@ -29,6 +29,11 @@ namespace Worldsmith.Input
         /// <summary>Where the gaze met <see cref="RestingOn"/>.</summary>
         public Vector3 RestingPoint { get; private set; }
 
+        /// <summary>The villager (id) holding the player's attention, once noticed; otherwise null.</summary>
+        public string Watched => _attention.HasNoticed ? _attention.Target : null;
+        /// <summary>0 when a villager has just noticed the player, 1 when the look has become a stare.</summary>
+        public float StareProgress => _attention.StareProgress;
+
         private readonly GazeAttention _attention = new GazeAttention();
         private readonly List<InputDevice> _devices = new List<InputDevice>();
         // Big enough that the island, buildings and cards in the way never crowd a villager out of the results.

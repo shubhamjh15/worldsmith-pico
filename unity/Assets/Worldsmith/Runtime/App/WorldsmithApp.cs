@@ -55,6 +55,11 @@ namespace Worldsmith.App
         private float _creatingFor = -1f;
         private bool _toldTimeRunsForward;
         private int _shownDay;
+        private GazeMarker _gazeMarker;     // the ring under the villager being looked at
+        private VillagerView _watched;      // who has noticed the player's eyes
+        private VillagerView _listening;    // who is waiting on a whisper card
+        private float _hoverSoundAt = -1f;
+        private const float HoverSoundGap = 0.08f; // a pointer sweeping over the village ticks, it doesn't buzz
 
         private void Awake()
         {
@@ -86,6 +91,7 @@ namespace Worldsmith.App
 
             Flow.Changed += OnFlowChanged;
             gestures.Intent += OnIntent;
+            gestures.HoverEntered += OnHoverEntered;
             gestures.SwipeReference = book.transform; // a page swipe is a sweep across the book, left to right or back
             if (gaze != null) gaze.Moment += OnGaze;
 
@@ -107,7 +113,7 @@ namespace Worldsmith.App
         {
             // Views can outlive the app on a scene reload; leave none of them holding this object.
             Flow.Changed -= OnFlowChanged;
-            if (gestures != null) gestures.Intent -= OnIntent;
+            if (gestures != null) { gestures.Intent -= OnIntent; gestures.HoverEntered -= OnHoverEntered; }
             if (gaze != null) gaze.Moment -= OnGaze;
             if (_coach != null) _coach.HintChanged -= OnHint;
             if (director != null)
@@ -123,7 +129,77 @@ namespace Worldsmith.App
         }
 
         // Named handlers, so OnDestroy can take every one of them off the director again.
-        private void OnHint(string hint) { if (coachView != null) coachView.Show(hint); }
+        private void OnHint(string hint)
+        {
+            if (coachView == null) return;
+            coachView.Show(hint);
+            if (string.IsNullOrEmpty(hint) || hint == Coach.HandsHint || _coach == null) { coachView.StopDemonstrating(); return; }
+            Demonstrate(_coach.Step);
+        }
+
+        /// <summary>The ghost hand acts out the coached gesture where it should be made.</summary>
+        private void Demonstrate(CoachStep step)
+        {
+            var island = director != null ? director.island : null;
+            var centre = island != null ? island.transform.TransformPoint(Vector3.up * island.TopY) : book.transform.position;
+            Vector3 at;
+            VillagerView v;
+            switch (step)
+            {
+                case CoachStep.PickCard:
+                    if (book.TryGetCards(out at)) { coachView.Demonstrate(GhostGesture.Pinch, at); return; }
+                    break;
+                case CoachStep.Whisper:
+                    if ((v = DemoVillager(centre)) != null) { coachView.Demonstrate(GhostGesture.Pinch, v.transform, v.transform.up * 0.02f); return; }
+                    break;
+                case CoachStep.Look:
+                    if ((v = DemoVillager(centre)) != null) { coachView.Demonstrate(GhostGesture.Look, v.transform, v.HeadTop - v.transform.position); return; }
+                    break;
+                case CoachStep.Rain:
+                    coachView.Demonstrate(GhostGesture.PalmDown, centre);
+                    return;
+                case CoachStep.Sun:
+                    coachView.Demonstrate(GhostGesture.PalmUp, centre);
+                    return;
+                case CoachStep.TimeScrub:
+                    coachView.Demonstrate(GhostGesture.Stretch, centre);
+                    return;
+                case CoachStep.Chronicle:
+                    if (book.TryGetRibbon(BookView.ChronicleId, out at)) { coachView.Demonstrate(GhostGesture.Pinch, at); return; }
+                    break;
+                case CoachStep.NewPage:
+                    // On controllers the hint is a button press, which a hand can't show.
+                    if (!gestures.UsingControllers && book.TryGetRibbon(BookView.NewPageId, out at)) { coachView.Demonstrate(GhostGesture.Pinch, at); return; }
+                    break;
+            }
+            coachView.StopDemonstrating();
+        }
+
+        /// <summary>The villager nearest the middle of the island: the easiest one to show a gesture on.</summary>
+        private VillagerView DemoVillager(Vector3 centre)
+        {
+            if (director == null) return null;
+            VillagerView best = null;
+            var bestAt = float.MaxValue;
+            var all = director.Villagers;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var v = all[i];
+                if (v == null) continue;
+                var d = (v.transform.position - centre).sqrMagnitude;
+                if (d < bestAt) { bestAt = d; best = v; }
+            }
+            return best;
+        }
+
+        /// <summary>The pointer arrived on something that answers: the soft hover tick, never more than one a beat.</summary>
+        private void OnHoverEntered(HandTargetable target)
+        {
+            if (sound == null || target == null) return;
+            if (_hoverSoundAt >= 0f && Time.unscaledTime - _hoverSoundAt < HoverSoundGap) return;
+            _hoverSoundAt = Time.unscaledTime;
+            sound.Hover(target.transform.position);
+        }
         private void OnCreationProgress(CreationSequence sequence, float t) => book.ShowCreation(sequence, t);
         private void OnCreationFinished() => Flow.CreationFinished();
         private void OnWorldFailed(string message) { DropFirstFrameHandler(); Flow.WorldFailed(message); }
@@ -154,6 +230,7 @@ namespace Worldsmith.App
         private void OnFlowChanged(ExperienceState from, ExperienceState to)
         {
             book.SetLiving(to == ExperienceState.Living);
+            if (to != ExperienceState.Living) { ReleaseGaze(); ReleaseListener(); }
             _creatingFor = to == ExperienceState.Creating ? 0f : -1f;
             switch (to)
             {
@@ -192,6 +269,15 @@ namespace Worldsmith.App
                 Learn(intent.Kind);
             // A new page needs two presses in a row; anything else in between starts it over.
             if (!WantsNewPage(intent)) _newPage.Disarm();
+
+            // The comfort ribbon works in every state: it turns the setting on or off and says what it does.
+            if (intent.Kind == IntentKind.OpenChronicle && intent.Target.Id == BookView.ComfortId)
+            {
+                Comfort.Enabled = !Comfort.Enabled;
+                book.ShowNote(Comfort.Enabled ? AppNotes.ComfortOn : AppNotes.ComfortOff);
+                if (sound != null) sound.Tick(book.transform.position);
+                return;
+            }
 
             switch (Flow.State)
             {
@@ -257,26 +343,29 @@ namespace Worldsmith.App
                 {
                     var view = director.FindVillager(intent.Target.Id);
                     if (view == null) return;
+                    ReleaseListener();
                     _whisperFor = intent.Target.Id;
                     var cards = PlainAll(WhisperCards.For(view.State.Plan, director.Simulation.World.villagers, day, director.Simulation.World));
-                    // Hung on the island above where the villager stands now, not on the villager: a card that
-                    // walks off with them is hard to pinch.
-                    var island = director.island.transform;
-                    var above = island.InverseTransformPoint(view.transform.position) + new Vector3(0f, director.island.CellSize * 4f, 0f);
                     _whisperCards = cards;
-                    book.ShowCards(cards, island, above, stack: true);
+                    // A small fan beside the villager, tied to them by a thread; they stop and listen.
+                    book.ShowWhisperFan(cards, director.island.transform, view);
+                    view.SetListening(true);
+                    _listening = view;
+                    if (sound != null) sound.Whisper(view.HeadTop);
                     break;
                 }
                 case IntentKind.PickCard:
                 {
                     var view = _whisperFor != null ? director.FindVillager(_whisperFor) : null;
-                    book.ClearCards();
-                    if (view == null) return;
+                    if (view == null) { book.ClearCards(); ReleaseListener(); return; }
                     if (sound != null) sound.Scratch(view.transform.position);
                     var target = new HandTarget { Kind = TargetKind.Villager, Id = view.State.Plan.id, Name = view.State.Plan.name };
                     var description = GestureRouter.DescribeWhisper(target, intent.Target.Id);
-                    // The card's place in the stack is its intent (help, mischief, wonder): the villager acts on it.
+                    // The card's place in the fan is its intent (help, mischief, wonder): the villager acts on it.
                     var index = _whisperCards != null ? _whisperCards.IndexOf(intent.Target.Id) : -1;
+                    var colour = index >= 0 ? FolioPalette.Whisper(WhisperCards.IntentAt(index)) : FolioPalette.Paper;
+                    // The picked card flies into the villager and bursts in a puff of its colour; the rest fold away.
+                    if (!book.SendWhisper(intent.Target.Id, view, at => WhisperLanded(view, at, colour))) ReleaseListener();
                     if (index >= 0) director.Simulation?.RecordWhisper(view.State.Plan.id, intent.Target.Id, WhisperCards.IntentAt(index));
                     _whisperCards = null;
                     Tell(description, day);
@@ -299,6 +388,7 @@ namespace Worldsmith.App
                     if (anchor != null && text != null)
                     {
                         _whisperFor = null;
+                        ReleaseListener();
                         // A building's note is a glance, not a question: it folds away by itself so it never hangs over the village.
                         book.ShowCards(new[] { text }, anchor, new Vector3(0f, director.island.CellSize * 3f, 0f), stack: true, linger: InspectSeconds);
                     }
@@ -320,9 +410,16 @@ namespace Worldsmith.App
                     Believe(IntentKind.Sun, day);
                     break;
                 case IntentKind.PlaceGift:
+                {
+                    // A folded paper parcel drops onto the spot, with a soft puff and a chime.
+                    var giftAt = GiftParcel.Drop(director.island, intent.Target.Cell, FolioPalette.Wonder);
+                    PaperPuff.At(giftAt, director.island.transform.up, FolioPalette.Wonder, 0.003f);
+                    if (sound != null) sound.Gift(giftAt);
+                    gestures.Haptic(0.5f, 0.06f);
                     Tell(intent.WorldDescription, day, intent.Target.Cell);
                     Believe(IntentKind.PlaceGift, day);
                     break;
+                }
                 case IntentKind.TimeScrub:
                     if (intent.Amount < 0f)
                     {
@@ -346,6 +443,50 @@ namespace Worldsmith.App
                     break;
                 case IntentKind.OpenChronicle:
                     break; // the atlas page itself: nothing to do
+            }
+        }
+
+        /// <summary>A whisper card reached its villager: a puff of its colour, a hop, a pop and a firm buzz.</summary>
+        private void WhisperLanded(VillagerView view, Vector3 at, Color colour)
+        {
+            if (view == null) return;
+            PaperPuff.At(at, view.transform.up, colour);
+            view.Heard();
+            if (sound != null) sound.Puff(at);
+            if (gestures != null) gestures.Haptic(0.45f, 0.05f);
+            if (_listening == view) ReleaseListener();
+        }
+
+        private void ReleaseListener()
+        {
+            if (_listening != null) _listening.SetListening(false);
+            _listening = null;
+        }
+
+        private void ReleaseGaze()
+        {
+            if (_watched != null) _watched.SetWatched(false);
+            _watched = null;
+            if (_gazeMarker != null) _gazeMarker.Release();
+        }
+
+        private GazeMarker Marker()
+        {
+            if (_gazeMarker == null) _gazeMarker = new GameObject("Gaze marker").AddComponent<GazeMarker>();
+            return _gazeMarker;
+        }
+
+        /// <summary>Villagers within a few steps of the one who noticed the giant look up too, briefly.</summary>
+        private void GlanceNeighbours(VillagerView noticed)
+        {
+            var near = director.island.CellSize * 3.5f * director.island.transform.lossyScale.x;
+            var near2 = near * near;
+            var all = director.Villagers;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var v = all[i];
+                if (v == null || v == noticed) continue;
+                if ((v.transform.position - noticed.transform.position).sqrMagnitude <= near2) v.Glance();
             }
         }
 
@@ -381,15 +522,26 @@ namespace Worldsmith.App
             switch (e.Moment)
             {
                 case GazeMoment.Noticed:
+                    // Seen: a hop, an ink "!" and a soft chime; a ring starts filling toward the stare;
+                    // neighbours turn to look as well.
+                    if (_watched != null && _watched != view) _watched.SetWatched(false);
                     view.SetWatched(true);
+                    view.Notice();
+                    _watched = view;
+                    Marker().Follow(view.transform);
+                    if (sound != null) sound.Notice(view.HeadTop);
+                    GlanceNeighbours(view);
                     Learn(IntentKind.Watch);
                     break;
                 case GazeMoment.Stared:
+                    if (_gazeMarker != null) _gazeMarker.Stared();
+                    if (sound != null) sound.Stare(view.HeadTop);
                     Tell($"The giant looked at {view.State.Plan.name} for a long time.", day);
                     Believe(IntentKind.Watch, day);
                     break;
                 case GazeMoment.LookedAway:
                     view.SetWatched(false);
+                    if (_watched == view) ReleaseGaze();
                     break;
             }
         }
@@ -498,9 +650,19 @@ namespace Worldsmith.App
             if (book != null) book.SetDay(_shownDay);
         }
 
+        /// <summary>The gaze ring fills toward the stare; a listener whose cards are gone goes back to work.</summary>
+        private void FollowGaze()
+        {
+            if (_watched != null && _gazeMarker != null && gaze != null)
+                _gazeMarker.SetProgress(gaze.Watched == _watched.State.Plan.id ? gaze.StareProgress : 0f);
+            else if (_gazeMarker != null && _gazeMarker.Target != null && (_watched == null)) _gazeMarker.Release();
+            if (_listening != null && !book.HasWhisperFan) ReleaseListener();
+        }
+
         private void Update()
         {
             _hands.Update(gestures, _coach, Flow.State, handsHintAfter);
+            FollowGaze();
             WatchCreation();
             ShowDay();
             _coach?.Update(Time.deltaTime, Coach.Teachable(_coach.Step, Flow.State));

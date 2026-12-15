@@ -9,5 +9,7 @@ namespace Worldsmith.App
         public const string OfflineQuill = "Offline: the quill opens a ready world. Pick a card to choose which.";
         public const string CreationStuck = "This world wouldn't open. Pick a card to grow one that's ready.";
         public const string TimeForward = "Time only runs forward. Pull your hands apart.";
+        public const string ComfortOn = "Comfort on: worlds open with a short fade, and villagers move gently.";
+        public const string ComfortOff = "Comfort off: worlds rise in full.";
     }
 }
