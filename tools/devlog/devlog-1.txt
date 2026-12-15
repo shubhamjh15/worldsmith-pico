@@ -1,0 +1,10 @@
+Devlog one. How a sentence becomes a paper island.
+Worldsmith is mixed reality for PICO. An old atlas lies open on your real table.
+Write one line in it, and it plays like a pop-up book. The ink bleeds into a coastline, and the island lifts off the page.
+With the relay on, Claude designs the world from that line: the places, the people, and what each of them wants.
+But the model only proposes. A plain C# simulation checks every name and every path before anything is built.
+Every piece shares one paper shader, drawn with GPU instancing, to keep the draw calls down on a headset.
+Night is the same shader. It cools the paper to blue, and the lanterns glow from inside.
+And there are no sound files. Every fold, quill scratch and raindrop is made in code when the app starts.
+No network? Three finished worlds ship inside the app, with an offline village brain, so nobody needs a key.
+Next devlog: how the villagers think. Worldsmith is open source.

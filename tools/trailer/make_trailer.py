@@ -47,6 +47,31 @@ ZOOM = {"bridge": (1.8, 0.62, 0.40)}
 GAP = 0.45      # breath between lines
 XFADE = 0.4     # crossfade between shots
 LABEL = "In-engine footage. On the headset, the island sits on your real table."
+TITLES = {"atlas": "An atlas on your table", "write": "Write one sentence", "unfold": "An island folds up",
+          "alive": "The village comes alive", "gaze": "They notice you", "whisper": "Whisper an idea",
+          "rain": "Bring the weather", "night": "Night falls", "bridge": "They build beyond the book",
+          "chronicle": "Their own history"}
+TAGLINE = "One sentence. A living world, on your table."
+FLASH = "alive"             # the segment that opens on a white flash and gets an extra breath
+CUES = {"alive": ("alive", 0.2), "rain": ("rain", 0.0), "night": ("night", 0.0), "day2": ("bridge", 0.0),
+        "title": ("title-end", 0.3)}
+
+
+def load_cut(path):
+    """A cut file (JSON) swaps in another edit of the same film, such as a devlog:
+    {"edit": [["title-open", []], ["d-atlas", ["atlas"]], ...], "offset": {...}, "zoom": {...},
+     "titles": {...}, "tagline": "...", "flash": "d-alive", "cues": {"alive": ["d-alive", 0.2], ...},
+     "prefix": "devlog-1"}"""
+    global EDIT, OFFSET, ZOOM, TITLES, TAGLINE, FLASH, CUES
+    c = json.loads(pathlib.Path(path).read_text())
+    EDIT = [(e[0], e[1]) for e in c["edit"]]
+    OFFSET = c.get("offset", {})
+    ZOOM = {k: tuple(v) for k, v in c.get("zoom", {}).items()}
+    TITLES = c.get("titles", {})
+    TAGLINE = c.get("tagline", TAGLINE)
+    FLASH = c.get("flash")
+    CUES = {k: tuple(v) for k, v in c.get("cues", {}).items()}
+    return c.get("prefix", "trailer")
 
 
 def run(cmd):
@@ -134,7 +159,7 @@ def end_card(path, w, h, seconds, vertical):
     cx = w / 2
     y = h * (0.30 if not vertical else 0.33)
     y += centred(d, "Worldsmith", font(SERIF, 190 if not vertical else 150, 600), cx, y, INK) + 50
-    y += centred(d, "One sentence. A living world, on your table.", font(SERIF, 54 if not vertical else 44, 400), cx, y, INK) + 70
+    y += centred(d, TAGLINE, font(SERIF, 54 if not vertical else 44, 400), cx, y, INK) + 70
     d.line([cx - 60, y, cx + 60, y], fill=ACCENT, width=4)
     y += 50
     small = font(SANS, 34 if not vertical else 30, 500)
@@ -201,7 +226,9 @@ def main():
     ap.add_argument("--voice-name", default="af_heart")
     ap.add_argument("--score")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--cut", help="JSON cut file for another edit of the film (see load_cut)")
     a = ap.parse_args()
+    prefix = load_cut(a.cut) if a.cut else "trailer"
 
     out = pathlib.Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -226,7 +253,7 @@ def main():
     for k, m in enumerate(meta):
         lead = 0.5 if k == 0 else 0.0
         seg = lead + m["seconds"] + GAP + (0.6 if k == 0 else 0) + (2.6 if k == len(meta) - 1 else 0)
-        if k == 4:
+        if EDIT[k][0] == FLASH:
             seg += 0.6  # let "it comes alive" breathe
         starts.append(t + lead + (XFADE if k else 0))
         lengths.append(seg)
@@ -282,11 +309,7 @@ def main():
                 inputs += ["-loop", "1", "-i", str(sub)]
                 if vertical:
                     frame_png = work / f"{tag}-{k:02d}-frame.png"
-                    titles = {"atlas": "An atlas on your table", "write": "Write one sentence", "unfold": "An island folds up",
-                              "alive": "The village comes alive", "gaze": "They notice you", "whisper": "Whisper an idea",
-                              "rain": "Bring the weather", "night": "Night falls", "bridge": "They build beyond the book",
-                              "chronicle": "Their own history"}
-                    vertical_frame_png(frame_png, titles.get(name, ""))
+                    vertical_frame_png(frame_png, TITLES.get(name, ""))
                     inputs += ["-loop", "1", "-i", str(frame_png)]
                     fc += (f";color=c=0x{''.join(f'{c:02x}' for c in PAPER)}:s=1080x1920:r={FPS}[bg]"
                            f";[bg][f]overlay=40:420:shortest=1[a]"
@@ -304,7 +327,7 @@ def main():
             inputs += ["-i", str(p)]
         fc, prev, acc = [], "0:v", parts[0][1]
         for i in range(1, len(parts)):
-            kind = "fadewhite" if EDIT[i][0] == "alive" else ("fade" if i < len(parts) - 1 else "fadeblack")
+            kind = "fadewhite" if EDIT[i][0] == FLASH else ("fade" if i < len(parts) - 1 else "fadeblack")
             off = acc - XFADE
             fc.append(f"[{prev}][{i}:v]xfade=transition={kind}:duration={XFADE}:offset={off:.3f}[x{i}]")
             prev = f"x{i}"
@@ -334,11 +357,12 @@ def main():
              f"aecho=0.8:0.5:38:0.07,loudnorm=I=-16:TP=-1.5:LRA=9[v]",
              "-map", "[v]", "-ac", "2", "-ar", "48000", str(voice_track)])
 
-        cues = {"alive": seg_starts[4] + 0.2, "rain": seg_starts[7], "night": seg_starts[8], "day2": seg_starts[9],
-                "title": seg_starts[11] + 0.3, "total": picture_len}
+        names = [e[0] for e in EDIT]
+        cues = {k: seg_starts[names.index(n)] + d for k, (n, d) in CUES.items()}
+        cues["total"] = picture_len
         (out / "cues.json").write_text(json.dumps(cues, indent=1))
 
-        final = out / f"trailer-{tag}.mp4"
+        final = out / f"{prefix}-{tag}.mp4"
         if a.score:
             run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(silent), "-i", str(voice_track), "-i", a.score,
                  "-filter_complex",

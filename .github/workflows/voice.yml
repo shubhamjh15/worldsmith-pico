@@ -12,6 +12,12 @@ on:
       speed:
         description: 'Speaking speed (1 is normal)'
         default: '0.92'
+      script:
+        description: 'Text file to read, one line per take'
+        default: 'tools/trailer/narration.txt'
+      release:
+        description: 'Name of the draft release the takes go in'
+        default: 'review-voice'
 
 permissions:
   contents: write
@@ -27,7 +33,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools/trailer
+          sparse-checkout: |
+            tools/trailer
+            tools/devlog
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -36,14 +44,19 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng >/dev/null
           pip install -q "kokoro>=0.9.4" soundfile
       - name: Read the lines
-        run: python tools/trailer/voice.py out "${{ inputs.voices }}" "${{ inputs.speed }}"
+        env:
+          VOICES: ${{ inputs.voices }}
+          SPEED: ${{ inputs.speed }}
+          SCRIPT: ${{ inputs.script }}
+        run: python tools/trailer/voice.py out "$VOICES" "$SPEED" "$SCRIPT"
       - name: Put the files in a draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
-          for id in $(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select(.draft and .name == "review-voice") | .id'); do
+          for id in $(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select(.draft and .name == env.RELEASE) | .id'); do
             gh api -X DELETE "repos/${{ github.repository }}/releases/$id"
           done
           cd out && zip -q ../voice.zip *.wav lines.json && cd ..
-          gh release create "review-voice-${{ github.run_id }}" --draft --title review-voice --notes "Narration takes for review." voice.zip out/lines.json
+          gh release create "$RELEASE-${{ github.run_id }}" --draft --title "$RELEASE" --notes "Narration takes for review." voice.zip out/lines.json

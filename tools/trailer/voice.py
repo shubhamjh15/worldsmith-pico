@@ -1,10 +1,11 @@
-"""Reads narration.txt aloud with Kokoro-82M (Apache-2.0), one WAV per line, for each voice given."""
+"""Reads narration.txt (or the script named as the fourth argument) aloud with Kokoro-82M (Apache-2.0), one WAV per line, for each voice given."""
 import sys, json, pathlib
 import numpy as np, soundfile as sf
 from kokoro import KPipeline
 
 here = pathlib.Path(__file__).parent
-lines = [l.strip() for l in (here / "narration.txt").read_text().splitlines() if l.strip()]
+script = pathlib.Path(sys.argv[4]) if len(sys.argv) > 4 else here / "narration.txt"
+lines = [l.strip() for l in script.read_text().splitlines() if l.strip()]
 out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
 voices = sys.argv[2].split(",")
 speed = float(sys.argv[3]) if len(sys.argv) > 3 else 0.92

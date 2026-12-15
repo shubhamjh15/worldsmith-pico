@@ -1,0 +1,11 @@
+Devlog two. How the villagers think.
+Every villager has a name, a job, a home, a goal, and a memory of what happened to them.
+Each turn, Claude gets the state of the village, and answers with intents, like: Mara walks to the Long Pier.
+The simulation checks every intent. An unknown place or a broken path is repaired, never fatal.
+Look at one, and they stop, turn, and look up at you.
+Pinch them, and three whisper cards appear. Pick one, and they set out on an errand.
+Hold your palm over the fields, and it rains. Rain names where it fell, and it breaks a drought.
+Pull your hands apart to move time forward, and goals fill up and finish, while the lanterns burn.
+By the second day, they've built a bridge, right off the edge of the book.
+And they write it all down: a chronicle, day by day, with your deeds in red ink.
+The API key stays off the headset, in a relay that checks every answer. Worldsmith is open source.

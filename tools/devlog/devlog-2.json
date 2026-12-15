@@ -1,0 +1,12 @@
+{"prefix": "devlog-2",
+ "edit": [["title-open", []], ["d2-minds", ["living"]], ["d2-intents", ["close", "sun"]], ["d2-check", ["outpost"]],
+          ["d2-gaze", ["gaze"]], ["d2-whisper", ["whisper", "reply"]], ["d2-rain", ["rain"]], ["d2-time", ["night"]],
+          ["d2-bridge", ["bridge"]], ["d2-chronicle", ["chronicle"]], ["title-end", []]],
+ "offset": {"d2-gaze": 2.0},
+ "zoom": {"d2-bridge": [1.8, 0.62, 0.40]},
+ "titles": {"d2-minds": "Devlog 2  ·  A mind each", "d2-intents": "Claude proposes", "d2-check": "The simulation decides",
+            "d2-gaze": "They notice you", "d2-whisper": "Whisper an idea", "d2-rain": "Weather with meaning",
+            "d2-time": "Stretch time", "d2-bridge": "They build beyond the book", "d2-chronicle": "Their own history"},
+ "tagline": "Devlog 2  ·  How the villagers think",
+ "flash": "d2-minds",
+ "cues": {"alive": ["d2-minds", 0.2], "rain": ["d2-rain", 0.0], "night": ["d2-time", 0.0], "day2": ["d2-bridge", 0.0], "title": ["title-end", 0.3]}}

@@ -1,0 +1,21 @@
+Devlog one. How a sentence becomes a paper island.
+Worldsmith is mixed reality for PICO. An old atlas lies open on your real table.
+Write one line in it, and it plays like a pop-up book. The ink bleeds into a coastline, and the island lifts off the page.
+With the relay on, Claude designs the world from that line: the places, the people, and what each of them wants.
+But the model only proposes. A plain C# simulation checks every name and every path before anything is built.
+Every piece shares one paper shader, drawn with GPU instancing, to keep the draw calls down on a headset.
+Night is the same shader. It cools the paper to blue, and the lanterns glow from inside.
+And there are no sound files. Every fold, quill scratch and raindrop is made in code when the app starts.
+No network? Three finished worlds ship inside the app, with an offline village brain, so nobody needs a key.
+Next devlog: how the villagers think. Worldsmith is open source.
+Devlog two. How the villagers think.
+Every villager has a name, a job, a home, a goal, and a memory of what happened to them.
+Each turn, Claude gets the state of the village, and answers with intents, like: Mara walks to the Long Pier.
+The simulation checks every intent. An unknown place or a broken path is repaired, never fatal.
+Look at one, and they stop, turn, and look up at you.
+Pinch them, and three whisper cards appear. Pick one, and they set out on an errand.
+Hold your palm over the fields, and it rains. Rain names where it fell, and it breaks a drought.
+Pull your hands apart to move time forward, and goals fill up and finish, while the lanterns burn.
+By the second day, they've built a bridge, right off the edge of the book.
+And they write it all down: a chronicle, day by day, with your deeds in red ink.
+The API key stays off the headset, in a relay that checks every answer. Worldsmith is open source.
