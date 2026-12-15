@@ -8,8 +8,9 @@ namespace Worldsmith.World
     /// The rainbow that sun after rain leaves over the island: six strips of matte card in a half circle, red outside
     /// to violet inside (RainbowArc.Bands), standing with their feet in the island top. The strips ink in one after
     /// another from the outside, each sweeping from one foot over the top to the other, hold while the villagers
-    /// point at it, then fade. Like the rain cloud it is a paper prop: its face turns (about the vertical only, and
-    /// slowly) toward the viewer, so it always reads as an arc and never as an edge.
+    /// point at it, then fade. It is cut short, fading in a moment (RainbowArc.CutSeconds), as soon as dusk comes or
+    /// the village's time is pulled forward past it (Sky, fed every frame by WeatherView). Like the rain cloud it is a
+    /// paper prop: its face turns (about the vertical only, and slowly) toward the viewer, so it always reads as an arc and never as an edge.
     /// Each strip is one small mesh (a curved card with a thickness) whose vertices are moved while it sweeps in;
     /// nothing is allocated per frame once it is built.
     /// </summary>
@@ -37,12 +38,29 @@ namespace Worldsmith.World
         private readonly List<Strip> _strips = new List<Strip>();
         private MaterialPropertyBlock _block;
         private float _started = -1f;
+        private float _cutAt = -1f;            // seconds after the start when it was cut short, or -1
+        private float _night;                  // how dark the island is now (Daylight's Night)
+        private float _clock = float.NaN;      // the village clock now, hours (NaN: no village)
+        private float _clockAtStart = float.NaN;
+        private float _hoursPerSecond;         // the village's usual pace
         private float _opacityApplied = -1f;
         private bool _seeThrough;
         private Vector3 _up = Vector3.up;
 
         /// <summary>True from the moment it starts inking in until it has faded away.</summary>
-        public bool Showing => _started >= 0f && !RainbowArc.Over(Time.time - _started);
+        public bool Showing => _started >= 0f && !RainbowArc.Over(Time.time - _started, _cutAt);
+
+        /// <summary>
+        /// The sky it stands in: how dark the island is (Daylight's Night), the village clock in hours (NaN with no
+        /// village) and the village's usual pace in hours a second. Dusk, or the clock running past the rainbow's life,
+        /// cuts it short.
+        /// </summary>
+        public void Sky(float night, float villageClock, float hoursPerSecond)
+        {
+            _night = night;
+            _clock = villageClock;
+            _hoursPerSecond = hoursPerSecond;
+        }
 
         /// <summary>The middle of the arc's feet, on the island top (world space).</summary>
         public Vector3 Foot => transform.position;
@@ -65,6 +83,8 @@ namespace Worldsmith.World
             transform.position = foot;
             transform.rotation = Facing(true);
             _started = Time.time;
+            _cutAt = -1f;
+            _clockAtStart = _clock;
             _opacityApplied = -1f;
             SetSeeThrough(false);
             foreach (var s in _strips) { s.Drawn = -1f; Sweep(s, 0f); }
@@ -77,7 +97,12 @@ namespace Worldsmith.World
         {
             if (_started < 0f) return;
             var t = Time.time - _started;
-            if (RainbowArc.Over(t))
+            if (_cutAt < 0f)
+            {
+                var hours = float.IsNaN(_clock) || float.IsNaN(_clockAtStart) ? 0f : _clock - _clockAtStart;
+                if (RainbowArc.ShouldCut(_night, hours, _hoursPerSecond)) _cutAt = t;
+            }
+            if (RainbowArc.Over(t, _cutAt))
             {
                 _started = -1f;
                 gameObject.SetActive(false);
@@ -90,7 +115,7 @@ namespace Worldsmith.World
         private void Apply(float t)
         {
             for (var i = 0; i < _strips.Count; i++) Sweep(_strips[i], RainbowArc.Drawn(i, t));
-            var opacity = RainbowArc.Opacity(t);
+            var opacity = RainbowArc.Opacity(t, _cutAt);
             if (Mathf.Abs(opacity - _opacityApplied) < 0.004f) return;
             _opacityApplied = opacity;
             // Opaque card while it stands (it casts its shadow on the island); see-through paper only to fade.

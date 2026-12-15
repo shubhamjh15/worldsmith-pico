@@ -55,6 +55,50 @@ namespace Worldsmith.Tests
             Assert.IsFalse(RainbowArc.Over(RainbowArc.Lifetime - 0.01f));
             Assert.IsTrue(RainbowArc.Over(RainbowArc.Lifetime));
             Assert.GreaterOrEqual(RainbowArc.HoldSeconds, 8f, "up long enough for a villager to point it out");
+            Assert.LessOrEqual(RainbowArc.HoldSeconds, 12f, "and gone again in a believable while");
+        }
+
+        [Test]
+        public void ItNeverStandsFromDuskOn()
+        {
+            Assert.IsTrue(RainbowArc.SkyAllows(Daylight.At(11f).Night), "late morning");
+            Assert.IsTrue(RainbowArc.SkyAllows(Daylight.At(16.5f).Night), "late afternoon");
+            Assert.IsFalse(RainbowArc.SkyAllows(Daylight.At(18f).Night), "sunset");
+            Assert.IsFalse(RainbowArc.SkyAllows(Daylight.At(20f).Night), "evening, lanterns lit");
+            Assert.IsFalse(RainbowArc.SkyAllows(Daylight.At(2f).Night), "the middle of the night");
+            Assert.IsFalse(RainbowArc.SkyAllows(Daylight.At(5.5f).Night), "before sunrise");
+            Assert.IsTrue(RainbowArc.ShouldCut(Daylight.At(19f).Night, 0f, 0.5f), "dusk cuts a standing rainbow");
+            Assert.IsFalse(RainbowArc.ShouldCut(Daylight.At(12f).Night, 1f, 0.5f), "midday keeps it");
+        }
+
+        [Test]
+        public void TimePulledForwardPastItCutsIt()
+        {
+            const float pace = 0.5f; // the app's half an hour a second
+            Assert.IsFalse(RainbowArc.Outlived(pace * 5f, pace), "five seconds of the village's time");
+            Assert.IsFalse(RainbowArc.Outlived(pace * RainbowArc.Lifetime * 0.99f, pace), "its own life at the usual pace");
+            Assert.IsTrue(RainbowArc.Outlived(12f, pace), "twelve hours at once");
+            Assert.IsTrue(RainbowArc.Outlived(pace * RainbowArc.Lifetime + 0.1f, pace), "just past its life");
+            Assert.IsTrue(RainbowArc.Outlived(-3f, pace), "a clock that ran backwards: a new village");
+            Assert.IsFalse(RainbowArc.Outlived(100f, 0f), "no pace known: only real time ages it");
+            Assert.IsTrue(RainbowArc.ShouldCut(0f, 9f, pace), "nine hours forward at midday");
+        }
+
+        [Test]
+        public void ACutRainbowGoesAtOnce()
+        {
+            var cutAt = RainbowArc.InkSeconds + 2f;
+            Assert.AreEqual(RainbowArc.Opacity(1f), RainbowArc.Opacity(1f, -1f), 1e-6f, "never cut: the usual curve");
+            Assert.AreEqual(1f, RainbowArc.Opacity(cutAt, cutAt), 1e-6f, "whole the moment it is cut");
+            Assert.That(RainbowArc.Opacity(cutAt + RainbowArc.CutSeconds * 0.5f, cutAt), Is.InRange(0.4f, 0.6f));
+            Assert.AreEqual(0f, RainbowArc.Opacity(cutAt + RainbowArc.CutSeconds, cutAt), 1e-6f);
+            Assert.IsFalse(RainbowArc.Over(cutAt + RainbowArc.CutSeconds * 0.9f, cutAt));
+            Assert.IsTrue(RainbowArc.Over(cutAt + RainbowArc.CutSeconds, cutAt));
+            Assert.Less(RainbowArc.CutSeconds, RainbowArc.FadeSeconds, "quicker than its own fade");
+            // Cut while already fading: never brighter than the fade had it.
+            var late = RainbowArc.InkSeconds + RainbowArc.HoldSeconds + 1f;
+            Assert.LessOrEqual(RainbowArc.Opacity(late + 0.1f, late), RainbowArc.Opacity(late + 0.1f));
+            Assert.IsFalse(RainbowArc.Over(RainbowArc.Lifetime - 0.01f, -1f));
         }
 
         private static float Hue((float r, float g, float b) c)
