@@ -1,0 +1,74 @@
+name: Share videos for review
+
+# Copies the devlog clips and the in-engine film from their run artifacts into a DRAFT release, so the owner can
+# fetch and watch them before anything is published. A draft release is visible only to people with write access
+# to this repository and creates no tag. Run again with "remove" to delete the draft.
+on:
+  workflow_dispatch:
+    inputs:
+      devlog_run:
+        description: 'Run id of a successful "Cut devlog videos" run'
+        required: false
+      capture_run:
+        description: 'Run id of a successful "Film in-engine footage" run'
+        required: false
+      remove:
+        description: 'Delete the review draft instead'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  DRAFT: review-media
+
+jobs:
+  share:
+    if: ${{ !inputs.remove }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.devlog_run != '' }}
+        with:
+          name: worldsmith-devlogs
+          path: media
+          run-id: ${{ inputs.devlog_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.capture_run != '' }}
+        with:
+          name: worldsmith-in-engine
+          path: media
+          run-id: ${{ inputs.capture_run }}
+          github-token: ${{ github.token }}
+      - name: Put the videos in a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ls -la media
+          mapfile -t files < <(find media -maxdepth 2 -type f -name '*.mp4' | sort)
+          [ "${#files[@]}" -gt 0 ] || { echo "No videos found"; exit 1; }
+          old=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$DRAFT\") | .id")
+          for id in $old; do gh api -X DELETE "repos/$GH_REPO/releases/$id"; done
+          gh release create "$DRAFT-${{ github.run_id }}" --draft --title "$DRAFT" \
+            --notes "Videos for the owner to review. Draft only: not public, and deleted after review." "${files[@]}"
+
+  remove:
+    if: ${{ inputs.remove }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete the review draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for id in $(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$DRAFT\") | .id"); do
+            gh api -X DELETE "repos/$GH_REPO/releases/$id"
+          done
