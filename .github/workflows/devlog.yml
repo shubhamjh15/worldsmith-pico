@@ -1,0 +1,75 @@
+name: Cut devlog videos
+
+# Cuts two short vertical devlog clips from a finished "Film in-engine footage" run, with title and end cards.
+# The clips stay in this run's artifact; nothing is published.
+on:
+  workflow_dispatch:
+    inputs:
+      capture_run:
+        description: 'Run id of a successful "Film in-engine footage" run'
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  cut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: unity/Assets/Worldsmith/Resources/Fonts
+      - uses: actions/download-artifact@v4
+        with:
+          name: worldsmith-in-engine
+          path: capture
+          run-id: ${{ inputs.capture_run }}
+          github-token: ${{ github.token }}
+      - name: Cut the clips
+        run: |
+          set -euo pipefail
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; }
+          SRC=capture/worldsmith-in-engine-vertical.mp4
+          FONT=unity/Assets/Worldsmith/Resources/Fonts/Fraunces.ttf
+          V="scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=0xF4EDE0,setsar=1,fps=30,format=yuv420p"
+          DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$SRC")
+          echo "Source is $DUR s"
+          mkdir -p out
+
+          card () { # out text1 text2 seconds
+            ffmpeg -hide_banner -loglevel error -y -f lavfi -i "color=c=0xF4EDE0:s=1080x1920:d=$4:r=30" \
+              -vf "drawtext=fontfile=$FONT:text='$2':fontcolor=0x1F1B24:fontsize=96:x=(w-text_w)/2:y=h*0.42,drawtext=fontfile=$FONT:text='$3':fontcolor=0xD9452B:fontsize=46:x=(w-text_w)/2:y=h*0.42+150,format=yuv420p" \
+              -c:v libx264 -preset slow -crf 18 "$1"
+          }
+          clip () { # out start seconds caption
+            ffmpeg -hide_banner -loglevel error -y -ss "$2" -t "$3" -i "$SRC" -an \
+              -vf "$V,drawtext=fontfile=$FONT:text='$4':fontcolor=0x1F1B24:fontsize=44:box=1:boxcolor=0xF4EDE0@0.85:boxborderw=24:x=(w-text_w)/2:y=h*0.86,drawtext=fontfile=$FONT:text='In-engine render, no passthrough':fontcolor=0x1F1B24@0.6:fontsize=30:x=(w-text_w)/2:y=h*0.94" \
+              -c:v libx264 -preset slow -crf 18 "$1"
+          }
+          join () { # out parts...
+            out=$1; shift
+            : > list.txt; for p in "$@"; do echo "file '$PWD/$p'" >> list.txt; done
+            ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i list.txt -c copy "$out"
+          }
+
+          # Devlog 1: one sentence becomes a world (the first 18 seconds of the film).
+          card out/a0.mp4 'Worldsmith' 'Devlog 1  /  one sentence, one world' 2.5
+          clip out/a1.mp4 0 18 'Pick a sentence. The ink spreads, and an island folds up.'
+          card out/a2.mp4 'Worldsmith' 'Built for PICO  /  open source' 2
+          join out/worldsmith-devlog-1-ink-to-island.mp4 out/a0.mp4 out/a1.mp4 out/a2.mp4
+
+          # Devlog 2: the village lives on (the last 22 seconds: night, the bridge, the outpost, the chronicle).
+          START=$(python3 -c "print(max(0.0, float('$DUR') - 22.0))")
+          card out/b0.mp4 'Worldsmith' 'Devlog 2  /  the village leaves the book' 2.5
+          clip out/b1.mp4 "$START" 22 'Night falls, then they build a bridge out of the book.'
+          card out/b2.mp4 'Worldsmith' 'Built for PICO  /  open source' 2
+          join out/worldsmith-devlog-2-the-village-leaves.mp4 out/b0.mp4 out/b1.mp4 out/b2.mp4
+
+          ls -la out/worldsmith-*.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worldsmith-devlogs
+          path: out/worldsmith-*.mp4
+          retention-days: 30
