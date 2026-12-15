@@ -87,7 +87,7 @@
   <text class="t" x="48" y="481">GitHub Actions, on every push that touches them</text>
   <rect class="wash" x="48" y="500" width="200" height="54" rx="27"/>
   <text class="b" x="72" y="523">Core tests on .NET 8</text>
-  <text class="s" x="72" y="541">270 passing</text>
+  <text class="s" x="72" y="541">286 passing</text>
   <rect class="wash" x="266" y="500" width="200" height="54" rx="27"/>
   <text class="b" x="290" y="523">Relay tests on Node</text>
   <text class="s" x="290" y="541">47 passing</text>

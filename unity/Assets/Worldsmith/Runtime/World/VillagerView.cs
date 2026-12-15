@@ -398,7 +398,7 @@ namespace Worldsmith.World
         private bool _listening;
         private float _lookUp;
 
-        private void HideSpeech()
+        public void HideSpeech()
         {
             _speechUntil = 0f;
             ShowCaption(false);

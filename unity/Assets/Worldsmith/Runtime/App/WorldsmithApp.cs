@@ -705,16 +705,10 @@ namespace Worldsmith.App
             }
         }
 
-        // VillagerView takes its own slip down when a newer speaker starts (HideSpeech); found by name, public or
-        // not, so this keeps working whichever way that method is declared.
-        private static readonly System.Reflection.MethodInfo HideSpeech = typeof(VillagerView).GetMethod("HideSpeech",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
-            null, System.Type.EmptyTypes, null);
-
         /// <summary>Takes a villager's speech slip down now, as a newer speaker would (the filmed demo uses it too).</summary>
         public static void HushVillager(VillagerView v)
         {
-            if (v != null && HideSpeech != null) HideSpeech.Invoke(v, null);
+            if (v != null) v.HideSpeech();
         }
 
         /// <summary>
