@@ -31,7 +31,8 @@ three bundled worlds with an offline village brain:
 - **Pinch a villager** and three whisper cards appear. Pick one and they set out on an errand to help, make mischief
   or go and wonder at something, and talk about it later.
 - **Hold your palm over a building** to make it rain there. Rain names where it fell, and it breaks a drought. Turn
-  your palm up for sunlight; sun after rain leaves a rainbow in the chronicle.
+  your palm up for sunlight; sun after rain inks a paper rainbow over the island, a villager calls it out, and the
+  chronicle keeps it.
 - **Pinch and hold the ground** to leave a gift. A villager finds it. **Pull your hands apart** to move time forward,
   and watch goals fill and finish.
 - **Look at a villager** and they stop, turn and look up at you. Gaze follows your eyes on a headset with eye
@@ -50,7 +51,7 @@ offline village brain; Claude runs inside the app only in a build configured wit
 ## Status
 
 > **Verified:** the [v0.2.0 APK](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0) (arm64, 47 MB)
-> builds in the cloud from a clean checkout. 216 Core tests and 47 relay tests pass, and CI runs them on every push
+> builds in the cloud from a clean checkout. 258 Core tests and 47 relay tests pass, and CI runs them on every push
 > that touches them. An early build launched in the PICO Emulator on the developer's laptop on Dec 13; its
 > screenshots showed text errors and layout problems, which were fixed. The demo plays in the real Unity scene in a
 > CI PlayMode capture (no passthrough).
@@ -92,7 +93,9 @@ About 5 minutes to install once the PICO Emulator is set up, and about 3 minutes
   Whispers become errands, goals finish with a chronicle line, rain breaks droughts and gifts are found, all offline.
   Without a relay, a sentence you type opens one of these worlds.
 - **Every sound is made in code.** Paper folds, a quill scratch, a soft pop from each building, rain on paper, a page
-  turn and a chime when the villagers wave, all synthesised at start-up, so the APK ships no audio files.
+  turn and a chime when the villagers wave, all synthesised at start-up, so the APK ships no audio files. A living
+  island also has quiet sounds of its own: the sea round its coast (or wind over sand and ice), small birds by day,
+  crickets after dark and a bell shimmer when a rainbow inks in.
 - **Tuned for PICO.** Fixed foveated rendering on, mixed reality capture off, shadows over 1.2 m, 90 Hz asked for
   where the headset offers it, paper pieces drawn with GPU instancing, and hand input guarded against noise (see
   [docs/TESTING.md](docs/TESTING.md#gestures)). None of this has been profiled on a headset yet.
@@ -126,7 +129,7 @@ which the app doesn't call yet). See [docs/RELAY.md](docs/RELAY.md).
 
 ### Core simulation (no Unity needed)
 ```bash
-dotnet test tools/core-tests   # 216 tests; .NET 8 SDK; compiles Core with C# 9 like Unity
+dotnet test tools/core-tests   # 258 tests; .NET 8 SDK; compiles Core with C# 9 like Unity
 ```
 
 ### App

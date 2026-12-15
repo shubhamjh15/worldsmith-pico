@@ -51,7 +51,8 @@ Lanterns of the Long Dune. With the relay deployed, any sentence of 8 to 140 cha
 
 **A village that acts on what you do.** Each villager has a personality, a goal, a home and a memory. Whisper to one
 and they set out to help, make mischief or wonder at something. Rain names the building it fell on and breaks a
-drought, sun after rain leaves a rainbow, gifts are found, and finished goals go into the chronicle.
+drought, sun after rain inks a paper rainbow over the island that a villager calls out, gifts are found, and
+finished goals go into the chronicle.
 
 **You are the giant.** Every power is a gesture:
 
@@ -73,7 +74,7 @@ on real tables and floors from PICO's scene capture, or on paper plateaus beside
 ## Status
 > **Verified**
 > - The v0.2.0 APK (arm64, 47 MB) builds in the cloud from a clean checkout and is published as a GitHub release.
-> - 216 Core tests and 47 relay tests pass; CI runs them on every push that touches them.
+> - 258 Core tests and 47 relay tests pass; CI runs them on every push that touches them.
 > - An early build launched in the PICO Emulator on the developer's laptop on Dec 13. Its screenshots showed text
 >   errors and layout problems, which were fixed.
 > - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough. The longer capture passed
@@ -81,6 +82,8 @@ on real tables and floors from PICO's scene capture, or on paper plateaus beside
 >   the outpost on day 3 and the chronicle.
 >
 > **Not verified yet**
+> - The capture now also records its sound in step with the frames and lays it under the video, and it films the
+>   drawn rainbow and the cooler night grade. That version has not run yet, so no footage with sound exists.
 > - Since that first run, a pico-cli 1.0.0 bug has kept the emulator from starting, so no later build, v0.2.0
 >   included, has run in the emulator, and no build has run on a headset. Passthrough, hand, eye, controller and
 >   room input are untested on PICO.
@@ -99,7 +102,7 @@ table that have a life of their own. We wanted both, in paper.
 
 ![Worldsmith architecture: headset app, Core simulation, offline brain, optional relay to Claude, CI](media/architecture.svg)
 
-**Worldsmith.Core.** Plain C# with no Unity references, so its 216 tests run in Unity and on .NET 8 in CI: the
+**Worldsmith.Core.** Plain C# with no Unity references, so its 258 tests run in Unity and on .NET 8 in CI: the
 simulation and village story, the ink-to-island timeline, gestures, the room expansion, faith and gaze. **The AI
 proposes, the simulation decides:** Claude says *"Mara walks to the Long Pier"*; the simulation checks the pier
 exists, plans the path and runs the clock. Bad output is repaired or dropped, never fatal.
@@ -143,7 +146,7 @@ In the app, Claude Sonnet (worlds) and Claude Haiku (village turns) run through 
 ## Accomplishments that we're proud of
 - The ink-to-island moment: a sentence becomes a place in about nine seconds, picture and sound on one timeline.
 - A village that acts on your whispers, leaves the book and turns what you do into scripture.
-- No art pipeline: every mesh, the shader and every sound come from code, and 263 tests cover the logic.
+- No art pipeline: every mesh, the shader and every sound come from code, and 305 tests cover the logic.
 
 ## What we learned
 - Give a frontier model a strict schema and a simulation the last word, and it can drive something live safely.
