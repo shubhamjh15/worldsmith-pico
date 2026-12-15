@@ -48,6 +48,12 @@ public static class WorldsmithSceneBuilder
         cam.clearFlags = CameraClearFlags.SolidColor;
         cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
         cam.allowHDR = false;
+        // Eye tracking for gaze (GazeInput falls back to head direction on headsets without it): the project
+        // setting enables it in the loader and manifest, PXR_Manager's own flag gates PICO's eye data.
+        var manager = FindType("ByteDance.PICO.XR.PXR_Manager");
+        var managerOnOrigin = manager != null ? origin.GetComponent(manager) : null;
+        if (managerOnOrigin != null) manager.GetField("eyeTracking")?.SetValue(managerOnOrigin, true);
+        else Debug.LogWarning("[WorldsmithSceneBuilder] PXR_Manager not found on the XR Origin; eye tracking stays off there.");
         var effectBlock = FindType("ByteDance.PICO.XR.PXR_CameraEffectBlock");
         if (effectBlock != null && origin.GetComponent(effectBlock) == null) origin.AddComponent(effectBlock);
         if (effectBlock == null) Debug.LogWarning("[WorldsmithSceneBuilder] PXR_CameraEffectBlock not found; passthrough relies on project setting only.");
@@ -90,6 +96,7 @@ public static class WorldsmithSceneBuilder
         settingType.GetField("videoSeeThrough").SetValue(cfg, true);
         settingType.GetField("handTracking").SetValue(cfg, true);
         settingType.GetField("sceneCapture")?.SetValue(cfg, true); // read the captured room so the village can grow into it
+        settingType.GetField("eyeTracking")?.SetValue(cfg, true); // gaze from the eyes where the headset has eye tracking
         // "HandsOnly" would drop the controller flag from the manifest and let PICO OS set the controllers
         // aside; the controllers are the documented fallback when hand tracking struggles, so keep both.
         var support = settingType.GetField("handTrackingSupportType");
