@@ -2,7 +2,10 @@
 # devlogs is the app itself, not a mock-up. Runs the PlayMode test Worldsmith.Tests.DemoCapture in the
 # same Unity 6000.6.12f1 image the APK build uses, under a virtual display with software OpenGL, then
 # joins the frames and the frame-locked sound it records into a 1080p landscape cut and a 1080x1920
-# vertical cut with ffmpeg.
+# vertical cut with ffmpeg. The vertical cut keeps the whole frame (nothing the text checks passed is cropped
+# away), set across the middle of a soft, blurred copy of itself.
+# A capture whose sound or on-screen text is bad fails the test (FilmSound, DemoCapture's text check); the videos are
+# still joined and uploaded so the fault can be seen and heard, and the job stays red.
 # Passthrough can't be filmed this way: the island sits on a plain dark table, and the footage is
 # labelled an in-engine render wherever it is used.
 #
@@ -83,6 +86,8 @@ jobs:
           ls capture/frames | wc -l || true
 
       - name: Join the frames and the sound into video
+        # Also after a failed capture test (bad sound or text fails it on purpose), so the fault can be watched.
+        if: ${{ !cancelled() }}
         run: |
           set -e
           command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; }
@@ -92,18 +97,24 @@ jobs:
           # ceiling of -1.5 dBTP (256 kbps AAC keeps the encoder's overshoot inside the 0.5 dB left for it). Audio
           # is not disabled for this run (no -noaudio, and AudioManager's Disable Unity Audio is off); if the wav is
           # missing anyway, the same video settings still give a silent cut instead of no cut.
-          sound=()
+          audio_in=()
+          audio_out=()
           if [ -s capture/audio.wav ]; then
-            sound=(-i capture/audio.wav -map 0:v:0 -map 1:a:0 -c:a aac -b:a 256k -ar 48000 -shortest)
+            audio_in=(-i capture/audio.wav)
+            audio_out=(-map 1:a:0 -c:a aac -b:a 256k -ar 48000 -shortest)
             ffprobe -hide_banner -loglevel error -show_entries stream=sample_rate,channels:format=duration -of compact capture/audio.wav || true
           else
             echo "::warning::capture/audio.wav is missing; the videos will be silent"
           fi
-          ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg "${sound[@]}" \
+          ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg "${audio_in[@]}" -map 0:v:0 "${audio_out[@]}" \
             -vf "scale=1920:1080:flags=lanczos,format=yuv420p" -c:v libx264 -preset slow -crf 16 -movflags +faststart \
             capture/worldsmith-in-engine-1080p.mp4
-          ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg "${sound[@]}" \
-            -vf "crop=810:1440:(iw-810)/2:0,scale=1080:1920:flags=lanczos,format=yuv420p" -c:v libx264 -preset slow -crf 17 -movflags +faststart \
+          # The vertical cut: no blind centre crop (round 5's cut "A deser", "nbow! Over" and the tabs in half). The whole
+          # 16:9 frame, 1080 wide, sits across the middle of a 1080x1920 frame filled with a blurred, darkened, enlarged
+          # copy of itself, so every word the text checks passed stays whole and the frame never shows bare bars.
+          ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg "${audio_in[@]}" \
+            -filter_complex "[0:v]split=2[fg][bg];[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=12:2,eq=brightness=-0.08:saturation=0.8,scale=1080:1920:flags=bicubic[back];[fg]scale=1080:-2:flags=lanczos[front];[back][front]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]" \
+            -map "[v]" "${audio_out[@]}" -c:v libx264 -preset slow -crf 17 -movflags +faststart \
             capture/worldsmith-in-engine-vertical.mp4
           if [ -s capture/audio.wav ]; then
             ffmpeg -hide_banner -nostats -i capture/worldsmith-in-engine-1080p.mp4 -map 0:a:0 -af ebur128 -f null - 2>&1 | grep -E "^\s+I:" | tail -n 1 || true
@@ -111,9 +122,12 @@ jobs:
           ls -la capture
 
       - name: Check the soundtrack
-        # Fails the job (the artifacts above are still uploaded) when the sound has the faults round 4's film had: a true
-        # peak over -1 dBTP after encoding, or the waveform stuck, at full scale or at any loud level, for over 20 ms
-        # (a real sound never holds still that long; a broken engine take or a limiter pinning a block does).
+        # Fails the job (the artifacts above are still uploaded) when the sound has the faults rounds 4 and 5 had: a true
+        # peak over -1 dBTP after encoding; the waveform stuck, at full scale or at any loud level, for over 20 ms (a real
+        # sound never holds still that long; a broken engine take or a limiter pinning a block does); a sample that isn't
+        # a number; a dead start (nothing above -60 dBFS in the first 0.25 s); or a gap of silence (under -60 dB, ffmpeg's
+        # silencedetect) longer than 150 ms anywhere but the first and last 0.1 s (round 5 had 0.45 s at the chronicle cut).
+        if: ${{ !cancelled() }}
         run: |
           fail=0
           for f in capture/audio.wav capture/worldsmith-in-engine-1080p.mp4 capture/worldsmith-in-engine-vertical.mp4; do
@@ -125,6 +139,8 @@ jobs:
           d = array.array("f"); d.frombytes(sys.stdin.buffer.read())
           rate = 48000
           hot, hot_at, flat, flat_at = 0, 0.0, 0, 0.0
+          bad = sum(1 for x in d if x != x or x in (float("inf"), float("-inf")))
+          first = next((i // 2 for i, x in enumerate(d) if x == x and abs(x) > 0.001), len(d) // 2)
           for c in (0, 1):
               run = still = 0
               prev = 0.0
@@ -135,13 +151,38 @@ jobs:
                   still = still + 1 if abs(x) > 0.1 and abs(x - prev) < 0.002 else 0
                   if still > flat: flat, flat_at = still, (i // 2 - still + 1) / rate
                   prev = x
-          print(f"{hot / rate * 1000:.1f} {hot_at:.2f} {flat / rate * 1000:.1f} {flat_at:.2f}")
+          print(f"{hot / rate * 1000:.1f} {hot_at:.2f} {flat / rate * 1000:.1f} {flat_at:.2f} {first / rate:.3f} {bad}")
           ')
-            read -r hot hotat flat flatat <<< "$runs"
-            echo "$f: true peak ${tp:-?} dBTP; longest run above 0.99: ${hot:-?} ms at ${hotat:-?} s; longest stuck run: ${flat:-?} ms at ${flatat:-?} s"
+            read -r hot hotat flat flatat firstat nonfinite <<< "$runs"
+            dur=$(ffprobe -hide_banner -loglevel error -select_streams a:0 -show_entries stream=duration -of csv=p=0 "$f" | head -n 1)
+            [ -n "$dur" ] && [ "$dur" != "N/A" ] || dur=$(ffprobe -hide_banner -loglevel error -show_entries format=duration -of csv=p=0 "$f")
+            gaps=$(ffmpeg -hide_banner -nostats -i "$f" -map 0:a:0 -af silencedetect=noise=-60dB:d=0.1 -f null - 2>&1 \
+              | grep -oE 'silence_(start|end): *-?[0-9.]+' | python3 -c '
+          import sys
+          dur = float(sys.argv[1])
+          lead, longest = 0.1, 0.15
+          gaps, start = [], None
+          for line in sys.stdin:
+              key, value = line.split(":")
+              if key == "silence_start":
+                  start = float(value)
+              elif start is not None:
+                  gaps.append((start, float(value)))
+                  start = None
+          if start is not None:
+              gaps.append((start, dur))
+          for a, b in gaps:
+              a2, b2 = max(a, lead), min(b, dur - lead)
+              if b2 - a2 > longest:
+                  print(f"{b - a:.2f}s@{a:.2f}")
+          ' "${dur:-0}")
+            echo "$f: true peak ${tp:-?} dBTP; longest run above 0.99: ${hot:-?} ms at ${hotat:-?} s; longest stuck run: ${flat:-?} ms at ${flatat:-?} s; first sound at ${firstat:-?} s; non-finite samples: ${nonfinite:-?}; silent gaps over 150 ms: ${gaps:-none}"
             if [ -z "$tp" ] || awk -v p="$tp" 'BEGIN{exit !(p > -1.0)}'; then echo "::error::$f: true peak ${tp:-unknown} dBTP is above -1 dBTP"; fail=1; fi
             if [ -z "$hot" ] || awk -v r="$hot" 'BEGIN{exit !(r > 20)}'; then echo "::error::$f: the sound sits at full scale for ${hot:-?} ms from ${hotat:-?} s"; fail=1; fi
             if [ -z "$flat" ] || awk -v r="$flat" 'BEGIN{exit !(r > 20)}'; then echo "::error::$f: the sound is stuck at one level for ${flat:-?} ms from ${flatat:-?} s"; fail=1; fi
+            if [ -z "$nonfinite" ] || [ "$nonfinite" != "0" ]; then echo "::error::$f: ${nonfinite:-some} samples are not numbers"; fail=1; fi
+            if [ -z "$firstat" ] || awk -v t="$firstat" 'BEGIN{exit !(t > 0.25)}'; then echo "::error::$f: a dead start: nothing above -60 dBFS until ${firstat:-?} s"; fail=1; fi
+            if [ -n "$gaps" ]; then echo "::error::$f: silence longer than 150 ms (length@start): $(echo $gaps)"; fail=1; fi
           done
           grep -E "\[DemoCapture\] (Sound|Text)" capture/editor.log | tail -n 12 || true
           exit $fail

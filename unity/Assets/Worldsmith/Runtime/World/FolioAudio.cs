@@ -11,9 +11,10 @@ namespace Worldsmith.World
     /// says when each sound happens, so the scratch, the folds, a pop at every building, the villagers
     /// standing and the closing chime land on the same frames in every take. Each pop comes from the
     /// building it belongs to, so in the headset you hear the village unfold around the book.
-    /// A few sounds PaperSynth doesn't make are synthesised here the same way: a page turning (PageTurn),
-    /// a soft wooden tick for hover and presses (Tick), a breathy whisper (Whisper), and a quiet
-    /// paper-and-air ambience that breathes under a living world and falls silent when the page is blank.
+    /// A few sounds PaperSynth doesn't make come from FolioSynth, made from numbers the same way (and checked outside
+    /// the engine to be finite and inside full scale): a page turning (PageTurn), a soft wooden tick for hover and
+    /// presses (Tick), a breathy whisper (Whisper), and a quiet paper-and-air ambience that breathes under a living
+    /// world and falls silent when the page is blank.
     /// With the comfort setting on, the creation moment plays in about a second, so its many building pops
     /// are left out and only the folds and the closing chime sound.
     /// A living island also has its own quiet life, all synthesised too: the sea washing round a coast (or wind
@@ -39,7 +40,7 @@ namespace Worldsmith.World
         public const float OneShotTrim = 0.5f;   // -6 dB
         public const float BedLift = 1.26f;      // +2 dB
         /// <summary>Beds lose everything under this (Hz): brown noise's sub-bass is rumble on headphones, not air.</summary>
-        public const float BedHighPass = 80f;
+        public const float BedHighPass = FolioSynth.BedHighPass;
 
         /// <summary>A one-shot as it was played: its samples, where, how loud and how fast, and how it rolls off.</summary>
         public struct Heard
@@ -112,7 +113,7 @@ namespace Worldsmith.World
             var rainClip = _clips[PaperSound.Rain][0];
             if (_samples.TryGetValue(rainClip, out var rainSamples))
             {
-                HighPassLoop(rainSamples, PaperSynth.SampleRate, BedHighPass);
+                FolioSynth.HighPassLoop(rainSamples, PaperSynth.SampleRate, BedHighPass);
                 rainClip.SetData(rainSamples, 0);
             }
 
@@ -120,16 +121,16 @@ namespace Worldsmith.World
             _rainBed = NewBed("Rain", _clips[PaperSound.Rain][0], 1f);
             _rain = _rainBed.Source;
 
-            _pageTurn = new[] { Clip("Page turn 1", PageTurnSamples(1)), Clip("Page turn 2", PageTurnSamples(2)) };
-            _tick = new[] { Clip("Tick 1", TickSamples(1)), Clip("Tick 2", TickSamples(2)) };
-            _whisper = new[] { Clip("Whisper 1", WhisperSamples(1)), Clip("Whisper 2", WhisperSamples(2)) };
-            _bird = new[] { Clip("Bird 1", BirdSamples(1)), Clip("Bird 2", BirdSamples(2)), Clip("Bird 3", BirdSamples(3)) };
-            _shimmer = new[] { Clip("Rainbow", ShimmerSamples()) };
+            _pageTurn = Takes(FolioSound.PageTurn, "Page turn");
+            _tick = Takes(FolioSound.Tick, "Tick");
+            _whisper = Takes(FolioSound.Whisper, "Whisper");
+            _bird = Takes(FolioSound.Bird, "Bird");
+            _shimmer = new[] { Clip("Rainbow", FolioSynth.Shimmer()) };
             // Around the book, but never a point you can walk away from.
-            _ambienceBed = NewBed("Ambience", Clip("Ambience", AmbienceSamples()), 0.5f);
-            _seaBed = NewBed("Sea", Clip("Sea", ShoreSamples(sea: true)), 0.6f);
-            _windBed = NewBed("Wind", Clip("Wind", ShoreSamples(sea: false)), 0.5f);
-            _cricketBed = NewBed("Crickets", Clip("Crickets", CricketSamples()), 0.7f);
+            _ambienceBed = NewBed("Ambience", Clip("Ambience", FolioSynth.Ambience()), 0.5f);
+            _seaBed = NewBed("Sea", Clip("Sea", FolioSynth.Shore(sea: true)), 0.6f);
+            _windBed = NewBed("Wind", Clip("Wind", FolioSynth.Shore(sea: false)), 0.5f);
+            _cricketBed = NewBed("Crickets", Clip("Crickets", FolioSynth.Crickets()), 0.7f);
         }
 
         private void OnEnable()
@@ -327,8 +328,22 @@ namespace Worldsmith.World
             });
         }
 
+        /// <summary>Every take of one of FolioSynth's sounds, as clips named "Name 1", "Name 2" and so on.</summary>
+        private AudioClip[] Takes(FolioSound sound, string name)
+        {
+            var clips = new AudioClip[FolioSynth.Takes(sound)];
+            for (var i = 0; i < clips.Length; i++) clips[i] = Clip($"{name} {i + 1}", FolioSynth.Make(sound, i + 1));
+            return clips;
+        }
+
+        /// <summary>
+        /// A clip of made-up samples. Anything in them that isn't a number is made silent first (and said), so a broken
+        /// sound plays as a gap rather than as NaN that the mixer pins at full scale or the film's mix spreads.
+        /// </summary>
         private AudioClip Clip(string name, float[] samples)
         {
+            var bad = FolioSynth.Repair(samples);
+            if (bad > 0) Debug.LogWarning($"[FolioAudio] {name}: {bad} samples were not numbers and were made silent.");
             var clip = AudioClip.Create(name, samples.Length, 1, PaperSynth.SampleRate, false);
             clip.SetData(samples, 0);
             _samples[clip] = samples;
@@ -345,342 +360,6 @@ namespace Worldsmith.World
             var bed = new Bed { Name = name, Source = source, Samples = clip != null && _samples.TryGetValue(clip, out var s) ? s : null };
             _beds.Add(bed);
             return bed;
-        }
-
-        // ---- sounds made here --------------------------------------------------------------------
-
-        /// <summary>
-        /// A page turning, 0.5 s: band-limited noise (paper) that swells and fades, with grainy crackle
-        /// as the sheet bends, and a low soft flap as it lands.
-        /// </summary>
-        private static float[] PageTurnSamples(int seed)
-        {
-            var rate = PaperSynth.SampleRate;
-            var n = (int)(0.5f * rate);
-            var s = new float[n];
-            var rng = new System.Random(seed * 104729 + 17);
-            float hpState = 0f, hpPrev = 0f, lp = 0f;
-            var hpA = Mathf.Exp(-2f * Mathf.PI * 600f / rate);   // high-pass around 600 Hz
-            var lpA = 1f - Mathf.Exp(-2f * Mathf.PI * 5200f / rate); // low-pass around 5 kHz
-            var landAt = 0.78f;
-            for (var i = 0; i < n; i++)
-            {
-                var t = (float)i / n;
-                var white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                // One-pole high-pass then low-pass: a soft band of noise, no hiss, no rumble.
-                hpState = hpA * (hpState + white - hpPrev);
-                hpPrev = white;
-                lp += lpA * (hpState - lp);
-                var swell = Mathf.Pow(Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / 0.9f)), 1.6f);
-                var crackle = rng.NextDouble() < 0.04 ? 1.8f : 1f;
-                var rustle = lp * swell * crackle;
-                // The flap: a short low thump where the page lands.
-                var since = (t - landAt) * 0.5f;
-                var flap = since > 0f ? Mathf.Sin(2f * Mathf.PI * 110f * since) * Mathf.Exp(-since / 0.03f) * 0.5f : 0f;
-                s[i] = rustle + flap;
-            }
-            Fade(s, rate, 0.004f, 0.03f);
-            Normalize(s, 0.6f);
-            return s;
-        }
-
-        /// <summary>A soft wooden tick, 70 ms: two quickly damped resonances and a tiny click of noise at the start.</summary>
-        private static float[] TickSamples(int seed)
-        {
-            var rate = PaperSynth.SampleRate;
-            var n = (int)(0.07f * rate);
-            var s = new float[n];
-            var rng = new System.Random(seed * 7907 + 3);
-            var f1 = 1750f + 60f * seed;
-            var f2 = 2900f + 90f * seed;
-            for (var i = 0; i < n; i++)
-            {
-                var t = (float)i / rate;
-                var body = Mathf.Sin(2f * Mathf.PI * f1 * t) * Mathf.Exp(-t / 0.009f)
-                         + 0.45f * Mathf.Sin(2f * Mathf.PI * f2 * t) * Mathf.Exp(-t / 0.005f);
-                var click = t < 0.0015f ? (float)(rng.NextDouble() * 2.0 - 1.0) * (1f - t / 0.0015f) * 0.6f : 0f;
-                s[i] = body + click;
-            }
-            Fade(s, rate, 0.0005f, 0.01f);
-            Normalize(s, 0.5f);
-            return s;
-        }
-
-        /// <summary>
-        /// A whisper, 0.4 s: noise band-passed around 2 to 5 kHz (breath, no voice) under two soft swells,
-        /// like a short word said under the breath.
-        /// </summary>
-        private static float[] WhisperSamples(int seed)
-        {
-            var rate = PaperSynth.SampleRate;
-            var n = (int)(0.4f * rate);
-            var s = new float[n];
-            var rng = new System.Random(seed * 3571 + 11);
-            float hpState = 0f, hpPrev = 0f, lp = 0f;
-            var hpA = Mathf.Exp(-2f * Mathf.PI * 1900f / rate);
-            var lpA = 1f - Mathf.Exp(-2f * Mathf.PI * (4600f + 300f * seed) / rate);
-            for (var i = 0; i < n; i++)
-            {
-                var t = (float)i / n;
-                var white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                hpState = hpA * (hpState + white - hpPrev);
-                hpPrev = white;
-                lp += lpA * (hpState - lp);
-                // Two syllables: a longer one, then a shorter, quieter one.
-                var a = Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / 0.55f));
-                var b = t > 0.5f ? 0.6f * Mathf.Sin(Mathf.PI * Mathf.Clamp01((t - 0.5f) / 0.45f)) : 0f;
-                s[i] = lp * (a * a + b * b);
-            }
-            Fade(s, rate, 0.01f, 0.04f);
-            Normalize(s, 0.45f);
-            return s;
-        }
-
-        /// <summary>
-        /// Eight seconds of quiet room air with a paper hush: brown noise kept between 80 and 900 Hz (no sub-bass
-        /// rumble) under a slow swell. The end is crossfaded into the start, and the swell has whole cycles, so the
-        /// loop has no seam.
-        /// </summary>
-        private static float[] AmbienceSamples()
-        {
-            var rate = PaperSynth.SampleRate;
-            var n = 8 * rate;
-            var overlap = rate / 2;
-            var raw = new float[n + overlap];
-            var rng = new System.Random(4241);
-            float brown = 0f, lp = 0f, air = 0f;
-            var lpA = 1f - Mathf.Exp(-2f * Mathf.PI * 900f / rate);
-            var airA = 1f - Mathf.Exp(-2f * Mathf.PI * 3000f / rate);
-            for (var i = 0; i < raw.Length; i++)
-            {
-                var white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                brown = brown * 0.996f + white * 0.06f; // leaky integrator: brown noise that never drifts off
-                lp += lpA * (brown - lp);
-                air += airA * (white - air);
-                raw[i] = lp + air * 0.04f;
-            }
-            var s = new float[n];
-            for (var i = 0; i < n; i++)
-            {
-                var v = raw[i];
-                if (i < overlap)
-                {
-                    // The tail past the loop point fades in over the head, so the end meets the start.
-                    var k = (float)i / overlap;
-                    v = v * k + raw[n + i] * (1f - k);
-                }
-                var phase = 2f * Mathf.PI * i / n;
-                var swell = 0.8f + 0.12f * Mathf.Sin(phase * 2f) + 0.08f * Mathf.Sin(phase * 3f + 1.3f);
-                s[i] = v * swell;
-            }
-            HighPassLoop(s, rate, BedHighPass);
-            Normalize(s, 0.5f);
-            return s;
-        }
-
-        /// <summary>
-        /// A small bird, about 0.45 s: two or three quick whistled notes, each a sine that sweeps up (a chirp) under a
-        /// short swell, with a breath of noise. Different takes have different note counts and pitches.
-        /// </summary>
-        private static float[] BirdSamples(int seed)
-        {
-            var rate = PaperSynth.SampleRate;
-            var rng = new System.Random(seed * 6151 + 29);
-            var notes = 2 + seed % 2;
-            var note = 0.075f;
-            var gap = 0.05f + 0.01f * seed;
-            var n = (int)((notes * (note + gap) + 0.05f) * rate);
-            var s = new float[n];
-            var phase = 0.0;
-            var baseHz = 3100f + 260f * seed;
-            for (var k = 0; k < notes; k++)
-            {
-                var start = (int)(k * (note + gap) * rate);
-                var len = (int)(note * (k == notes - 1 ? 1.4f : 1f) * rate);
-                var from = baseHz * (k == notes - 1 ? 0.92f : 1f);
-                var to = from * (k == notes - 1 ? 1.12f : 1.32f);
-                for (var i = 0; i < len && start + i < n; i++)
-                {
-                    var t = (float)i / len;
-                    var hz = Mathf.Lerp(from, to, Mathf.Sqrt(t));
-                    phase += 2.0 * Mathf.PI * hz / rate;
-                    var env = Mathf.Sin(Mathf.PI * t);
-                    env *= env;
-                    var breath = (float)(rng.NextDouble() * 2.0 - 1.0) * 0.04f;
-                    s[start + i] += ((float)System.Math.Sin(phase) + breath) * env;
-                }
-            }
-            Fade(s, rate, 0.002f, 0.02f);
-            Normalize(s, 0.5f);
-            return s;
-        }
-
-        /// <summary>
-        /// The rainbow's shimmer, 2.4 s: four soft bell notes rising a major arpeggio (C, E, G, C), each starting
-        /// 0.14 s after the last and ringing on, over a faint high sparkle of noise that fades with them.
-        /// </summary>
-        private static float[] ShimmerSamples()
-        {
-            var rate = PaperSynth.SampleRate;
-            var n = (int)(2.4f * rate);
-            var s = new float[n];
-            var rng = new System.Random(5113);
-            float[] notes = { 1046.5f, 1318.5f, 1568f, 2093f };
-            for (var k = 0; k < notes.Length; k++)
-            {
-                var start = (int)(k * 0.14f * rate);
-                var amp = 1f - 0.12f * k;
-                for (var i = start; i < n; i++)
-                {
-                    var t = (float)(i - start) / rate;
-                    var attack = Mathf.Clamp01(t / 0.006f);
-                    var ring = Mathf.Exp(-t / 0.55f);
-                    var v = Mathf.Sin(2f * Mathf.PI * notes[k] * t) + 0.3f * Mathf.Sin(2f * Mathf.PI * notes[k] * 2.01f * t) * Mathf.Exp(-t / 0.2f);
-                    s[i] += v * amp * attack * ring;
-                }
-            }
-            float hp = 0f, prev = 0f;
-            var a = Mathf.Exp(-2f * Mathf.PI * 6000f / rate);
-            for (var i = 0; i < n; i++)
-            {
-                var white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                hp = a * (hp + white - prev);
-                prev = white;
-                var t = (float)i / n;
-                s[i] += hp * 0.12f * Mathf.Sin(Mathf.PI * Mathf.Min(1f, t * 3f)) * (1f - t);
-            }
-            Fade(s, rate, 0.004f, 0.3f);
-            Normalize(s, 0.5f);
-            return s;
-        }
-
-        /// <summary>
-        /// Sixteen seconds of shore: low-passed noise under slow swells, three waves washing in and drawing back
-        /// (each with a brighter hiss as it breaks); or, without a sea, wind over sand or snow, a band of noise that
-        /// gusts more slowly. Nothing under 80 Hz. Whole cycles and a crossfaded end, so the loop has no seam.
-        /// </summary>
-        private static float[] ShoreSamples(bool sea)
-        {
-            var rate = PaperSynth.SampleRate;
-            var n = 16 * rate;
-            var overlap = rate;
-            var raw = new float[n + overlap];
-            var rng = new System.Random(sea ? 7307 : 7309);
-            float low = 0f, hiss = 0f, hpState = 0f, hpPrev = 0f;
-            var lowA = 1f - Mathf.Exp(-2f * Mathf.PI * (sea ? 420f : 700f) / rate);
-            var hissA = 1f - Mathf.Exp(-2f * Mathf.PI * 4200f / rate);
-            var hpA = Mathf.Exp(-2f * Mathf.PI * (sea ? 60f : 240f) / rate);
-            for (var i = 0; i < raw.Length; i++)
-            {
-                var white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                hpState = hpA * (hpState + white - hpPrev);
-                hpPrev = white;
-                low += lowA * (hpState - low);
-                hiss += hissA * (white - hiss);
-                var phase = 2f * Mathf.PI * (i % n) / n;
-                float v;
-                if (sea)
-                {
-                    // Three waves: a swell that rises, breaks (a brighter hiss) and draws back.
-                    var wave = 0.5f - 0.5f * Mathf.Cos(phase * 3f);
-                    var swell = 0.25f + 0.75f * wave * wave;
-                    var breakHiss = Mathf.Pow(Mathf.Max(0f, Mathf.Sin(phase * 3f - 0.6f)), 6f);
-                    v = low * swell + hiss * 0.18f * breakHiss;
-                }
-                else
-                {
-                    var gust = 0.45f + 0.3f * Mathf.Sin(phase * 2f + 0.4f) + 0.2f * Mathf.Sin(phase * 5f + 1.9f);
-                    v = (low * 0.8f + hiss * 0.08f) * gust;
-                }
-                raw[i] = v;
-            }
-            var s = new float[n];
-            for (var i = 0; i < n; i++)
-            {
-                var v = raw[i];
-                if (i < overlap)
-                {
-                    var k = (float)i / overlap;
-                    v = v * k + raw[n + i] * (1f - k);
-                }
-                s[i] = v;
-            }
-            HighPassLoop(s, rate, BedHighPass);
-            Normalize(s, 0.5f);
-            return s;
-        }
-
-        /// <summary>
-        /// Four seconds of crickets: a few insects, each a high tone (4.2 to 5 kHz) trilled about 30 times a second in
-        /// short bursts, at their own pace, so the chorus never lines up. No burst crosses the loop point, so it has no seam.
-        /// </summary>
-        private static float[] CricketSamples()
-        {
-            var rate = PaperSynth.SampleRate;
-            var n = 4 * rate;
-            var s = new float[n];
-            var rng = new System.Random(9029);
-            for (var c = 0; c < 3; c++)
-            {
-                var hz = 4200f + 380f * c + (float)rng.NextDouble() * 120f;
-                var trill = 28f + 4f * c;
-                var period = 0.62f + 0.17f * c;          // a burst every this many seconds
-                var burst = 0.22f + 0.05f * c;           // of this length
-                var offset = (float)rng.NextDouble() * period;
-                var amp = 1f - 0.25f * c;
-                for (var i = 0; i < n; i++)
-                {
-                    var t = (float)i / rate;
-                    var inBurst = Mathf.Repeat(t + offset, period);
-                    if (inBurst > burst || t < inBurst || t + (burst - inBurst) > 4f) continue; // no burst crosses the loop point
-                    var shape = Mathf.Sin(Mathf.PI * inBurst / burst);
-                    var pulse = Mathf.Max(0f, Mathf.Sin(2f * Mathf.PI * trill * t));
-                    s[i] += Mathf.Sin(2f * Mathf.PI * hz * t) * pulse * pulse * shape * amp;
-                }
-            }
-            Normalize(s, 0.4f);
-            return s;
-        }
-
-        private static void Fade(float[] s, int rate, float attackSeconds, float releaseSeconds)
-        {
-            var a = Mathf.Max(1, (int)(attackSeconds * rate));
-            var r = Mathf.Max(1, (int)(releaseSeconds * rate));
-            for (var i = 0; i < s.Length && i < a; i++) s[i] *= (float)i / a;
-            for (var i = 0; i < r && i < s.Length; i++) s[s.Length - 1 - i] *= (float)i / r;
-        }
-
-        /// <summary>
-        /// A looping bed's low end taken away, in place: two one-pole high-passes at the corner (12 dB an octave). Each
-        /// is run once round the loop to settle before the pass that is kept, so the filter's state at the loop point
-        /// is the one it would have coming round again, and the loop stays seamless.
-        /// </summary>
-        private static void HighPassLoop(float[] s, int rate, float corner)
-        {
-            if (s == null || s.Length < 2) return;
-            var a = Mathf.Exp(-2f * Mathf.PI * corner / rate);
-            for (var stage = 0; stage < 2; stage++)
-            {
-                float y = 0f, prev = s[s.Length - 1];
-                for (var i = 0; i < s.Length; i++) { y = a * (y + s[i] - prev); prev = s[i]; }
-                prev = s[s.Length - 1];
-                for (var i = 0; i < s.Length; i++)
-                {
-                    var x = s[i];
-                    y = a * (y + x - prev);
-                    prev = x;
-                    s[i] = y;
-                }
-            }
-        }
-
-        private static void Normalize(float[] s, float peak)
-        {
-            var max = 0f;
-            for (var i = 0; i < s.Length; i++) max = Mathf.Max(max, Mathf.Abs(s[i]));
-            if (max < 1e-6f) return;
-            var k = peak / max;
-            for (var i = 0; i < s.Length; i++) s[i] *= k;
         }
 
         private void Make(PaperSound sound, int takes)

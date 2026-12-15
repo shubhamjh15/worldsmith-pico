@@ -70,8 +70,8 @@ namespace Worldsmith.Tests
             mix.Play(click, Rate, 1f, 2f, -1f);               // twice as fast: 0.05 s, all left
             var a = mix.Render(1600);
             Assert.AreEqual(1, mix.Playing);
-            Assert.Greater(a[0], 0.99f);
-            Assert.AreEqual(0f, a[1], 1e-6, "panned hard left");
+            Assert.Greater(a[2 * 400], 0.99f);
+            Assert.AreEqual(0f, a[2 * 400 + 1], 1e-6, "panned hard left");
             var b = mix.Render(1600);
             Assert.AreEqual(0, mix.Playing, "a 0.05 s sound is over after 0.067 s");
             Assert.AreEqual(0f, b[2 * 1000], 1e-6);
@@ -244,6 +244,132 @@ namespace Worldsmith.Tests
             var nan = Noise(1, 0.1f, 8);
             nan[77] = float.NaN;
             StringAssert.Contains("non-finite", FilmMaster.Flaw(nan, 2, Rate));
+        }
+
+        [Test]
+        public void OneShotsRampInAndOutSoTheyNeverClick()
+        {
+            // A clip that starts and stops at full level, the worst case: the mix still starts and ends it on zero.
+            var mix = new FilmMix(Rate);
+            mix.Play(Enumerable.Repeat(1f, 4800).ToArray(), Rate, 1f, 1f, -1f);
+            var a = mix.Render(4800);
+            var edge = (int)(FilmMix.EdgeSeconds * Rate);
+            Assert.Less(a[0], 0.02f, "starts from silence");
+            for (var i = 1; i < edge; i++) Assert.GreaterOrEqual(a[i * 2], a[(i - 1) * 2], "ramps up smoothly");
+            Assert.AreEqual(1f, a[2 * 2400], 1e-4, "full level in the middle");
+            var last = 0;
+            for (var i = 0; i < 4800; i++) if (a[i * 2] != 0f) last = i;
+            Assert.Less(a[last * 2], 0.02f, "ends on silence");
+        }
+
+        [Test]
+        public void ANonNumberInAClipIsSilenceAndTheRestOfTheMixPlaysOn()
+        {
+            // Round 5: one NaN page turn turned half a second of the whole mix (bed and all) into NaN, then into a hole.
+            var mix = new FilmMix(Rate);
+            var bed = Noise(2, 0.2f, 21).Where((v, i) => i % 2 == 0).ToArray();
+            var broken = Enumerable.Repeat(float.NaN, Rate / 2).ToArray();
+            broken[100] = float.PositiveInfinity;
+            mix.Bed("air", bed, Rate, 1f, 0f);
+            mix.Render(Rate / 30);
+            mix.Play(broken, Rate, 1f, 1f, 0f);
+            var chunk = mix.Render(Rate / 2);
+            Assert.IsFalse(chunk.Any(v => float.IsNaN(v) || float.IsInfinity(v)));
+            Assert.Greater(Loudness.Peak(chunk), 0.05f, "the bed is still there");
+        }
+
+        [Test]
+        public void EveryFlawIsListedNotJustTheFirst()
+        {
+            var s = Noise(4, 0.1f, 9);
+            s[Rate / 2 * 2] = 1f;                                   // full scale at 0.5 s
+            Array.Clear(s, Rate * 2, Rate / 2);                      // a quarter second of nothing at 1 s
+            s[3 * Rate * 2 + 1] = float.NaN;                         // not a number at 3 s, right channel
+            var flaws = FilmMaster.Flaws(s, 2, Rate);
+            Assert.IsTrue(flaws.Any(f => f.Contains("full-scale")), string.Join("; ", flaws));
+            Assert.IsTrue(flaws.Any(f => f.Contains("dropout")), string.Join("; ", flaws));
+            Assert.IsTrue(flaws.Any(f => f.Contains("non-finite")), string.Join("; ", flaws));
+            var flaw = FilmMaster.Flaw(s, 2, Rate);
+            StringAssert.Contains("full-scale", flaw);
+            StringAssert.Contains("non-finite", flaw);
+            // One long dropout is one flaw per channel, not one per sample.
+            Assert.AreEqual(2, flaws.Count(f => f.Contains("dropout")));
+        }
+
+        [Test]
+        public void ATailThatNeverQuiteReachesZeroIsStillADropout()
+        {
+            // What hid round 5's hole from the check: the DC blocker's tail, a little above zero in floats, nothing in 16 bits.
+            var s = Noise(3, 0.1f, 12);
+            for (var i = Rate; i < Rate * 2; i++) s[i * 2] = s[i * 2 + 1] = 1e-5f * (float)Math.Exp(-(i - Rate) / 400.0);
+            StringAssert.Contains("dropout", FilmMaster.Flaw(s, 2, Rate));
+            StringAssert.Contains("dropout", FilmMaster.Flaw(FilmMaster.Quantise16(s), 2, Rate));
+        }
+
+        [Test]
+        public void QuietPassagesAreNotStuckAndShortGapsAreNotDropouts()
+        {
+            // A quiet tail in a 16-bit file holds still on one step for a while: that is not a stuck value.
+            var s = Noise(2, 0.1f, 13);
+            for (var i = Rate / 2; i < Rate; i++) s[i * 2] = s[i * 2 + 1] = 2f / 32767f;
+            Array.Clear(s, Rate * 2 + Rate / 2, Rate / 5); // a tenth of a second of nothing: a pause, not a dropout
+            Assert.IsNull(FilmMaster.Flaw(FilmMaster.Quantise16(s), 2, Rate));
+        }
+
+        [Test]
+        public void Quantise16IsWhatTheWavFileHolds()
+        {
+            var s = new[] { 0f, 0.5f, -0.25f, 1e-6f, -1e-4f, 0.84f, 1.5f, -2f, float.NaN, 0.123456f };
+            var q = FilmMaster.Quantise16(s);
+            var bytes = Wav.Pcm16(s, 2, Rate);
+            for (var i = 0; i < s.Length; i++)
+                Assert.AreEqual(BitConverter.ToInt16(bytes, Wav.HeaderBytes + 2 * i), (short)Math.Round(q[i] * 32767f), $"sample {i}");
+            Assert.AreEqual(0f, q[3], "a hair above zero is zero in 16 bits");
+        }
+
+        [Test]
+        public void TheMasterFadesInAndOutWithoutAStep()
+        {
+            // Noise that starts and stops at full level, with a frame of padding after it (as the capture pads its last frame).
+            var s = Noise(3, 0.3f, 14);
+            Array.Clear(s, s.Length - 2 * 1600, 2 * 1600);
+            var mastered = FilmMaster.Master(s, 2, Rate, out _);
+            var ramp = (int)(FilmMaster.EdgeSeconds * Rate);
+            Assert.Less(Math.Abs(mastered[0]), 1e-3f);
+            double head = 0, middle = 0;
+            for (var i = 0; i < ramp / 6; i++) head = Math.Max(head, Math.Abs(mastered[i * 2]));
+            for (var i = Rate; i < Rate + ramp / 6; i++) middle = Math.Max(middle, Math.Abs(mastered[i * 2]));
+            Assert.Less(head, middle * 0.3, "the first few ms are faded");
+            var last = -1;
+            for (var i = mastered.Length / 2 - 1; i >= 0 && last < 0; i--) if (Math.Abs(mastered[i * 2]) >= FilmMaster.Silent) last = i;
+            double tail = 0;
+            for (var i = last - ramp / 6; i <= last; i++) tail = Math.Max(tail, Math.Abs(mastered[i * 2]));
+            Assert.Less(tail, middle * 0.3, "the last sound fades out before the padding");
+        }
+
+        [Test]
+        public void APageTurnOverTheBedMastersToASoundFile()
+        {
+            // The chronicle cut, end to end: the bed, a page turn on top, mixed frame by frame, mastered, as 16-bit.
+            var mix = new FilmMix(Rate);
+            var bed = FolioSynth.Ambience();
+            var turn = FolioSynth.PageTurn(1);
+            var film = new System.Collections.Generic.List<float>();
+            for (var frame = 0; frame < 30 * 4; frame++)
+            {
+                mix.Bed("Ambience", bed, FolioSynth.SampleRate, 0.1f, 0f);
+                if (frame == 1 || frame == 60) mix.Play(turn, FolioSynth.SampleRate, 0.25f, 1.03f, 0.2f);
+                film.AddRange(mix.Render(Rate / 30));
+            }
+            var raw = film.ToArray();
+            Assert.IsNull(FilmMaster.Flaw(raw, 2, Rate));
+            var mastered = FilmMaster.Master(raw, 2, Rate, out var lufs);
+            Assert.AreEqual(FilmMaster.TargetLufs, lufs, 0.5);
+            Assert.IsNull(FilmMaster.Flaw(FilmMaster.Quantise16(mastered), 2, Rate));
+            // Sound from the first frame on: no dead opening.
+            var first = 0;
+            while (first < mastered.Length / 2 && Math.Abs(mastered[first * 2]) < FilmMaster.Silent) first++;
+            Assert.Less(first, Rate / 20, "sounding within 50 ms");
         }
 
         [Test]

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using NUnit.Framework;
 using Unity.Collections;
 using UnityEngine;
 using Worldsmith.Core.Audio;
@@ -19,8 +20,10 @@ namespace Worldsmith.Tests
     ///   relative to this listener the way the engine's roll-off and panning place them (FilmMix), which needs no
     ///   audio device at all.
     /// At the end the engine's recording is used if it came out whole, not silent and free of flaws (a clip, a stuck
-    /// value, a dropout or an offset: FilmMaster.Flaw), otherwise the mix; either way DC is taken out, it is brought to
-    /// about -16 LUFS with a gentle true-peak limiter at -1.5 dBTP (FilmMaster) and written as 16-bit WAV beside the frames.
+    /// value, a dropout or an offset: FilmMaster.Flaw), otherwise the mix; either way DC is taken out, it is faded in and
+    /// out over 30 ms, brought to about -16 LUFS with a gentle true-peak limiter at -1.5 dBTP (FilmMaster) and written as
+    /// 16-bit WAV beside the frames. Bad sound fails the capture rather than ship: when neither recording is sound, or
+    /// the 16-bit file itself has a flaw, the WAV is still written (to listen to) and then the test fails.
     /// </summary>
     public sealed class FilmSound : MonoBehaviour
     {
@@ -132,7 +135,8 @@ namespace Worldsmith.Tests
         /// <summary>
         /// Stops listening, picks the better recording, masters it and writes it as a WAV file as long as the given
         /// number of film frames (a frame's sound is kept on the frame after it is written, so the last one is still
-        /// pending here and is padded). Returns the path, or null if nothing was kept.
+        /// pending here and is padded). Returns the path, or null if nothing was kept. Fails the test, after writing the
+        /// file, when both recordings are flawed or the written soundtrack is.
         /// </summary>
         public string Finish(string path, int frames)
         {
@@ -140,7 +144,7 @@ namespace Worldsmith.Tests
             if (_rendering) AudioRenderer.Stop();
             var engine = _rendering;
             _rendering = false;
-            if (_kept == 0) { Debug.LogWarning("[DemoCapture] Sound: no frames were kept, so no soundtrack."); return null; }
+            if (_kept == 0) Assert.Fail("[DemoCapture] Sound: no frames were kept, so there is no soundtrack.");
 
             var kept = _kept * _perFrame * 2;
             var expected = Mathf.Max(frames, _kept) * _perFrame * 2;
@@ -177,8 +181,15 @@ namespace Worldsmith.Tests
             Debug.Log($"[DemoCapture] Sound: wrote {path} from the {(useEngine ? "engine's recording" : "frame-locked mix")}, " +
                       $"{expected / 2 / (float)_rate:F2} s, {before:F1} LUFS mastered to {after:F1} LUFS, peak {Loudness.Peak(mastered):F3}, " +
                       $"true peak {20f * Mathf.Log10(Mathf.Max(1e-6f, FilmMaster.TruePeak(mastered, 2))):F2} dBTP.");
-            var left = FilmMaster.Flaw(mastered, 2, _rate);
-            if (left != null) Debug.LogWarning($"[DemoCapture] Sound: the mastered soundtrack still has a flaw ({left}).");
+            // The last word goes to the file as written: 16-bit steps, where a tail that never quite reaches zero in
+            // floats is silence (round 5's half-second hole hid there), and every flaw is listed, not just the first.
+            var left = FilmMaster.Flaw(FilmMaster.Quantise16(mastered), 2, _rate);
+            if (left != null) Debug.LogWarning($"[DemoCapture] Sound: the written soundtrack has a flaw ({left}).");
+            if (!useEngine && mixFlaw != null)
+                Assert.Fail($"[DemoCapture] Sound: no sound recording to use. The engine's: {engineFlaw}. The frame-locked mix: {mixFlaw}. " +
+                            $"The flawed soundtrack was written to {path} to listen to.");
+            if (left != null) Assert.Fail($"[DemoCapture] Sound: the written soundtrack {path} has a flaw: {left}.");
+            if (double.IsNegativeInfinity(after)) Assert.Fail($"[DemoCapture] Sound: the written soundtrack {path} is silent.");
             return path;
         }
 
