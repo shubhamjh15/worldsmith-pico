@@ -19,7 +19,8 @@ namespace Worldsmith.World
         private static readonly int NightId = Shader.PropertyToID("_WorldsmithNight");
         private static readonly Color Midday = new Color(1f, 0.98f, 0.94f);
         private static readonly Color Golden = new Color(1f, 0.70f, 0.42f);
-        private static readonly Color Moon = new Color(0.62f, 0.70f, 0.90f);
+        // Moonlight is a deep ink-blue, not grey, so lit windows read warm against it.
+        private static readonly Color Moon = new Color(0.42f, 0.55f, 1f);
 
         private void Update()
         {

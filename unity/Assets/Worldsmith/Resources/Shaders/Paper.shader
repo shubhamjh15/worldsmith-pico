@@ -22,6 +22,10 @@
 // material must set shadowCastingMode Off (FolioMaterials.SeeThrough's users and WeatherView's paper rain
 // fallback do); put see-through materials in the Transparent queue, which the depth prepass skips.
 // _Cull lets a material draw back faces only (OutlineShell's vermilion hover shell).
+// _Reveal (per instance, 1 = whole) lets a flat sheet appear as ink spreading over paper: a fanned cap carries
+// its radius as uv.x (0 at its centre, 1 at the coast), and below 1 only the part inside a ragged, creeping
+// front shows, wet and darker at the front with a faint capillary halo beyond it. Everything else leaves it at 1
+// and skips the branch. At night paper keeps its brightness but turns ink-blue, and lit windows flicker softly.
 Shader "Worldsmith/Paper"
 {
     Properties
@@ -36,6 +40,7 @@ Shader "Worldsmith/Paper"
         _Translucency ("Light through paper", Range(0, 1)) = 0.35
         _GlowColor ("Lantern glow", Color) = (1, 0.784, 0.439, 1)
         _Glow ("Glow", Range(0, 2)) = 0
+        _Reveal ("Ink reveal (1 = whole)", Range(0, 1)) = 1
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
         [HideInInspector] _SrcBlendAlpha ("Source blend (alpha)", Float) = 1
@@ -76,6 +81,7 @@ Shader "Worldsmith/Paper"
             UNITY_INSTANCING_BUFFER_START(PaperPerInstance)
                 UNITY_DEFINE_INSTANCED_PROP(half4, _BaseColor)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Glow)
+                UNITY_DEFINE_INSTANCED_PROP(half, _Reveal)
             UNITY_INSTANCING_BUFFER_END(PaperPerInstance)
 
             CBUFFER_START(UnityPerMaterial)
@@ -96,6 +102,7 @@ Shader "Worldsmith/Paper"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
+                float2 uv : TEXCOORD0;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -109,6 +116,7 @@ Shader "Worldsmith/Paper"
             #if defined(PAPER_VERTEX_SHADOW_COORD)
                 float4 shadowCoord : TEXCOORD4;
             #endif
+                float3 reveal : TEXCOORD5;   // object-space x, z and the cap's radius (uv.x), for _Reveal
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -133,6 +141,7 @@ Shader "Worldsmith/Paper"
                 // Stretched along the sheet's own x axis, so the grain reads as fibres.
                 o.fibrePos = v.positionOS.xyz * scaleOS * _FibreScale * float3(0.3, 1.0, 1.0);
                 o.ambient = SampleSH(n);
+                o.reveal = float3(v.positionOS.x, v.positionOS.z, v.uv.x);
             #if defined(PAPER_VERTEX_SHADOW_COORD)
                 o.shadowCoord = TransformWorldToShadowCoord(p.positionWS);
             #endif
@@ -167,6 +176,27 @@ Shader "Worldsmith/Paper"
                 half4 tint = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _BaseColor);
                 half3 baseColor = tint.rgb;
                 half glow = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Glow);
+                half reveal = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Reveal);
+                half alpha = tint.a;
+                half wetEdge = 0.0h;
+                UNITY_BRANCH
+                if (reveal < 0.999h)
+                {
+                    // Ink spreading: a few broad lobes (ink runs further along some fibres than others) and fine
+                    // grain that shifts as the front advances, so the edge creeps rather than scales.
+                    float2 q = i.reveal.xy;
+                    float ang = atan2(q.y, q.x);
+                    half lobes = 0.5h + (half)(0.22 * sin(ang * 3.0 + 1.3) + 0.16 * sin(ang * 7.0 + 4.1) + 0.1 * sin(ang * 13.0 + 0.7));
+                    half grain = Noise(float3(q * 90.0, reveal * 4.0));
+                    half ragged = saturate(lobes * 0.7h + grain * 0.3h);
+                    half front = reveal * 1.35h - 0.35h * ragged; // at reveal 1 the front is past every point
+                    half d = front - (half)i.reveal.z;            // > 0 inside the ink
+                    half inside = smoothstep(-0.006h, 0.006h, d);
+                    wetEdge = inside * (1.0h - smoothstep(0.0h, 0.035h, d));
+                    half halo = smoothstep(-0.06h, 0.0h, d) * (1.0h - inside) * grain;
+                    alpha = tint.a * (inside * (0.88h + 0.12h * wetEdge) + 0.25h * halo);
+                    clip(alpha - 0.004h);
+                }
 
                 half3 n = normalize(i.normalWS);
                 half3 viewDir = (half3)GetWorldSpaceNormalizeViewDir(i.positionWS);
@@ -192,8 +222,10 @@ Shader "Worldsmith/Paper"
                 half night = (half)_WorldsmithNight;
                 paper *= lerp(half3(1.0h, 1.0h, 1.0h), lightColor / max(lum, 0.001h), 0.5h) * lerp(0.55h - 0.25h * night, 1.25h, saturate(lum / 1.2h));
                 paper += i.ambient * baseColor * 0.35h * (1.0h - 0.7h * night);
-                // Night is blue: cool the paper so the warm lantern glow added below stands out.
-                paper = lerp(paper, paper * half3(0.55h, 0.65h, 0.95h), night * 0.6h);
+                // Night is deep ink-blue, not grey: the paper keeps its brightness but takes the blue, so the
+                // warm lantern glow added below stands out against it.
+                half paperLum = dot(paper, half3(0.3h, 0.59h, 0.11h));
+                paper = lerp(paper, paperLum * half3(0.62h, 0.88h, 2.1h), night * 0.72h);
 
                 // Fibres: fine grain, faded out where a noise cell is smaller than a pixel (it would only
                 // shimmer), and not computed at all once fully faded.
@@ -213,9 +245,20 @@ Shader "Worldsmith/Paper"
 
                 // Light from behind shows through thin paper; lanterns glow from within at night.
                 half back = saturate(-ndl) * _Translucency;
-                paper += baseColor * lightColor * back * 0.5h + _GlowColor.rgb * (glow * night * 1.4h);
+                // Each lit piece flickers a little (about 2 Hz, +-15%), out of step with its neighbours.
+                half flicker = 1.0h;
+                UNITY_BRANCH
+                if (glow * night > 0.001h)
+                {
+                    float3 origin = float3(GetObjectToWorldMatrix()[0].w, GetObjectToWorldMatrix()[1].w, GetObjectToWorldMatrix()[2].w);
+                    float phase = Hash(floor(origin * 400.0)) * 6.2831853;
+                    flicker = 1.0h + (half)(0.1 * sin(_Time.y * 12.566 + phase) + 0.05 * sin(_Time.y * 29.0 + phase * 2.0));
+                }
+                paper += baseColor * lightColor * back * 0.5h + _GlowColor.rgb * (glow * night * 1.4h * flicker);
+                // Wet ink pools darker at its spreading front.
+                paper *= 1.0h - 0.4h * wetEdge;
 
-                return half4(paper, tint.a);
+                return half4(paper, alpha);
             }
             ENDHLSL
         }

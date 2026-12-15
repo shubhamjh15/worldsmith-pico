@@ -77,6 +77,30 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void InkBleedsWhileTheSentenceIsStillBeingWritten()
+        {
+            var s = new CreationSequence("a fishing village on a sleeping volcano", World());
+            Assert.Less(s.InkBleedStart, s.WritingEnd, "the ink starts before the last letter");
+            Assert.Greater(s.InkBleedStart, 0f, "but only once a few words are down");
+            Assert.Greater(s.InkBleed(s.WritingEnd), 0f);
+            Assert.Less(s.InkBleed(s.WritingEnd), 1f);
+            Assert.AreEqual(0f, s.InkBleed(s.InkBleedStart), 1e-5f);
+            var bleed = System.Linq.Enumerable.First(s.Cues, c => c.Kind == CueKind.Bleed);
+            Assert.AreEqual(s.InkBleedStart, bleed.Time, 1e-5f);
+        }
+
+        [Test]
+        public void LayersFoldOneAfterAnotherAndHousesWaitForTheLastSheet()
+        {
+            var s = new CreationSequence("a fishing village", World());
+            Assert.AreEqual(CreationSequence.LayerStagger, s.LayerStart(1) - s.LayerStart(0), 1e-5f);
+            Assert.AreEqual(0f, s.LayerLinear(2, s.LayerStart(2)), 1e-5f);
+            Assert.AreEqual(1f, s.LayerLinear(2, s.FoldUpEnd), 1e-5f);
+            var firstHouse = s.BuildingStart(s.BuildingOrder[0]).Value;
+            Assert.Greater(s.LayerLinear(2, firstHouse), 0.7f, "the last sheet has landed before the first house pops");
+        }
+
+        [Test]
         public void EmptyWorldStillEnds()
         {
             var s = new CreationSequence("", new WorldSpec());
