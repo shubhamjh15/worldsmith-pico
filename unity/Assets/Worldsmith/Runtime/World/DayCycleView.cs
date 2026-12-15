@@ -22,11 +22,22 @@ namespace Worldsmith.World
         // Moonlight is a deep ink-blue, not grey, so lit windows read warm against it.
         private static readonly Color Moon = new Color(0.42f, 0.55f, 1f);
 
+        private float? _override;
+
+        /// <summary>
+        /// Holds the island's light at a fixed hour (null gives it back to the village clock), without touching the
+        /// simulation: a film or a demo can keep the light at late morning while the village lives on, and the sun
+        /// never sets on a shot that is about rain or sunshine.
+        /// </summary>
+        public void OverrideHour(float? hour) => _override = hour;
+
+        /// <summary>The hour the light is showing now: the override, or the village clock.</summary>
+        public float Hour => _override ?? (director != null && director.Simulation != null ? director.Simulation.Hour : 15f);
+
         private void Update()
         {
             // Before a world exists (the open book), keep a soft afternoon light.
-            var hour = director != null && director.Simulation != null ? director.Simulation.Hour : 15f;
-            var d = Daylight.At(hour);
+            var d = Daylight.At(Hour);
 
             Shader.SetGlobalFloat(NightId, d.Night);
             if (sun == null) return;
