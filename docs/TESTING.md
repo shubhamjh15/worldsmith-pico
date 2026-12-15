@@ -49,7 +49,7 @@ one of the Showcase worlds instead of a new one.
 
 | Step | Do this | You should see |
 | --- | --- | --- |
-| 1 | Look at the table in front of you | An open atlas with a blank page, three seed cards in an arc and two ribbons, "New page" and "Chronicle" |
+| 1 | Look at the table in front of you | An open atlas with a blank page, three seed cards propped up on the right page (clear of the left page's words) and two ribbons, "New page" and "Chronicle" |
 | 2 | Pinch the first seed card, "A fishing village built on the slopes of a sleeping volcano" | The sentence writes itself in ink, the ink bleeds into a coastline, the island folds up and lifts about 6 cm off the page on paper struts, houses unfold one by one, villagers stand up and the first one waves at you. With sound on, each house pops from where it stands and a chime plays at the wave |
 | 3 | Look straight at one villager and keep looking | After a moment they stop, turn and look up at you (in v0.2.0 they look up but may keep walking). Keep looking for about 4 seconds and the village notices the giant's stare; look away and they go back to work. Gaze uses your eyes on a headset with eye tracking, and head direction in the emulator and on headsets without it |
 | 4 | Pinch a villager, then pinch one of the three whisper cards | The bottom card asks them to help, the middle one to make mischief, the top one to go and wonder at something. They act on it over the next turns and talk about it afterwards. The whisper goes into the chronicle |
@@ -83,7 +83,7 @@ stand-in out, but v0.2.0 still includes it.
 | --- | --- | --- | --- |
 | Pinch a seed card | Point and pull the trigger | Click a card | That world rises from the book |
 | Pinch the quill | Trigger on the quill | Click the quill | Write your own sentence with the system keyboard, where the headset offers one |
-| Pinch a villager | Trigger on a villager | Click a villager | Three whisper cards appear above them |
+| Pinch a villager | Trigger on a villager | Click a villager | Three whisper cards appear within reach, a little below eye level, just above the villager as you see them |
 | Pinch a whisper card | Trigger on a card | Click a card | The villager sets out on an errand: help, mischief or wonder |
 | Pinch and hold a villager (0.6 s) | Hold the trigger on a villager | Hold click on a villager | Their current thought |
 | Pinch a building | Trigger on a building | Click a building | A card with its name and who lives there |

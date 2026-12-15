@@ -22,6 +22,16 @@ namespace Worldsmith.Core.Chronicle
         public readonly List<int> Headings = new List<int>();
         /// <summary>Indexes into Lines written in the accent ink.</summary>
         public readonly List<int> AccentLines = new List<int>();
+        /// <summary>Indexes into Lines where an entry begins (its first line on this page).</summary>
+        public readonly List<int> EntryStarts = new List<int>();
+        /// <summary>
+        /// Indexes into Lines that have a gap of white space above them: a day heading that isn't the page's first
+        /// line, and an entry that follows another entry of the same day. Each gap counts as a line of the budget.
+        /// </summary>
+        public readonly List<int> GapsBefore = new List<int>();
+
+        /// <summary>Lines plus gaps: what the page's line budget (ChronicleBook.LinesPerPage) is spent on.</summary>
+        public int Used => Lines.Count + GapsBefore.Count;
     }
 
     public sealed class ChronicleBook
@@ -68,9 +78,11 @@ namespace Worldsmith.Core.Chronicle
 
         /// <summary>
         /// Lays every entry out into pages. Each page opens with a dated heading ("Day 3"), repeated when a day
-        /// runs over onto a new page, so a page never starts with a stranger's sentence. An entry stays whole on
-        /// one page: if it doesn't fit under what is already there, it starts the next page. Only an entry longer
-        /// than a whole page is split, and then never so that one line is left alone on a page.
+        /// runs over onto a new page, so a page never starts with a stranger's sentence. Entries are set apart: a
+        /// gap of white space before each new day's heading and between two entries of the same day (GapsBefore),
+        /// and each gap is paid for out of the page's line budget, so spacing never pushes text off the page. An
+        /// entry stays whole on one page: if it doesn't fit under what is already there, it starts the next page.
+        /// Only an entry longer than a whole page is split, and then never so that one line is left alone on a page.
         /// </summary>
         public List<ChroniclePage> Paginate()
         {
@@ -85,13 +97,15 @@ namespace Worldsmith.Core.Chronicle
                 var lines = Wrap(e.Text, CharsPerLine);
                 if (lines.Count == 0) continue;
                 var heading = day != e.Day || page.Lines.Count == 0;
-                var needed = lines.Count + (heading ? 1 : 0);
-                if (page.Lines.Count > 0 && page.Lines.Count + needed > room)
+                var gap = page.Lines.Count > 0 ? 1 : 0; // before the heading, or between two entries of the day
+                var needed = lines.Count + (heading ? 1 : 0) + gap;
+                if (page.Lines.Count > 0 && page.Used + needed > room)
                 {
                     page = new ChroniclePage();
                     pages.Add(page);
                     heading = true;
                 }
+                if (page.Lines.Count > 0) page.GapsBefore.Add(page.Lines.Count);
                 if (heading) AddHeading(page, e.Day);
                 day = e.Day;
 
@@ -100,14 +114,15 @@ namespace Worldsmith.Core.Chronicle
                     var left = lines.Count - i;
                     // A page is full; or it would take just one more line and leave the entry's last line alone
                     // overleaf: turn the page early, so at least two lines go over together.
-                    var full = page.Lines.Count >= room;
-                    var orphan = left == 2 && page.Lines.Count == room - 1 && page.Lines.Count > 2;
+                    var full = page.Used >= room;
+                    var orphan = left == 2 && page.Used == room - 1 && page.Lines.Count > 2;
                     if (full || orphan)
                     {
                         page = new ChroniclePage();
                         pages.Add(page);
                         AddHeading(page, e.Day);
                     }
+                    if (i == 0) page.EntryStarts.Add(page.Lines.Count);
                     if (e.ByPlayer) page.AccentLines.Add(page.Lines.Count);
                     page.Lines.Add(lines[i]);
                 }

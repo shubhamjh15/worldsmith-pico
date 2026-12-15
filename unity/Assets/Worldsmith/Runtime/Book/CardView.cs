@@ -14,7 +14,7 @@ namespace Worldsmith.Book
     /// Pops in on a paper spring, leans toward the player, and carries its text as the target id.
     /// While pointed at it lifts a few millimetres toward the player and brightens (SetHover); a pinch
     /// presses it in and lets it spring back (Pulse). A card either turns to face the player every frame
-    /// (tilted by its style's roll), or keeps a fixed pose given at creation (the fanned seed cards).
+    /// (tilted by its style's roll), or keeps a fixed pose given at creation (the seed cards propped on the page).
     /// A whisper card is smaller and carries its intent on a coloured stripe down its left edge with an
     /// icon cut into it (help: a hand, mischief: a spark, wonder: a star), so colour is never the only cue.
     /// FlyInto sends a picked card into the villager it was meant for, shrinking as it goes.
@@ -39,6 +39,13 @@ namespace Worldsmith.Book
 
             /// <summary>A seed card on the blank page.</summary>
             public static Style Seed => new Style { Size = CardView.Size, MinFont = SeedMinFontSize, MaxFont = MaxFontSize, Intent = -1 };
+
+            /// <summary>A seed card scaled by <paramref name="k"/> (1 = full size), its type scaled with it.</summary>
+            public static Style SeedAt(float k)
+            {
+                k = Mathf.Clamp(k, 0.3f, 1f);
+                return new Style { Size = CardView.Size * k, MinFont = SeedMinFontSize * k, MaxFont = MaxFontSize * k, Intent = -1 };
+            }
 
             /// <summary>A small card: a whisper (with its intent) or a note about a building (intent -1).</summary>
             public static Style Small(int intent = -1, float roll = 0f) =>

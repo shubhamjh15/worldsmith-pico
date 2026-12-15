@@ -99,8 +99,9 @@ namespace Worldsmith.Tests
             BuildSet();
             LogSet("set built");
 
-            // 1. The open atlas with its seed cards, the camera drifting in.
-            yield return Shot(4f, t => Orbit(-28f + 6f * t, 0.86f - 0.08f * t, 0.42f, 0.06f), mark: "atlas");
+            // 1. The open atlas with its seed cards, the camera drifting in. High enough that the left page's
+            //    words read and every card on the right page shows whole.
+            yield return Shot(4f, t => OrbitAt(OnBook(0f, 0.03f, 0f), -24f + 6f * t, 0.8f - 0.06f * t, 0.5f), mark: "atlas");
             Still("01-atlas-open");
 
             // 2. A seed is chosen, exactly as a pinch on its card would choose it.
@@ -108,8 +109,9 @@ namespace Worldsmith.Tests
             Assert.IsNotNull(submit, "WorldsmithApp.Submit was renamed; update the capture.");
             submit.Invoke(app, new object[] { Seed });
 
-            // 3. The island folds up out of the page.
-            yield return Shot(7f, t => Orbit(-22f + 16f * t, 0.78f - 0.1f * t, 0.36f, 0.05f), at: 4.5f, still: "02-island-unfolding", mark: "creation");
+            // 3. The island folds up out of the page. Aimed a little left of the spine and from higher up, so the
+            //    seed sentence, the island's name and the hint on the left page stay inside the frame.
+            yield return Shot(7f, t => OrbitAt(OnBook(-0.03f, 0.03f, -0.01f), -20f + 14f * t, 0.9f - 0.08f * t, 0.5f), at: 4.5f, still: "02-island-unfolding", mark: "creation");
             Still("03-island-risen");
 
             // 4. Living: a slow half orbit while the villagers go about their day.
@@ -198,7 +200,12 @@ namespace Worldsmith.Tests
                 yield return Shot(0.9f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, readerYaw + 2f * t, 0.42f, 0.2f));
                 ghost.Hide();
                 Tap(hero.transform);
-                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, readerYaw + 2f + 4f * t, 0.42f, 0.2f), at: 2f, still: "06-whisper-cards", mark: "whisper");
+                // The cards float between the reader and the villager, so once they show the camera stays where
+                // the reader was (the fan faces them) and steps back along its line of sight, aimed between the
+                // fan and the villager, so the whole fan and the villager share the frame.
+                var readerAt = _cam.transform.position;
+                _fanAim = null;
+                yield return Shot(2.5f, t => FrameFan(readerAt, Head(hero.transform), 0.16f * Ease(Mathf.Clamp01(t * 2.5f))), at: 2f, still: "06-whisper-cards", mark: "whisper");
                 var card = LowestWhisperCard(island.transform);
                 if (card != null) Tap(card.transform);
                 else Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
@@ -217,10 +224,13 @@ namespace Worldsmith.Tests
             // The ghost hand lays a flat palm over the spot first, as the coach would show it.
             var rainGhost = GhostHand.Ensure();
             rainGhost.Show(GhostGesture.PalmDown, palmAt);
-            yield return Shot(1.2f, t => Orbit(64f, 0.6f, 0.3f, 0.05f));
+            // Low and aimed between the roofs and the cloud, so the streaks fall across the frame against the room
+            // and land in rings on the island top.
+            var rainAim = palmAt + _anchor.up * 0.1f;
+            yield return Shot(1.2f, t => OrbitAt(rainAim, 64f, 0.68f, 0.16f));
             Palm(palmAt, palmUp: false);
             var rainedAt = Time.time;
-            yield return Shot(5f, t => { if (t > 0.15f) rainGhost.Hide(); Orbit(64f - 12f * t, 0.6f, 0.3f, 0.05f); }, at: 2f, still: "08-rain", mark: "rain");
+            yield return Shot(5f, t => { if (t > 0.15f) rainGhost.Hide(); OrbitAt(rainAim, 64f - 12f * t, 0.68f, 0.16f); }, at: 2f, still: "08-rain", mark: "rain");
 
             // 8. Close in on the villagers on the island top, a little above their eye level, while the rain
             //    passes. Aimed at where the villagers are, not at the page, which framed the island's underside.
@@ -234,7 +244,8 @@ namespace Worldsmith.Tests
             // 9. Time runs forward to night: lanterns and windows light up from inside the paper.
             //    Two ghost hands pinch and pull apart over the island first: the gesture that moves time.
             rainGhost.Show(GhostGesture.Stretch, island.transform.position);
-            yield return Shot(1.6f, t => Orbit(28f, 0.58f, 0.26f, 0.05f));
+            var nightAim = OnBook(-0.02f, 0.03f, -0.01f); // both pages and the island, the left page's words inside the frame
+            yield return Shot(1.6f, t => OrbitAt(nightAim, 24f, 0.84f, 0.46f));
             rainGhost.Hide();
             // The village goes to 20:00 (still up, lanterns lit) and the light runs from late afternoon into
             // night over the first half of the shot, then follows the village clock.
@@ -243,7 +254,7 @@ namespace Worldsmith.Tests
             yield return Shot(5f, t =>
             {
                 if (_day != null) _day.HourOverride = t < 0.5f ? Mathf.Lerp(16.5f, NightHour, Ease(t / 0.5f)) : (float?)null;
-                Orbit(28f - 30f * Ease(t), 0.58f, 0.26f + 0.06f * t, 0.05f);
+                OrbitAt(nightAim, 24f - 26f * Ease(t), 0.84f, 0.46f + 0.04f * t);
             }, at: 3f, still: "10-night-lanterns", mark: "night");
 
             // 10. Day 2: the village leaves the book. A paper bridge grows to a plateau beside it (with no room
@@ -428,6 +439,29 @@ namespace Worldsmith.Tests
         /// Places the camera on a circle around the island: yaw in degrees from straight in front of the
         /// player, horizontal distance and height in metres, and how far above the page to look.
         /// </summary>
+        /// <summary>A point on the atlas in its own frame: across (right page positive), up, and away from the reader.</summary>
+        private Vector3 OnBook(float across, float up, float away) =>
+            _anchor.position + _anchor.right * across + _anchor.up * up + _anchor.forward * away;
+
+        private Vector3? _fanAim;
+
+        /// <summary>
+        /// The whisper shot once the cards are up: from <paramref name="reader"/> (where the fan was placed for),
+        /// stepped back <paramref name="back"/> metres along the line of sight, aimed between the fan's middle and the
+        /// villager's head (eased, so the aim doesn't jump when the cards appear).
+        /// </summary>
+        private void FrameFan(Vector3 reader, Vector3 head, float back)
+        {
+            var goal = head;
+            if (_app.book != null && _app.book.TryGetCards(out var cards)) goal = Vector3.Lerp(head, cards, 0.5f);
+            _fanAim = _fanAim.HasValue ? Vector3.Lerp(_fanAim.Value, goal, 0.2f) : goal;
+            var aim = _fanAim.Value;
+            var line = reader - aim;
+            if (line.sqrMagnitude < 1e-6f) line = -_anchor.forward;
+            _cam.transform.position = reader + line.normalized * back;
+            _cam.transform.LookAt(aim, _anchor.up);
+        }
+
         private void Orbit(float yaw, float distance, float height, float lookUp) =>
             OrbitAt(_anchor.position + _anchor.up * lookUp, yaw, distance, height);
 

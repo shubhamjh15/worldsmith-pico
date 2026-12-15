@@ -4,9 +4,10 @@ namespace Worldsmith.World
 {
     /// <summary>
     /// Rain and sunlight called down by the player's hand. Rain comes from a small cut-paper cloud that
-    /// swells in over the hand's point: thin ink-blue streaks, each emitted only where it has something of the
+    /// swells in over the hand's point: a dense shower of pale rain-blue streaks, thick enough to read at table
+    /// scale against both the paper and a dark room, each emitted only where it has something of the
     /// island's to land on (a roof, the landmark's slopes, the top sheet, a coast ledge, the sea sheet), living just
-    /// long enough to reach it, and leaving a small ink ring exactly where it lands. Nothing falls through the
+    /// long enough to reach it, and leaving a small ring that spreads and fades exactly where it lands. Nothing falls through the
     /// floating island onto the page below, and nothing falls past the sea's edge.
     /// Procedural, so it works with no art; without an assigned particle material it uses the Folio particle
     /// material (or, failing that, URP's unlit particles, or the paper in its see-through mode).
@@ -23,11 +24,15 @@ namespace Worldsmith.World
         public float rainHeight = 0.2f;
 
         private const float FallSpeed = 0.55f;
-        private const float DropsPerSecond = 220f;
-        private const int MaxPending = 256;
+        private const float DropsPerSecond = 520f;
+        private const int MaxPending = 512;
+        // The shower's radius as a share of the island's width: about the cloud's own width.
+        private const float ShowerShare = 0.22f;
         private const float CloudSeconds = 0.6f;
-        private static readonly Color Streak = new Color(0.17f, 0.25f, 0.46f, 0.75f);
-        private static readonly Color Splash = new Color(0.17f, 0.25f, 0.46f, 0.55f);
+        // A light rain blue: pale against the dark of a room or a table, still blue against the cream paper.
+        private static readonly Color Streak = new Color(0.56f, 0.70f, 0.90f, 0.92f);
+        private static readonly Color StreakOver = new Color(0.62f, 0.75f, 0.93f, 0.9f); // with an assigned material
+        private static readonly Color Splash = new Color(0.42f, 0.57f, 0.82f, 0.85f);
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
         private ParticleSystem _rain, _splash;
@@ -118,15 +123,16 @@ namespace Worldsmith.World
             main.gravityModifier = 0f;
             // Each drop is given its own lifetime when it is made: exactly long enough to reach what it lands on.
             main.startLifetime = Mathf.Clamp(rainHeight / FallSpeed, 0.2f, 1.2f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.0014f, 0.0022f);
+            // 2.4 to 3.4 mm wide streaks, each about 1.6 cm long (Stretch: length = size * lengthScale).
+            main.startSize = new ParticleSystem.MinMaxCurve(0.0024f, 0.0034f);
             var material = particleMaterial != null ? particleMaterial : FolioMaterials.ParticleDots;
-            main.startColor = particleMaterial != null ? FolioPalette.Rain : Streak;
+            main.startColor = particleMaterial != null ? StreakOver : Streak;
             if (material == null)
             {
                 material = Fallback();
                 main.startColor = Color.white; // the made fallback carries the rain colour itself
             }
-            main.maxParticles = 400;
+            main.maxParticles = 900;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             // Drops are emitted by hand (EmitDrops), only over the island.
             var emission = ps.emission;
@@ -139,7 +145,7 @@ namespace Worldsmith.World
 
             var r = go.GetComponent<ParticleSystemRenderer>();
             r.renderMode = ParticleSystemRenderMode.Stretch;
-            r.lengthScale = 7f;
+            r.lengthScale = 5.5f;
             r.velocityScale = 0f;
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.receiveShadows = false;
@@ -159,15 +165,15 @@ namespace Worldsmith.World
             var main = ps.main;
             main.loop = true;
             main.playOnAwake = false;
-            main.startLifetime = 0.3f;
+            main.startLifetime = 0.38f;
             main.startSpeed = 0f;
             main.gravityModifier = 0f;
             main.startSize3D = true;
-            main.startSizeX = new ParticleSystem.MinMaxCurve(0.0025f, 0.0038f);
+            main.startSizeX = new ParticleSystem.MinMaxCurve(0.004f, 0.0058f);
             main.startSizeY = 0.0002f;
-            main.startSizeZ = new ParticleSystem.MinMaxCurve(0.0025f, 0.0038f);
+            main.startSizeZ = new ParticleSystem.MinMaxCurve(0.004f, 0.0058f);
             main.startColor = Splash;
-            main.maxParticles = 160;
+            main.maxParticles = 420;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             var emission = ps.emission;
             emission.enabled = false; // rings are emitted where each drop lands (Splashes)
@@ -204,8 +210,8 @@ namespace Worldsmith.World
         /// </summary>
         private void EmitDrops(float dt)
         {
-            _dropDebt = Mathf.Min(_dropDebt + DropsPerSecond * dt, 24f);
-            var radius = island != null ? island.islandSize * 0.2f : 0.065f;
+            _dropDebt = Mathf.Min(_dropDebt + DropsPerSecond * dt, 48f);
+            var radius = island != null ? island.islandSize * ShowerShare : 0.07f;
             var space = island != null ? island.transform : null;
             while (_dropDebt >= 1f)
             {

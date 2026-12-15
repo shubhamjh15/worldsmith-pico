@@ -76,6 +76,7 @@ namespace Worldsmith.World
             public Transform Roof;
             public Vector3 RoofScale;
             public float Height; // above the top sheet, to about halfway up the roof: where rain lands on it
+            public float HalfX, HalfZ; // the footprint from the cell's middle, walls and roof overhang: where nobody stands
         }
 
         private readonly Dictionary<string, Transform> _structures = new Dictionary<string, Transform>();
@@ -174,6 +175,48 @@ namespace Worldsmith.World
 
         public Transform FindStructure(string id) => id != null && _structures.TryGetValue(id, out var t) ? t : null;
 
+        private readonly List<Footprint> _footprints = new List<Footprint>();
+        private bool _footprintsDirty = true;
+
+        /// <summary>
+        /// Where nobody may stand on the island, in this transform's space (x, z), metres: every building's footprint
+        /// with its roof overhang (the tower and the lighthouse gallery too), every tree's foliage and the foot of the
+        /// landmark. Worked out once per build; villagers keep out of all of them (Crowding.PushOut).
+        /// </summary>
+        public IReadOnlyList<Footprint> Footprints
+        {
+            get
+            {
+                if (_footprintsDirty) RebuildFootprints();
+                return _footprints;
+            }
+        }
+
+        // How much of a tree's scale its lower boughs reach out from the trunk (PaperMeshes.Pine's widest cone is 0.36).
+        private const float TreeReach = 0.3f;
+
+        private void RebuildFootprints()
+        {
+            _footprintsDirty = false;
+            _footprints.Clear();
+            foreach (var pair in _folds)
+            {
+                var f = pair.Value;
+                if (f.Holder == null) continue;
+                var p = f.Holder.localPosition;
+                _footprints.Add(new Footprint(p.x, p.z, f.HalfX, f.HalfZ));
+            }
+            for (var i = 0; i < _decor.Count && i < _decorScale.Count; i++)
+            {
+                var d = _decor[i];
+                if (d == null || (d.name != "Tree" && d.name != "Shard")) continue;
+                var p = d.localPosition;
+                _footprints.Add(Footprint.Circle(p.x, p.z, Mathf.Max(_decorScale[i].x, _decorScale[i].z) * TreeReach));
+            }
+            if (Shape != null && (Shape.Landmark == Landmark.Volcano || Shape.Landmark == Landmark.Peak || Shape.Landmark == Landmark.Crystals))
+                _footprints.Add(Footprint.Circle(Shape.LandmarkX * islandSize, Shape.LandmarkZ * islandSize, Shape.LandmarkRadius * islandSize * 0.9f));
+        }
+
         public void Clear()
         {
             _buildId++; // a build still in progress stops at its next step
@@ -187,6 +230,8 @@ namespace Worldsmith.World
             _inkRings = null;
             _decor.Clear();
             _decorScale.Clear();
+            _footprints.Clear();
+            _footprintsDirty = true;
             _plinth = null;
             if (_root != null) Destroy(_root.gameObject);
             _root = null;
@@ -305,6 +350,7 @@ namespace Worldsmith.World
                 piece.gameObject.AddComponent<OutlineShell>(); // built only if someone asks for the hover outline
                 _structures[s.id] = piece;
                 _folds[s.id] = fold;
+                _footprintsDirty = true;
                 // Lived-in buildings throw a warm pool of light on the ground at night.
                 if (LanternFor(s.kind) > 0f && _biome != null) _biome.AddLightPool(piece.localPosition, CellSize * (s.kind == "tower" || s.kind == "temple" ? 3.4f : 2.7f));
                 SetFold(fold, 0f);
@@ -333,6 +379,7 @@ namespace Worldsmith.World
                 _decorScale.Add(d.localScale);
                 d.gameObject.SetActive(false);
             }
+            _footprintsDirty = true;
 
             if (sequence != null)
             {
@@ -786,7 +833,16 @@ namespace Worldsmith.World
                         box.size = new Vector3(depth, CellSize * HeightFor(s.kind), depth);
                         box.center = new Vector3(0f, box.size.y * 0.5f, 0f);
                     }
-                    return new Folded { Holder = holder, Hinge = hinge, Height = CellSize * HeightFor(s.kind) };
+                    // The art's own footprint: the holder stands at the world's origin until it is placed, so its
+                    // renderers' bounds are already in its own space.
+                    float hx = depth * 0.5f, hz = depth * 0.5f;
+                    foreach (var r in go.GetComponentsInChildren<Renderer>())
+                    {
+                        var b = r.bounds;
+                        hx = Mathf.Max(hx, Mathf.Max(Mathf.Abs(b.min.x), Mathf.Abs(b.max.x)));
+                        hz = Mathf.Max(hz, Mathf.Max(Mathf.Abs(b.min.z), Mathf.Abs(b.max.z)));
+                    }
+                    return new Folded { Holder = holder, Hinge = hinge, Height = CellSize * HeightFor(s.kind), HalfX = hx, HalfZ = hz };
                 }
             }
             return MakePlaceholder(s, wash, index);
@@ -829,9 +885,15 @@ namespace Worldsmith.World
             // A folded paper gable with a slight overhang, like a pop-up book roof, in one of the world's washes.
             var roofColour = Color.Lerp(wash[(2 + index) % wash.Count], FolioPalette.Ink, 0.12f);
             var roof = Part("Roof", content, PaperMeshes.GableRoof, new Vector3(w * 1.25f, w * 0.9f, w * 1.12f), new Vector3(0f, h, 0f), roofColour, castShadows: true);
-            roof.localRotation = Quaternion.Euler(0f, (index % 2) * 90f, 0f); // ridges vary, like a real village
+            var turned = index % 2 == 1;
+            roof.localRotation = Quaternion.Euler(0f, turned ? 90f : 0f, 0f); // ridges vary, like a real village
 
-            return new Folded { Holder = holder, Hinge = hinge, Roof = roof, RoofScale = roof.localScale, Height = h + w * 0.27f };
+            // The footprint is the roof's, which overhangs the walls: 1.25 w along the ridge, 1.12 w across it.
+            return new Folded
+            {
+                Holder = holder, Hinge = hinge, Roof = roof, RoofScale = roof.localScale, Height = h + w * 0.27f,
+                HalfX = w * (turned ? 1.12f : 1.25f) * 0.5f, HalfZ = w * (turned ? 1.25f : 1.12f) * 0.5f,
+            };
         }
 
         /// <summary>
@@ -891,7 +953,9 @@ namespace Worldsmith.World
                      Color.Lerp(roofColour, FolioPalette.Paper, 0.35f), castShadows: false);
                 Part("Pyramid", top, PaperMeshes.PyramidRoof, new Vector3(w * 1.3f, w * 1.05f, w * 1.3f), Vector3.zero, roofColour, castShadows: true);
             }
-            return new Folded { Holder = holder, Hinge = hinge, Roof = top, RoofScale = Vector3.one, Height = h + w * 0.5f };
+            // The footprint is the widest thing up the shaft: the lighthouse's gallery, or the plain tower's pyramid roof.
+            var half = w * (lighthouse ? 1.35f : 1.3f) * 0.5f;
+            return new Folded { Holder = holder, Hinge = hinge, Roof = top, RoofScale = Vector3.one, Height = h + w * 0.5f, HalfX = half, HalfZ = half };
         }
 
         /// <summary>
