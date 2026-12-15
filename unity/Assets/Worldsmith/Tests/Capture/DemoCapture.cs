@@ -151,9 +151,9 @@ namespace Worldsmith.Tests
                 //    Four seconds of looking is a stare, which the village writes down. Filmed close and low,
                 //    from a side with nothing in front of them, and held until they speak.
                 _lookAt = hero.transform;
-                // The coach's ghost eye shows the gesture over the villager for the first moments, then fades.
+                // No ghost eye here: this close it fills the frame, and the gaze ring and the "!" already show
+                // that the villager is being looked at. The ghost hand still shows the pinch below.
                 var ghost = GhostHand.Ensure();
-                ghost.Show(GhostGesture.Look, hero.transform, hero.HeadTop - hero.transform.position);
                 // Until the villager notices and stops, they may walk on; every few frames the camera checks it
                 // still sees them and, if a house has come between, eases round to the nearest clear side.
                 var aimYaw = heroYaw;
@@ -161,7 +161,6 @@ namespace Worldsmith.Tests
                 var turns = 0;
                 yield return Shot(6.5f, t =>
                 {
-                    if (t > 0.3f) ghost.Hide();
                     var head = Head(hero.transform);
                     var dist = GazeDistance + 0.03f * (1f - t);
                     if (gazeFrame++ % 6 == 0)
@@ -435,15 +434,19 @@ namespace Worldsmith.Tests
         /// <summary>Takes the capture's sight colliders away again, so the app's own taps see the island as before.</summary>
         private void DropSightColliders()
         {
-            foreach (var c in _addedColliders) if (c != null) UnityEngine.Object.Destroy(c);
+            foreach (var c in _addedColliders) if (c != null) UnityEngine.Object.Destroy(c.gameObject);
             _addedColliders.Clear();
             Physics.SyncTransforms();
         }
+
+        private const int SightLayer = 31;
 
         private void EnsureSightColliders()
         {
             if (_sightColliders) return;
             _sightColliders = true;
+            if (_app.gaze != null) _app.gaze.layers &= ~(1 << SightLayer);
+            if (_app.gestures != null) _app.gestures.layers &= ~(1 << SightLayer);
             var added = 0;
             foreach (var root in new Component[] { _app.director.island, _app.director.expansion })
             {
@@ -454,7 +457,11 @@ namespace Worldsmith.Tests
                     if (mf.GetComponentInParent<VillagerView>() != null) continue; // villagers keep their own
                     var r = mf.GetComponent<Renderer>();
                     if (r == null || !r.enabled) continue;
-                    var mc = mf.gameObject.AddComponent<MeshCollider>();
+                    // On a child in a layer of its own, which the app's gaze and pinch rays are told to skip,
+                    // so the sight test never stops the villager from noticing the viewer.
+                    var sight = new GameObject("CaptureSight") { layer = SightLayer };
+                    sight.transform.SetParent(mf.transform, false);
+                    var mc = sight.AddComponent<MeshCollider>();
                     mc.sharedMesh = mf.sharedMesh;
                     _addedColliders.Add(mc);
                     added++;
