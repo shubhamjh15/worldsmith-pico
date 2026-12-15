@@ -107,18 +107,25 @@ namespace Worldsmith.Tests
             var island = director.island;
             var gestures = app.gestures;
             Assert.IsNotNull(gestures, "The app has no GestureInput.");
-            var hero = director.Villagers.Count > 0 ? director.Villagers[0] : null;
+            // The villager to follow: the first one a camera low over the island can see without a roof in the way.
+            VillagerView hero = null;
+            var heroYaw = 0f;
+            foreach (var v in director.Villagers)
+                if (v != null && ClearYaw(v.transform, GazeDistance, GazeHeight, out heroYaw)) { hero = v; break; }
+            if (hero == null && director.Villagers.Count > 0) hero = director.Villagers[0];
+            Debug.Log($"[DemoCapture] Following {(hero != null ? hero.name : "nobody")} from yaw {heroYaw:F0}.");
 
             if (hero != null)
             {
                 // 5. The gaze: the viewer looks at one villager; they stop, turn and look up at the giant.
-                //    Four seconds of looking is a stare, which the village writes down.
+                //    Four seconds of looking is a stare, which the village writes down. Filmed close and low,
+                //    from a side with nothing in front of them, and held until they speak.
                 _lookAt = hero.transform;
-                yield return Shot(5f, t => OrbitAt(Head(hero.transform), -8f + 10f * t, 0.3f - 0.04f * t, 0.16f), at: 4.5f, still: "05-gaze", mark: "gaze");
+                yield return Shot(6.5f, t => OrbitAt(Head(hero.transform), heroYaw - 6f + 12f * t, GazeDistance + 0.03f * (1f - t), GazeHeight), at: 6f, still: "05-gaze", mark: "gaze");
 
                 // 6. A whisper: a pinch on the villager brings three cards; a pinch on one, and they act on it.
                 Tap(hero.transform);
-                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, 2f + 4f * t, 0.42f, 0.16f), at: 2f, still: "06-whisper-cards", mark: "whisper");
+                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, heroYaw + 2f + 4f * t, 0.42f, 0.16f), at: 2f, still: "06-whisper-cards", mark: "whisper");
                 var card = LowestWhisperCard(island.transform);
                 if (card != null) Tap(card.transform);
                 else Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
@@ -298,6 +305,42 @@ namespace Worldsmith.Tests
             var dir = Quaternion.AngleAxis(yaw, _anchor.up) * -_anchor.forward;
             _cam.transform.position = target + dir * distance + _anchor.up * height;
             _cam.transform.LookAt(target, _anchor.up);
+        }
+
+        private const float GazeDistance = 0.13f, GazeHeight = 0.05f;
+
+        /// <summary>
+        /// A yaw, as near the player's side as it can be, from which nothing but bare ground stands between
+        /// the camera and the villager's head. False when every side is blocked.
+        /// </summary>
+        private bool ClearYaw(Transform villager, float distance, float height, out float yaw)
+        {
+            Physics.SyncTransforms();
+            var head = Head(villager);
+            for (var step = 0; step <= 9; step++)
+                foreach (var sign in step == 0 ? new[] { 1f } : new[] { 1f, -1f })
+                {
+                    yaw = sign * step * 20f;
+                    var dir = Quaternion.AngleAxis(yaw, _anchor.up) * -_anchor.forward;
+                    var from = head + dir * distance + _anchor.up * height;
+                    if (Clear(from, head, villager)) return true;
+                }
+            yaw = 0f;
+            return false;
+        }
+
+        private static bool Clear(Vector3 from, Vector3 to, Transform target)
+        {
+            var d = to - from;
+            var hits = Physics.RaycastAll(from, d.normalized, d.magnitude, ~0, QueryTriggerInteraction.Ignore);
+            foreach (var hit in hits)
+            {
+                if (hit.collider.transform == target || hit.collider.transform.IsChildOf(target)) continue;
+                var t = hit.collider.GetComponentInParent<HandTargetable>();
+                if (t != null && t.kind == TargetKind.Ground) continue;
+                return false;
+            }
+            return true;
         }
 
         /// <summary>A wide view that takes in the book and everything the village has built beside it.</summary>

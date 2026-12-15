@@ -41,7 +41,7 @@ EDIT = [
     ("title-end", []),
 ]
 # Seconds into a shot to start from, where the opening frames are dull.
-OFFSET = {"write": 0.0, "unfold": 1.6, "gaze": 0.3}
+OFFSET = {"write": 0.0, "unfold": 1.6, "gaze": 2.0}
 # Punch in on wide shots: zoom, and the centre of the crop as fractions of the frame.
 ZOOM = {"bridge": (1.8, 0.62, 0.40)}
 GAP = 0.45      # breath between lines
