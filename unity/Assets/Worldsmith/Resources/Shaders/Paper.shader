@@ -25,7 +25,14 @@
 // _Reveal (per instance, 1 = whole) lets a flat sheet appear as ink spreading over paper: a fanned cap carries
 // its radius as uv.x (0 at its centre, 1 at the coast), and below 1 only the part inside a ragged, creeping
 // front shows, wet and darker at the front with a faint capillary halo beyond it. Everything else leaves it at 1
-// and skips the branch. At night paper keeps its brightness but turns ink-blue, and lit windows flicker softly.
+// and skips the branch. At night paper dims a little and turns a deep ink-blue (not lavender-grey), and lit windows
+// flicker softly.
+// _Backing (per instance, 0..1): faces whose object-space normal points down show the sheet's plain paper back
+// (_BackColor) instead of its coloured front, and never fall into deep shade. Coloured card is white on the back,
+// so a sheet standing up mid-fold, or the underside of the floating island seen from low, reads as lit paper and
+// never as a dark slab. Pieces that leave it at 0 are unchanged.
+// _Emission (per instance) is light a piece gives off by day and night alike (lava), unlike _Glow (lanterns,
+// night only).
 Shader "Worldsmith/Paper"
 {
     Properties
@@ -41,6 +48,9 @@ Shader "Worldsmith/Paper"
         _GlowColor ("Lantern glow", Color) = (1, 0.784, 0.439, 1)
         _Glow ("Glow", Range(0, 2)) = 0
         _Reveal ("Ink reveal (1 = whole)", Range(0, 1)) = 1
+        _Backing ("Paper back on down-facing faces", Range(0, 1)) = 0
+        _Emission ("Self light (day and night)", Range(0, 3)) = 0
+        _BackColor ("Paper back", Color) = (0.965, 0.945, 0.902, 1)
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
         [HideInInspector] _SrcBlendAlpha ("Source blend (alpha)", Float) = 1
@@ -82,6 +92,8 @@ Shader "Worldsmith/Paper"
                 UNITY_DEFINE_INSTANCED_PROP(half4, _BaseColor)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Glow)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Reveal)
+                UNITY_DEFINE_INSTANCED_PROP(half, _Backing)
+                UNITY_DEFINE_INSTANCED_PROP(half, _Emission)
             UNITY_INSTANCING_BUFFER_END(PaperPerInstance)
 
             CBUFFER_START(UnityPerMaterial)
@@ -93,6 +105,7 @@ Shader "Worldsmith/Paper"
                 half _EdgeDarken;
                 half _Translucency;
                 half4 _GlowColor;
+                half4 _BackColor;
             CBUFFER_END
 
             // Set once per frame by DayCycleView: 0 by day, 1 at night. Only lanterns (_Glow > 0) light up.
@@ -116,7 +129,7 @@ Shader "Worldsmith/Paper"
             #if defined(PAPER_VERTEX_SHADOW_COORD)
                 float4 shadowCoord : TEXCOORD4;
             #endif
-                float3 reveal : TEXCOORD5;   // object-space x, z and the cap's radius (uv.x), for _Reveal
+                float4 reveal : TEXCOORD5;   // object-space x, z and the cap's radius (uv.x), for _Reveal; w: how much this face is a sheet's back
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -141,7 +154,10 @@ Shader "Worldsmith/Paper"
                 // Stretched along the sheet's own x axis, so the grain reads as fibres.
                 o.fibrePos = v.positionOS.xyz * scaleOS * _FibreScale * float3(0.3, 1.0, 1.0);
                 o.ambient = SampleSH(n);
-                o.reveal = float3(v.positionOS.x, v.positionOS.z, v.uv.x);
+                // A face is the sheet's back where its own (object-space) normal points down, so a sheet keeps its
+                // back as it turns: a layer standing on its hinge shows white card, not a dark coloured wall.
+                half backing = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Backing);
+                o.reveal = float4(v.positionOS.x, v.positionOS.z, v.uv.x, backing * saturate(-v.normalOS.y * 2.0 - 1.0));
             #if defined(PAPER_VERTEX_SHADOW_COORD)
                 o.shadowCoord = TransformWorldToShadowCoord(p.positionWS);
             #endif
@@ -174,7 +190,8 @@ Shader "Worldsmith/Paper"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
 
                 half4 tint = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _BaseColor);
-                half3 baseColor = tint.rgb;
+                half under = (half)i.reveal.w;
+                half3 baseColor = lerp(tint.rgb, _BackColor.rgb, under);
                 half glow = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Glow);
                 half reveal = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Reveal);
                 half alpha = tint.a;
@@ -213,6 +230,8 @@ Shader "Worldsmith/Paper"
                 // piece's own colour multiplied down, so ink stays ink and a red roof stays red in shadow.
                 half ndl = dot(n, (half3)light.direction);
                 half lit = smoothstep(-_BandSoftness, _BandSoftness, ndl) * (half)light.shadowAttenuation;
+                // The back of a sheet faces the page or the reader, away from the sun: keep it in soft, even light.
+                lit = lerp(lit, max(lit, 0.75h), under);
                 half3 paper = baseColor * lerp(_ShadeRatio.rgb, half3(1.0h, 1.0h, 1.0h), lit);
 
                 // The light's own colour (half strength, so paper stays paper) and its strength: dusk warms,
@@ -221,11 +240,12 @@ Shader "Worldsmith/Paper"
                 half lum = dot(lightColor, half3(0.3h, 0.59h, 0.11h));
                 half night = (half)_WorldsmithNight;
                 paper *= lerp(half3(1.0h, 1.0h, 1.0h), lightColor / max(lum, 0.001h), 0.5h) * lerp(0.55h - 0.25h * night, 1.25h, saturate(lum / 1.2h));
-                paper += i.ambient * baseColor * 0.35h * (1.0h - 0.7h * night);
-                // Night is deep ink-blue, not grey: the paper keeps its brightness but takes the blue, so the
-                // warm lantern glow added below stands out against it.
+                paper += i.ambient * baseColor * (0.35h + 0.3h * under) * (1.0h - 0.7h * night);
+                // Night is deep ink-blue, not grey or lavender: the paper dims a little and takes a saturated blue
+                // (the red and green channels drop well below the blue), so the warm lantern glow added below stands
+                // out against it.
                 half paperLum = dot(paper, half3(0.3h, 0.59h, 0.11h));
-                paper = lerp(paper, paperLum * half3(0.62h, 0.88h, 2.1h), night * 0.72h);
+                paper = lerp(paper, paperLum * half3(0.34h, 0.56h, 1.95h), night * 0.86h);
 
                 // Fibres: fine grain, faded out where a noise cell is smaller than a pixel (it would only
                 // shimmer), and not computed at all once fully faded.
@@ -254,7 +274,10 @@ Shader "Worldsmith/Paper"
                     float phase = Hash(floor(origin * 400.0)) * 6.2831853;
                     flicker = 1.0h + (half)(0.1 * sin(_Time.y * 12.566 + phase) + 0.05 * sin(_Time.y * 29.0 + phase * 2.0));
                 }
+                half emission = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Emission);
                 paper += baseColor * lightColor * back * 0.5h + _GlowColor.rgb * (glow * night * 1.4h * flicker);
+                // Self light (lava): its own colour, brighter than any lit paper, day or night.
+                paper += tint.rgb * emission;
                 // Wet ink pools darker at its spreading front.
                 paper *= 1.0h - 0.4h * wetEdge;
 
