@@ -59,15 +59,15 @@ namespace Worldsmith.World
 
         /// <summary>
         /// The scene provider is only needed while anchors are read; left running it keeps the headset's
-        /// scene service busy for nothing. Stopping it needs PXR_MixedReality.StopSenseDataProvider, which
-        /// could not be checked against the SDK sources here, so it is compiled only when the project
-        /// defines WS_PXR_EXTRAS (Player Settings > Scripting Define Symbols) after confirming the call exists.
+        /// scene service busy for nothing. PXR_MixedReality.StopSenseDataProvider(PxrSenseDataProviderType)
+        /// is the call PICO's own PXR_Loader makes on shutdown (checked against PICO-Unity-SDK 6.3.2 at the
+        /// commit pinned in Packages/manifest.json).
         /// </summary>
         private void StopProvider()
         {
             if (!_providerRunning) return;
             _providerRunning = false;
-#if WS_PICO_XR && WS_PXR_EXTRAS && UNITY_ANDROID && !UNITY_EDITOR
+#if WS_PICO_XR && UNITY_ANDROID && !UNITY_EDITOR
             try { PXR_MixedReality.StopSenseDataProvider(PxrSenseDataProviderType.SceneCapture); }
             catch (Exception e) { Debug.LogWarning($"[Worldsmith] Could not stop the scene provider: {e.Message}"); }
 #endif

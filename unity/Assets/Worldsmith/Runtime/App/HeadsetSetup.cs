@@ -1,5 +1,5 @@
 using UnityEngine;
-#if WS_PICO_XR && WS_PXR_EXTRAS && UNITY_ANDROID && !UNITY_EDITOR
+#if WS_PICO_XR && UNITY_ANDROID && !UNITY_EDITOR
 using ByteDance.PICO.XR;
 #endif
 
@@ -26,16 +26,44 @@ namespace Worldsmith.App
             }
         }
 
+#if WS_PICO_XR && UNITY_ANDROID && !UNITY_EDITOR
+        private static bool _watchingVst;
+#endif
+
         /// <summary>
-        /// Video see-through. The project setting turns it on at launch; PICO's guidance is to turn it on
-        /// again when the app resumes. PXR_Manager.EnableVideoSeeThrough could not be checked against the SDK
-        /// sources here, so the call compiles only when the project defines WS_PXR_EXTRAS.
+        /// Video see-through. The project setting's "Video Seethrough" box only writes the enable_vst flag into
+        /// the manifest (PXR_BuildProcessor); the camera feed itself starts when the app sets
+        /// PXR_Manager.EnableVideoSeeThrough (checked against PICO-Unity-SDK 6.3.2 at the commit pinned in
+        /// Packages/manifest.json). PICO's guidance is to set it in Start and again when the app resumes.
+        /// That property only calls the compositor when its value changes, so once it is already on this
+        /// tells the compositor again directly, the same call PXR_Manager makes on resume.
+        /// <paramref name="why"/> goes into the log line, e.g. "launch" or "resume".
         /// </summary>
-        public static void EnsurePassthrough()
+        public static void EnsurePassthrough(string why)
         {
-#if WS_PICO_XR && WS_PXR_EXTRAS && UNITY_ANDROID && !UNITY_EDITOR
-            try { PXR_Manager.EnableVideoSeeThrough = true; }
-            catch (System.Exception e) { Debug.LogWarning($"[Worldsmith] Could not turn on passthrough: {e.Message}"); }
+#if WS_PICO_XR && UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                if (!_watchingVst)
+                {
+                    _watchingVst = true;
+                    PXR_Manager.VstDisplayStatusChanged += status => Debug.Log($"[Worldsmith] Passthrough display: {status}.");
+                }
+                if (!PXR_Manager.EnableVideoSeeThrough)
+                {
+                    PXR_Manager.EnableVideoSeeThrough = true;
+                    Debug.Log($"[Worldsmith] Passthrough on ({why}): EnableVideoSeeThrough={PXR_Manager.EnableVideoSeeThrough}.");
+                }
+                else
+                {
+                    var result = PXR_Plugin.Boundary.UPxr_SetSeeThroughBackground(true);
+                    Debug.Log($"[Worldsmith] Passthrough on again ({why}): EnableVideoSeeThrough=True, compositor returned {result}.");
+                }
+            }
+            catch (System.Exception e) { Debug.LogWarning($"[Worldsmith] Could not turn on passthrough ({why}): {e.Message}"); }
+#else
+            if (UnityEngine.XR.XRSettings.isDeviceActive)
+                Debug.Log($"[Worldsmith] Passthrough ({why}): not available in this build (no PICO XR SDK on Android).");
 #endif
         }
     }

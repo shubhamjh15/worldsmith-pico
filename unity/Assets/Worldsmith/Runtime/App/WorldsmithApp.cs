@@ -59,13 +59,14 @@ namespace Worldsmith.App
         private void Awake()
         {
             HeadsetSetup.ConfigureCamera(nearClip, farClip);
-            HeadsetSetup.EnsurePassthrough();
             if (!TryGetComponent(out AppPause pause)) pause = gameObject.AddComponent<AppPause>();
             pause.app = this;
         }
 
         private IEnumerator Start()
         {
+            // PICO's flow: turn see-through on in Start (the XR session is up by now) and again on every resume.
+            HeadsetSetup.EnsurePassthrough("launch");
             // The bootstrap wires these three; without them nothing can happen, so say exactly which is
             // missing once instead of throwing on every frame.
             if (director == null || book == null || gestures == null)
@@ -145,7 +146,7 @@ namespace Worldsmith.App
         /// <summary>The app came back from a pause (AppPause calls this): passthrough and the camera are set again.</summary>
         public void Resumed()
         {
-            HeadsetSetup.EnsurePassthrough();
+            HeadsetSetup.EnsurePassthrough("resume");
             HeadsetSetup.ConfigureCamera(nearClip, farClip);
         }
 
