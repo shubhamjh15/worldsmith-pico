@@ -3,7 +3,7 @@
 [![core-ci](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/core-ci.yml/badge.svg)](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/core-ci.yml)
 [![relay-ci](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/relay-ci.yml/badge.svg)](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/relay-ci.yml)
 [![Build PICO APKs](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/apk.yml/badge.svg)](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/apk.yml)
-[![Latest release](https://img.shields.io/github/v/release/shubhamjh15/worldsmith-pico)](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0)
+[![Latest release](https://img.shields.io/github/v/release/shubhamjh15/worldsmith-pico)](https://github.com/shubhamjh15/worldsmith-pico/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **A living world that grows in your hands.**
@@ -23,15 +23,18 @@ three bundled worlds with an offline village brain:
   your palm up for sunlight; sun after rain leaves a rainbow in the chronicle.
 - **Pinch and hold the ground** to leave a gift. A villager finds it. **Pull your hands apart** to move time forward,
   and watch goals fill and finish.
-- **Look at a villager** and they stop, turn and look up at you.
+- **Look at a villager** and they stop, turn and look up at you. Gaze follows your eyes on a headset with eye
+  tracking, and where your head points everywhere else.
 - **Pinch the Chronicle ribbon** to read the village's own history, written day by day, with your deeds in red ink.
 - **Pinch the New page ribbon twice** (or swipe across the book twice) within 3 seconds to grow a different world.
 
 No hands tracked? The PICO controllers stand in: trigger to pinch, grip to make weather, both triggers to stretch
-time, B or Y for a new page.
+time, B or Y for a new page. (The code on `main` declares controllers and hands to PICO OS; v0.2.0 declared hands
+only, and the controller path has not been tried on a device yet.)
 
 Built for **Build with AI: PICO Space Program** (Unity track). Three finished worlds ship inside the APK, so the
-judge build needs no network, account or API key.
+judge build needs no network, account or API key. The APK ships with no relay address, so it always runs on the
+offline village brain; Claude runs inside the app only in a build configured with a deployed relay's URL.
 
 ## Status
 
@@ -42,8 +45,16 @@ judge build needs no network, account or API key.
 > CI PlayMode capture (no passthrough).
 >
 > **Not verified yet:** since that first run, a pico-cli 1.0.0 bug has kept the emulator from starting
-> ([known issue](docs/SETUP.md#known-issue-pico-cli-100-emulator-version-label)), so the current code has not run in
-> the emulator or on a headset. The relay is ready to deploy but not deployed. Frame rate has not been profiled.
+> ([known issue](docs/SETUP.md#known-issue-pico-cli-100-emulator-version-label)), so no build since Dec 13, v0.2.0
+> included, has run in the emulator, and none has ever run on a headset. So passthrough, hand and controller input,
+> eye tracking and the room scan are untested on PICO. The relay is ready to deploy but not deployed.
+> Frame rate has not been profiled.
+>
+> **v0.2.0 is behind `main`.** Since that release, `main` turns passthrough on at launch and on every resume, declares
+> controllers and hands instead of hands only, turns on eye tracking, asks for the spatial-data permission before
+> reading the room, asks for 90 Hz where the headset offers it, keeps the village turn from stalling, leaves the mouse
+> stand-in out of the headset build and makes watched villagers stop and look back. None of these changes has run on
+> PICO yet. The next release, v0.3.0, will be built from `main`.
 >
 > Plan and progress: [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -52,9 +63,9 @@ judge build needs no network, account or API key.
 About 5 minutes to install once the PICO Emulator is set up, and about 3 minutes to try.
 
 1. Install the PICO Emulator with PICO's official setup guide.
-2. Download `Worldsmith.apk` from the [v0.2.0 release](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0).
-3. `pico-cli app install Worldsmith.apk` then `pico-cli app launch`, or with adb:
-   `adb install -r Worldsmith.apk` then `adb shell monkey -p com.shubhamjh15.worldsmith 1`.
+2. Download `Worldsmith.apk` from the [latest release](https://github.com/shubhamjh15/worldsmith-pico/releases/latest).
+3. With adb: `adb install -r Worldsmith.apk`, then `adb shell monkey -p com.shubhamjh15.worldsmith 1`. Or
+   `pico-cli app install Worldsmith.apk`, then open Worldsmith from the emulator's app library.
 4. Pinch a seed card on the open page. Steps:
    [docs/TESTING.md](docs/TESTING.md).
 
@@ -71,8 +82,9 @@ About 5 minutes to install once the PICO Emulator is set up, and about 3 minutes
   Without a relay, a sentence you type opens one of these worlds.
 - **Every sound is made in code.** Paper folds, a quill scratch, a soft pop from each building, rain on paper, a page
   turn and a chime when the villagers wave, all synthesised at start-up, so the APK ships no audio files.
-- **Tuned for PICO.** Fixed foveated rendering on, mixed reality capture off, shadows over 2.5 m, paper pieces drawn
-  with GPU instancing, and hand input guarded against noise (see [docs/TESTING.md](docs/TESTING.md#gestures)).
+- **Tuned for PICO.** Fixed foveated rendering on, mixed reality capture off, shadows over 1.2 m, 90 Hz asked for
+  where the headset offers it, paper pieces drawn with GPU instancing, and hand input guarded against noise (see
+  [docs/TESTING.md](docs/TESTING.md#gestures)). None of this has been profiled on a headset yet.
 
 ### Gestures
 
@@ -108,9 +120,9 @@ dotnet test tools/core-tests   # 186 tests; .NET 8 SDK; compiles Core with C# 9 
 
 ### App
 See [docs/SETUP.md](docs/SETUP.md): the official PICO setup prompt installs Unity 6.6, the PICO OS 6 SDK and the
-emulator, then one more prompt turns `unity/` into the app. Build the APK and run it with `pico-cli app install` and
-`pico-cli app launch`. In the Unity Editor, a mouse and keyboard stand in for hands; the headset build uses hands or
-controllers only.
+emulator, then one more prompt turns `unity/` into the app. Build the APK and install it with `adb install -r` or
+`pico-cli app install`. In the Unity Editor, a mouse and keyboard stand in for hands; from `main` the headset build
+uses hands or controllers only (v0.2.0 still carries the mouse stand-in).
 
 ## AI tools used
 Claude Code with the PICO CLI and its MCP knowledge servers for development; Claude (director and village mind)
