@@ -53,6 +53,7 @@ namespace Worldsmith.App
 
         private System.Collections.IEnumerator Start()
         {
+            StartCoroutine(ReportInputs());
             if (!placeInView) yield break;
             // Wait for real head tracking (the camera rises off the floor), at most two seconds.
             _camera = xrOrigin != null ? xrOrigin.GetComponentInChildren<Camera>(true) : Camera.main;
@@ -65,6 +66,27 @@ namespace Worldsmith.App
             // Recentring moves the tracking origin under the book: put the book back in front of the player.
             SubsystemManager.GetSubsystems(_inputs);
             foreach (var input in _inputs) input.trackingOriginUpdated += OnTrackingOriginUpdated;
+        }
+
+        /// <summary>
+        /// One log line a few seconds after launch saying which inputs are live, so a logcat from a test run
+        /// shows whether hands, controllers and eye tracking came up: adb logcat -s Unity | grep Inputs
+        /// </summary>
+        private System.Collections.IEnumerator ReportInputs()
+        {
+            yield return new WaitForSecondsRealtime(5f);
+            var handsRunning = false;
+#if WS_XR_HANDS
+            var handSubsystems = new System.Collections.Generic.List<UnityEngine.XR.Hands.XRHandSubsystem>();
+            SubsystemManager.GetSubsystems(handSubsystems);
+            foreach (var h in handSubsystems) if (h.running) handsRunning = true;
+#endif
+            var devices = new System.Collections.Generic.List<InputDevice>();
+            InputDevices.GetDevicesWithCharacteristics(InputDeviceCharacteristics.Controller | InputDeviceCharacteristics.TrackedDevice, devices);
+            var controllers = devices.Count;
+            var gaze = App != null && App.gaze != null && App.gaze.UsingEyes ? "eyes" : "head";
+            var tracked = _gestures != null && _gestures.AnyHandsTracked;
+            Debug.Log($"[Worldsmith] Inputs: hand subsystem running={handsRunning}, hands or controllers tracked={tracked}, controllers={controllers}, gaze={gaze}, XR device active={XRSettings.isDeviceActive}.");
         }
 
         private void OnDestroy()
