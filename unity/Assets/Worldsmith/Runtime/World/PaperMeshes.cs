@@ -414,6 +414,123 @@ namespace Worldsmith.World
             }
         }
 
+        private static Mesh _pyramid;
+
+        /// <summary>A four-sided paper pyramid roof, 1 unit across its base (x and z from -0.5 to 0.5), 1 unit tall, resting on y = 0.</summary>
+        public static Mesh PyramidRoof
+        {
+            get
+            {
+                if (_pyramid != null) return _pyramid;
+                _pyramid = Cone(4, 0.7071f, 0f, 1f, 45f);
+                _pyramid.name = "Paper pyramid roof";
+                return _pyramid;
+            }
+        }
+
+        /// <summary>
+        /// A tapered contour sheet: the ring <paramref name="bottom"/> at y0 joined by sloping, flat-shaded walls to the ring
+        /// <paramref name="top"/> at y1, with flat caps fanned from each ring's own centre. Both rings have the same
+        /// number of points, counter-clockwise seen from above, and each must be star-shaped about its centre. Stacked
+        /// with each top a little wider than the next bottom, these make a cone of ragged terraces (a volcano, a
+        /// peak) instead of a stack of upright drums. The caller owns the mesh.
+        /// </summary>
+        public static Mesh Frustum(IList<Vector2> bottom, IList<Vector2> top, float y0, float y1, Vector2 centreBottom, Vector2 centreTop)
+        {
+            var v = new List<Vector3>();
+            var n = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var t = new List<int>();
+            var count = bottom.Count;
+            var cb = new Vector3(centreBottom.x, y0, centreBottom.y);
+            var ct = new Vector3(centreTop.x, y1, centreTop.y);
+            for (var i = 0; i < count; i++)
+            {
+                var j = (i + 1) % count;
+                Vector3 ta = At(top[i], y1), tb = At(top[j], y1), ba = At(bottom[i], y0), bb = At(bottom[j], y0);
+                var mid = (ta + tb + ba + bb) * 0.25f;
+                var outward = new Vector3(mid.x - (cb.x + ct.x) * 0.5f, 0f, mid.z - (cb.z + ct.z) * 0.5f);
+                Quad(v, n, uv, t, ta, tb, bb, ba, outward, 1f);
+                Tri(v, n, uv, t, ct, ta, tb, Vector3.up);
+                Tri(v, n, uv, t, cb, ba, bb, Vector3.down);
+            }
+            return Finish("Paper frustum", v, n, uv, t);
+        }
+
+        /// <summary>
+        /// A crater's lip: a ring of card whose outer wall slopes from <paramref name="outerBottom"/> at y0 up to
+        /// <paramref name="outerTop"/>, a flat-ish top band to <paramref name="innerTop"/>, and an inner wall falling
+        /// back into the crater to <paramref name="innerBottom"/> at y0. <paramref name="lipHeight"/> gives the top's
+        /// height at each point, so the rim can be notched where lava spilled. No floor: the sheet below is the floor.
+        /// </summary>
+        public static Mesh CraterRim(IList<Vector2> outerBottom, IList<Vector2> outerTop, IList<Vector2> innerTop, IList<Vector2> innerBottom,
+                                     IList<float> lipHeight, float y0, Vector2 centre)
+        {
+            var v = new List<Vector3>();
+            var n = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var t = new List<int>();
+            var count = outerBottom.Count;
+            for (var i = 0; i < count; i++)
+            {
+                var j = (i + 1) % count;
+                float hi = lipHeight[i], hj = lipHeight[j];
+                Vector3 ob0 = At(outerBottom[i], y0), ob1 = At(outerBottom[j], y0);
+                Vector3 ot0 = At(outerTop[i], hi), ot1 = At(outerTop[j], hj);
+                Vector3 it0 = At(innerTop[i], hi), it1 = At(innerTop[j], hj);
+                Vector3 ib0 = At(innerBottom[i], y0), ib1 = At(innerBottom[j], y0);
+                var mid = (ot0 + ot1) * 0.5f;
+                var outward = new Vector3(mid.x - centre.x, 0f, mid.z - centre.y);
+                Quad(v, n, uv, t, ot0, ot1, ob1, ob0, outward, 1f);
+                Quad(v, n, uv, t, it0, it1, ot1, ot0, Vector3.up, 1f);
+                Quad(v, n, uv, t, ib0, ib1, it1, it0, -outward, 1f);
+            }
+            return Finish("Paper crater rim", v, n, uv, t);
+        }
+
+        private static Vector3 At(Vector2 p, float y) => new Vector3(p.x, y, p.y);
+
+        /// <summary>A flat-shaded quad, wound so its face points along <paramref name="outward"/>.</summary>
+        private static void Quad(List<Vector3> v, List<Vector3> n, List<Vector2> uv, List<int> t, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 outward, float u)
+        {
+            var normal = Vector3.Cross(b - a, c - a);
+            if (normal.sqrMagnitude < 1e-14f) normal = Vector3.Cross(c - a, d - a);
+            if (normal.sqrMagnitude < 1e-14f) return; // degenerate: nothing to draw
+            // Unity's front faces wind clockwise, for which Cross(b - a, c - a) points at the viewer.
+            var flip = Vector3.Dot(normal, outward) < 0f;
+            normal = (flip ? -normal : normal).normalized;
+            var s = v.Count;
+            v.Add(a); v.Add(b); v.Add(c); v.Add(d);
+            for (var k = 0; k < 4; k++) { n.Add(normal); uv.Add(new Vector2(u, 0f)); }
+            if (!flip) { t.Add(s); t.Add(s + 1); t.Add(s + 2); t.Add(s); t.Add(s + 2); t.Add(s + 3); }
+            else { t.Add(s); t.Add(s + 2); t.Add(s + 1); t.Add(s); t.Add(s + 3); t.Add(s + 2); }
+        }
+
+        /// <summary>A cap triangle (centre first, uv.x 0 there and 1 on the ring), wound to face <paramref name="outward"/>.</summary>
+        private static void Tri(List<Vector3> v, List<Vector3> n, List<Vector2> uv, List<int> t, Vector3 centre, Vector3 b, Vector3 c, Vector3 outward)
+        {
+            var normal = Vector3.Cross(b - centre, c - centre);
+            if (normal.sqrMagnitude < 1e-14f) return;
+            var flip = Vector3.Dot(normal, outward) < 0f;
+            var s = v.Count;
+            v.Add(centre); v.Add(b); v.Add(c);
+            for (var k = 0; k < 3; k++) n.Add(outward.normalized);
+            uv.Add(Vector2.zero); uv.Add(Vector2.right); uv.Add(Vector2.right);
+            if (!flip) { t.Add(s); t.Add(s + 1); t.Add(s + 2); }
+            else { t.Add(s); t.Add(s + 2); t.Add(s + 1); }
+        }
+
+        private static Mesh Finish(string name, List<Vector3> v, List<Vector3> n, List<Vector2> uv, List<int> t)
+        {
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(v);
+            mesh.SetNormals(n);
+            mesh.SetUVs(0, uv);
+            mesh.SetTriangles(t, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         /// <summary>
         /// A prism from a star-shaped ring (XZ) between two heights. Caps fan from the ring's centre, so the
         /// ring may be concave as long as every point can see the centre; side faces are split per edge.
