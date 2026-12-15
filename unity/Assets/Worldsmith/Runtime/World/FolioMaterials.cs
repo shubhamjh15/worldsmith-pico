@@ -107,6 +107,23 @@ namespace Worldsmith.World
             return u;
         }
 
+        private static readonly int RoomLightId = Shader.PropertyToID("_RoomLight");
+        private static MaterialPropertyBlock _roomBlock;
+
+        /// <summary>
+        /// Lights a paper piece as the room, not the island (the shader's _RoomLight): it takes neither the island's
+        /// night blue nor its dusk gold, like the page under it. For paper that carries words over the island, such as
+        /// a villager's speech slip. Keeps whatever else the renderer's property block holds (its tint).
+        /// </summary>
+        public static void LitAsRoom(Renderer r)
+        {
+            if (r == null) return;
+            if (_roomBlock == null) _roomBlock = new MaterialPropertyBlock();
+            r.GetPropertyBlock(_roomBlock);
+            _roomBlock.SetFloat(RoomLightId, 1f);
+            r.SetPropertyBlock(_roomBlock);
+        }
+
         /// <summary>Switches a paper material to its see-through mode (alpha blend, no depth write, Transparent queue).</summary>
         public static void MakeSeeThrough(Material m)
         {

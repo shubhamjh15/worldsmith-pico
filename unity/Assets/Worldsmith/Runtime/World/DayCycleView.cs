@@ -9,7 +9,9 @@ namespace Worldsmith.World
     /// the houses glow through their walls. Only the island's light changes, never the real room: the shader is also
     /// told where the page is, and night darkens and blues only what stands above it (the island on its struts, the
     /// villagers, the rain cloud). The atlas, the cards lying on it and the table under it stay paper in the room,
-    /// a little dimmer and cooler, so the warm windows read against a dark island, not through a blue filter.
+    /// a little dimmer and cooler, so the warm windows read against a dark island, not through a blue filter. The
+    /// sunset's gold is kept off the page the same way (the shader is told how warm the sun is), so dusk shows on the
+    /// island and the book stays near-neutral paper.
     /// </summary>
     public sealed class DayCycleView : MonoBehaviour
     {
@@ -27,6 +29,7 @@ namespace Worldsmith.World
 
         private static readonly int NightId = Shader.PropertyToID("_WorldsmithNight");
         private static readonly int NightPlaneId = Shader.PropertyToID("_WorldsmithNightPlane");
+        private static readonly int DuskId = Shader.PropertyToID("_WorldsmithDusk");
         private static readonly Color Midday = new Color(1f, 0.98f, 0.94f);
         private static readonly Color Golden = new Color(1f, 0.70f, 0.42f);
         // Moonlight is a deep ink-blue, not grey, so lit windows read warm against it.
@@ -48,6 +51,7 @@ namespace Worldsmith.World
             var d = Daylight.At(Hour);
 
             Shader.SetGlobalFloat(NightId, d.Night);
+            Shader.SetGlobalFloat(DuskId, d.Warmth);
             Shader.SetGlobalVector(NightPlaneId, PagePlane());
             if (weather != null)
             {
@@ -84,6 +88,7 @@ namespace Worldsmith.World
         private void OnDisable()
         {
             Shader.SetGlobalFloat(NightId, 0f);
+            Shader.SetGlobalFloat(DuskId, 0f);
             Shader.SetGlobalVector(NightPlaneId, Vector4.zero);
         }
     }
