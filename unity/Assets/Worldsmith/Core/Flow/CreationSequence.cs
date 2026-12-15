@@ -26,9 +26,14 @@ namespace Worldsmith.Core.Flow
     {
         /// <summary>Total letters are squeezed into this window so long seeds don't drag.</summary>
         public const float MaxWritingSeconds = 2.4f;
-        public const float InkBleedSeconds = 1.6f;
-        /// <summary>Rock, grass, paths: each layer starts this long after the previous one.</summary>
-        public const float LayerStagger = 0.22f;
+        public const float InkBleedSeconds = 2.2f;
+        /// <summary>
+        /// The ink starts to bleed while the sentence is still being written, this far through the writing, so the
+        /// eye follows the words straight into the ink.
+        /// </summary>
+        public const float InkBleedLead = 0.4f;
+        /// <summary>Rock, grass, paths: each layer starts this long after the previous one, so each fold reads on its own.</summary>
+        public const float LayerStagger = 0.3f;
         public const float LayerDuration = 0.7f;
         public const int LayerCount = 3;
         public const float BuildingDuration = 0.5f;
@@ -39,6 +44,8 @@ namespace Worldsmith.Core.Flow
 
         public float LetterStagger { get; }
         public float WritingEnd { get; }
+        /// <summary>When the ink starts to spread: InkBleedLead of the way through the writing.</summary>
+        public float InkBleedStart { get; }
         public float InkBleedEnd { get; }
         public float FoldUpEnd { get; }
         public float BuildingsEnd { get; }
@@ -60,7 +67,8 @@ namespace Worldsmith.Core.Flow
             _letters = string.IsNullOrEmpty(seed) ? 0 : seed.Trim().Length;
             LetterStagger = _letters == 0 ? 0f : Math.Min(Motion.LetterStagger, MaxWritingSeconds / _letters);
             WritingEnd = LetterStagger * _letters;
-            InkBleedEnd = WritingEnd + InkBleedSeconds;
+            InkBleedStart = WritingEnd * InkBleedLead;
+            InkBleedEnd = InkBleedStart + InkBleedSeconds;
             FoldUpEnd = InkBleedEnd + LayerStagger * (LayerCount - 1) + LayerDuration;
 
             var centre = (WorldLimits.Grid - 1) / 2f;
@@ -78,7 +86,8 @@ namespace Worldsmith.Core.Flow
                 _buildingIndex[s.id] = _buildingOrder.Count;
                 _buildingOrder.Add(s.id);
             }
-            var buildingsStart = FoldUpEnd - LayerDuration * 0.5f; // first house overlaps the last layer settling
+            // The first house pops while the last sheet is still settling after its fold, never through a sheet in mid-air.
+            var buildingsStart = FoldUpEnd - LayerDuration * 0.25f;
             BuildingsEnd = _buildingOrder.Count == 0
                 ? FoldUpEnd
                 : Math.Max(FoldUpEnd, buildingsStart + Motion.StaggerDelay(_buildingOrder.Count - 1, Motion.BuildingStagger) + BuildingDuration);
@@ -110,15 +119,20 @@ namespace Worldsmith.Core.Flow
         }
 
         /// <summary>0..1 spread of the ink across the right page, eased.</summary>
-        public float InkBleed(float t) => CubicBezier.EaseOut.Evaluate(Clamp01((t - WritingEnd) / InkBleedSeconds));
+        public float InkBleed(float t) => CubicBezier.EaseOut.Evaluate(Clamp01((t - InkBleedStart) / InkBleedSeconds));
 
-        /// <summary>0..1 fold progress of layer 0 (rock), 1 (grass) or 2 (paths).</summary>
-        public float Layer(int layer, float t)
+        /// <summary>When layer 0 (rock), 1 (grass) or 2 (paths) starts to fold up.</summary>
+        public float LayerStart(int layer)
         {
             if (layer < 0 || layer >= LayerCount) throw new ArgumentOutOfRangeException(nameof(layer));
-            var start = InkBleedEnd + LayerStagger * layer;
-            return CubicBezier.EaseOut.Evaluate(Clamp01((t - start) / LayerDuration));
+            return InkBleedEnd + LayerStagger * layer;
         }
+
+        /// <summary>0..1 linear fold progress of a layer, for views that shape the motion themselves (a hinge that flops down).</summary>
+        public float LayerLinear(int layer, float t) => Clamp01((t - LayerStart(layer)) / LayerDuration);
+
+        /// <summary>0..1 fold progress of layer 0 (rock), 1 (grass) or 2 (paths), eased.</summary>
+        public float Layer(int layer, float t) => CubicBezier.EaseOut.Evaluate(LayerLinear(layer, t));
 
         /// <summary>When the given structure starts to unfold, or null if it isn't in the world.</summary>
         public float? BuildingStart(string structureId)
@@ -163,7 +177,7 @@ namespace Worldsmith.Core.Flow
         {
             var list = new List<CreationCue>();
             if (_letters > 0) list.Add(new CreationCue { Kind = CueKind.Write, Time = 0f });
-            list.Add(new CreationCue { Kind = CueKind.Bleed, Time = WritingEnd });
+            list.Add(new CreationCue { Kind = CueKind.Bleed, Time = InkBleedStart });
             for (int i = 0; i < LayerCount; i++)
                 list.Add(new CreationCue { Kind = CueKind.Fold, Time = InkBleedEnd + LayerStagger * i, Index = i });
             for (int i = 0; i < _buildingOrder.Count; i++)
