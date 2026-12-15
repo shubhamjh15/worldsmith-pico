@@ -12,7 +12,9 @@ using Worldsmith.App;
 /// PICOXR template rig. Run once with:
 ///   Unity -batchmode -quit -projectPath unity -executeMethod WorldsmithSceneBuilder.Build
 /// Follows the PICO SDK "Video Seethrough" building block: transparent camera clear, videoSeeThrough on,
-/// HDR off, PXR_CameraEffectBlock on the XR Origin. Hands only (no controller prefabs in the rig).
+/// HDR off, PXR_CameraEffectBlock on the XR Origin. Hand tracking with controllers allowed too
+/// ("Controllers and Hands"): hands lead, and ControllerHandSource reads the controllers through Unity XR
+/// input when the player picks them up, so there are no controller prefabs in the rig.
 /// </summary>
 public static class WorldsmithSceneBuilder
 {
@@ -88,8 +90,10 @@ public static class WorldsmithSceneBuilder
         settingType.GetField("videoSeeThrough").SetValue(cfg, true);
         settingType.GetField("handTracking").SetValue(cfg, true);
         settingType.GetField("sceneCapture")?.SetValue(cfg, true); // read the captured room so the village can grow into it
+        // "HandsOnly" would drop the controller flag from the manifest and let PICO OS set the controllers
+        // aside; the controllers are the documented fallback when hand tracking struggles, so keep both.
         var support = settingType.GetField("handTrackingSupportType");
-        support.SetValue(cfg, Enum.Parse(support.FieldType, "HandsOnly"));
+        support.SetValue(cfg, Enum.Parse(support.FieldType, "ControllersAndHands"));
         EditorUtility.SetDirty(cfg);
         settingType.GetMethod("SaveAssets")?.Invoke(null, null);
     }
