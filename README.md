@@ -129,4 +129,5 @@ Claude Code with the PICO CLI and its MCP knowledge servers for development; Cla
 inside the app when the relay is deployed. See [docs/AI_WORKFLOW.md](docs/AI_WORKFLOW.md).
 
 ## License
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Bundled third-party files keep their own licences: the fonts' OFL texts sit next to
+them, and the `PXR_*` settings and prefabs in `unity/Assets/Resources` come from the PICO Unity SDK.
