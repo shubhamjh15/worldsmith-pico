@@ -45,6 +45,7 @@ namespace Worldsmith.Tests
         private int _frame;
         private Transform _anchor;
         private WorldsmithApp _app;
+        private DayCycleView _day;
         private Camera _viewer;        // stands in for the player's head: Camera.main for gaze, cards and labels
         private Transform _lookAt;     // what the viewer looks at; null looks up into empty air
 
@@ -80,6 +81,15 @@ namespace Worldsmith.Tests
             // Frames take far longer than real time on a software renderer, and the creation watchdog counts
             // real time: give it room, or it calls a healthy creation stuck and closes the world mid-shot.
             app.creationWatchdogSeconds = 3600f;
+
+            // The day clock. At the app's pace (half an hour a second) the village reaches dusk before the
+            // rain shot, so the light is held at late morning for every shot but the night one, and the
+            // village's own clock is slowed so the villagers stay up and at work until then (it still runs,
+            // so they keep walking). The night shot lets the light go dark; day 2 is held at morning again.
+            _day = UnityEngine.Object.FindAnyObjectByType<DayCycleView>();
+            if (_day == null) Debug.LogWarning("[DemoCapture] No DayCycleView: the light follows the village clock.");
+            HoldDaylight();
+            app.director.hoursPerSecond = FilmHoursPerSecond;
 
             // The headset camera would render passthrough; switch it off and film with our own.
             foreach (var c in UnityEngine.Object.FindObjectsByType<Camera>()) c.enabled = false;
@@ -218,17 +228,21 @@ namespace Worldsmith.Tests
             rainGhost.Show(GhostGesture.Stretch, island.transform.position);
             yield return Shot(1.6f, t => Orbit(28f, 0.58f, 0.26f, 0.05f));
             rainGhost.Hide();
+            // The village goes to 20:00 (still up, lanterns lit) and the light runs from late afternoon into
+            // night over the first half of the shot, then follows the village clock.
             if (director.Simulation != null)
+                director.FastForward(Mathf.Repeat(NightHour - director.Simulation.Hour, 24f));
+            yield return Shot(5f, t =>
             {
-                var hours = Mathf.Repeat(21f - director.Simulation.Hour, 24f);
-                director.FastForward(hours);
-            }
-            yield return Shot(5f, t => Orbit(28f - 30f * Ease(t), 0.58f, 0.26f + 0.06f * t, 0.05f), at: 3f, still: "10-night-lanterns", mark: "night");
+                if (_day != null) _day.HourOverride = t < 0.5f ? Mathf.Lerp(16.5f, NightHour, Ease(t / 0.5f)) : (float?)null;
+                Orbit(28f - 30f * Ease(t), 0.58f, 0.26f + 0.06f * t, 0.05f);
+            }, at: 3f, still: "10-night-lanterns", mark: "night");
 
             // 10. Day 2: the village leaves the book. A paper bridge grows to a plateau beside it (with no room
             //     scan the room is the paper fallback), then on day 3 the outpost unfolds with its pennant.
             if (director.Simulation != null)
                 director.FastForward(Mathf.Repeat(8f - director.Simulation.Hour, 24f) + 0.25f);
+            HoldDaylight();
             yield return Shot(7f, t => Wide(-10f + 20f * t, 0.12f), at: 5.5f, still: "11-bridge", mark: "bridge");
             LogExpansion("bridge");
             director.FastForward(24f);
@@ -610,6 +624,15 @@ namespace Worldsmith.Tests
             foreach (var t in UnityEngine.Object.FindObjectsByType<HandTargetable>())
                 if (t != null && t.kind == TargetKind.Book && t.id == id) return t;
             return null;
+        }
+
+        private const float FilmHoursPerSecond = 0.25f; // 8:00 to about 18:00 across the day shots
+        private const float HeldHour = 11f, NightHour = 20f;
+
+        /// <summary>Holds the island's light at late morning, whatever the village clock says.</summary>
+        private void HoldDaylight()
+        {
+            if (_day != null) _day.HourOverride = HeldHour;
         }
 
         private static float Ease(float t) => t * t * (3f - 2f * t);

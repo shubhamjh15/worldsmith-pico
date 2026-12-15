@@ -16,6 +16,12 @@ namespace Worldsmith.World
         [Tooltip("Sun strength at noon.")]
         public float noonIntensity = 1.1f;
 
+        /// <summary>
+        /// When set, the light shows this hour instead of the village clock, which keeps running underneath.
+        /// Null (the default) follows the clock. The filmed demo uses it to keep its day shots in daylight.
+        /// </summary>
+        public float? HourOverride { get; set; }
+
         private static readonly int NightId = Shader.PropertyToID("_WorldsmithNight");
         private static readonly Color Midday = new Color(1f, 0.98f, 0.94f);
         private static readonly Color Golden = new Color(1f, 0.70f, 0.42f);
@@ -25,7 +31,7 @@ namespace Worldsmith.World
         private void Update()
         {
             // Before a world exists (the open book), keep a soft afternoon light.
-            var hour = director != null && director.Simulation != null ? director.Simulation.Hour : 15f;
+            var hour = HourOverride ?? (director != null && director.Simulation != null ? director.Simulation.Hour : 15f);
             var d = Daylight.At(hour);
 
             Shader.SetGlobalFloat(NightId, d.Night);
