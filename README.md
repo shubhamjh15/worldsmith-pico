@@ -8,6 +8,17 @@
 
 **A living world that grows in your hands.**
 
+| | |
+| --- | --- |
+| ![The paper island risen from the atlas page, with houses, trees and a volcano](docs/media/still-03-island-risen.jpg) | ![A gaze ring under the villager the viewer is looking at](docs/media/still-05-gaze.jpg) |
+| The island has folded up out of the page. | A ring marks the villager you are looking at. |
+| ![A villager answers a whisper with a speech slip: "Thanks. I suppose I needed that."](docs/media/still-07-whisper-reply.jpg) | ![The island at night, its windows lit from inside the paper](docs/media/still-10-night-lanterns.jpg) |
+| A villager answers a whisper. | Night: windows glow through the paper. |
+
+*In-engine render, not a headset capture: stills from the CI PlayMode capture of the real Unity scene, with a plain
+table in place of passthrough. They come from the Dec 15 film, so they still show known glitches (villagers clipping into houses, and the
+light turning to dusk too early in the whisper reply).*
+
 Worldsmith is a mixed reality app for PICO. An old atlas lies open on your real table. Write one sentence on its
 blank page, or pinch a seed card such as "A fishing village built on the slopes of a sleeping volcano", and the ink
 bleeds into a coastline, a paper island folds up and lifts off the page on paper struts, houses unfold one by one and
