@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
+using Worldsmith.App;
 using Worldsmith.Core.Room;
 #if WS_PICO_XR && UNITY_ANDROID && !UNITY_EDITOR
 using ByteDance.PICO.XR;
@@ -14,7 +15,8 @@ namespace Worldsmith.World
     /// reads the room the player captured in PICO room setup, using the same calls as the SDK's own
     /// PXR_SceneCaptureManager: start the SceneCapture provider, query scene anchors, then turn each
     /// table, sofa or chair Box3D into a walkable top surface. It never launches room capture itself,
-    /// so a demo is never interrupted; with no scan it uses RoomMap.VirtualFallback around the book.
+    /// so a demo is never interrupted; with no scan, or without the spatial-data permission, it uses
+    /// RoomMap.VirtualFallback around the book.
     /// </summary>
     public sealed class RoomSense : MonoBehaviour
     {
@@ -22,8 +24,10 @@ namespace Worldsmith.World
         public Transform roomSpace;
         [Tooltip("Tracking space the anchors are reported in: the XR Origin's Camera Offset.")]
         public Transform trackingSpace;
-        [Tooltip("Seconds to wait for scene data before using the fallback.")]
+        [Tooltip("Seconds to wait for scene data before using the fallback, counted once the spatial-data permission is settled.")]
         public float timeoutSeconds = 4f;
+        [Tooltip("Seconds to wait for the player to answer the spatial-data permission dialog.")]
+        public float permissionWaitSeconds = 60f;
 
         /// <summary>Raised once, with a real room or the fallback.</summary>
         public event Action<RoomMap> Ready;
@@ -76,6 +80,7 @@ namespace Worldsmith.World
         private void Finish(RoomMap map, string why)
         {
             StopProvider(); // every path that reads the room ends here, with or without a scan
+            if (this == null) return; // destroyed while the room was being read: nobody is listening
             if (Map != null) return;
             Map = map;
             Debug.Log($"[Worldsmith] Room: {(map.IsRealRoom ? "real room" : "fallback")} with {map.Surfaces.Count} surfaces ({why}).");
@@ -88,16 +93,40 @@ namespace Worldsmith.World
             var fallback = RoomMap.VirtualFallback(bookTop);
             try
             {
+                // Scene anchors need PICO's spatial-data permission. The SDK would ask from inside
+                // StartSenseDataProvider, but then the dialog eats the timeout below; ask first and wait for
+                // the answer (normally already given at launch, see HeadsetPermissions).
+                if (!HeadsetPermissions.IsGranted(HeadsetPermissions.SpatialData))
+                {
+                    if (HeadsetPermissions.SpatialDataAnswer != HeadsetPermissions.Answer.Waiting)
+                        HeadsetPermissions.Request(HeadsetPermissions.SpatialData);
+                    for (var waited = 0f; HeadsetPermissions.SpatialDataAnswer == HeadsetPermissions.Answer.Waiting && waited < permissionWaitSeconds; waited += 0.25f)
+                    {
+                        await Task.Delay(250);
+                        if (this == null) return;
+                    }
+                    if (!HeadsetPermissions.IsGranted(HeadsetPermissions.SpatialData))
+                    {
+                        Finish(fallback, $"spatial data permission {HeadsetPermissions.SpatialDataAnswer.ToString().ToLowerInvariant()}");
+                        return;
+                    }
+                }
+                Debug.Log("[Worldsmith] Room: spatial data permission granted, reading the scan.");
+
                 var timeout = Task.Delay(TimeSpan.FromSeconds(timeoutSeconds));
                 var start = PXR_MixedReality.StartSenseDataProvider(PxrSenseDataProviderType.SceneCapture);
                 _providerRunning = true;
-                if (await Task.WhenAny(start, timeout) != start || start.Result != PxrResult.SUCCESS)
+                var startedFirst = await Task.WhenAny(start, timeout) == start;
+                if (this == null) return; // destroyed meanwhile; OnDisable already stopped the provider
+                if (!startedFirst || start.Result != PxrResult.SUCCESS)
                 {
-                    Finish(fallback, "scene provider did not start");
+                    Finish(fallback, startedFirst ? $"scene provider did not start ({start.Result})" : "scene provider did not start in time");
                     return;
                 }
                 var query = PXR_MixedReality.QuerySceneAnchorAsync(default(System.Threading.CancellationToken));
-                if (await Task.WhenAny(query, timeout) != query || query.Result.result != PxrResult.SUCCESS || query.Result.anchorDictionary.Count == 0)
+                var queriedFirst = await Task.WhenAny(query, timeout) == query;
+                if (this == null) return;
+                if (!queriedFirst || query.Result.result != PxrResult.SUCCESS || query.Result.anchorDictionary.Count == 0)
                 {
                     Finish(fallback, "no captured room");
                     return;

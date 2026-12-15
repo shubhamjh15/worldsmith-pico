@@ -67,6 +67,8 @@ namespace Worldsmith.App
         {
             // PICO's flow: turn see-through on in Start (the XR session is up by now) and again on every resume.
             HeadsetSetup.EnsurePassthrough("launch");
+            // Spatial data (the room scan) and eye tracking: asked now, on the blank page, not mid-creation.
+            HeadsetPermissions.RequestAtLaunch();
             // The bootstrap wires these three; without them nothing can happen, so say exactly which is
             // missing once instead of throwing on every frame.
             if (director == null || book == null || gestures == null)
