@@ -151,6 +151,9 @@ namespace Worldsmith.Tests
                 //    Four seconds of looking is a stare, which the village writes down. Filmed close and low,
                 //    from a side with nothing in front of them, and held until they speak.
                 _lookAt = hero.transform;
+                // The coach's ghost eye shows the gesture over the villager for the first moments, then fades.
+                var ghost = GhostHand.Ensure();
+                ghost.Show(GhostGesture.Look, hero.transform, hero.HeadTop - hero.transform.position);
                 // Until the villager notices and stops, they may walk on; every few frames the camera checks it
                 // still sees them and, if a house has come between, eases round to the nearest clear side.
                 var aimYaw = heroYaw;
@@ -158,6 +161,7 @@ namespace Worldsmith.Tests
                 var turns = 0;
                 yield return Shot(6.5f, t =>
                 {
+                    if (t > 0.3f) ghost.Hide();
                     var head = Head(hero.transform);
                     var dist = GazeDistance + 0.03f * (1f - t);
                     if (gazeFrame++ % 6 == 0)
@@ -168,19 +172,24 @@ namespace Worldsmith.Tests
                             && ClearYaw(hero.transform, dist, GazeHeight, out var y)) { aimYaw = y; turns++; }
                     }
                     heroYaw = Mathf.LerpAngle(heroYaw, aimYaw, 0.12f);
-                    OrbitAt(head, heroYaw - 6f + 12f * t, dist, GazeHeight);
+                    OrbitAt(Framed(hero, head), heroYaw - 6f + 12f * t, dist, GazeHeight);
                 }, at: 6f, still: "05-gaze", mark: "gaze");
                 Debug.Log($"[DemoCapture] Gaze shot turned to a clear side {turns} times; {hero.name} watched: {hero.IsWatched}.");
                 DropSightColliders();
 
                 // 6. A whisper: a pinch on the villager brings three cards; a pinch on one, and they act on it.
+                //    The ghost hand reaches in and pinches first, showing the gesture.
+                ghost.Show(GhostGesture.Pinch, hero.transform, hero.transform.up * 0.02f);
+                yield return Shot(0.9f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, heroYaw + 2f * t, 0.42f, 0.16f));
+                ghost.Hide();
                 Tap(hero.transform);
                 yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, heroYaw + 2f + 4f * t, 0.42f, 0.16f), at: 2f, still: "06-whisper-cards", mark: "whisper");
                 var card = LowestWhisperCard(island.transform);
                 if (card != null) Tap(card.transform);
                 else Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
                 _lookAt = null; // look away, so the villager goes back to work
-                yield return Shot(5f, t => OrbitAt(Head(hero.transform), 6f + 18f * t, 0.34f, 0.17f), at: 2.5f, still: "07-whisper-reply", mark: "reply");
+                _framed = Head(hero.transform);
+                yield return Shot(5f, t => OrbitAt(Framed(hero, Head(hero.transform)), 6f + 18f * t, 0.34f, 0.17f), at: 2.5f, still: "07-whisper-reply", mark: "reply");
             }
 
             // 7. Rain over a named building, as a palm held over it brings it; then the sun once the weather
@@ -190,9 +199,13 @@ namespace Worldsmith.Tests
             var place = farm != null ? island.FindStructure(farm.id) : null;
             var palmAt = place != null ? place.position : island.transform.position;
             if (director.Simulation?.Drought != null) Debug.Log("[DemoCapture] The rain falls into a drought.");
+            // The ghost hand lays a flat palm over the spot first, as the coach would show it.
+            var rainGhost = GhostHand.Ensure();
+            rainGhost.Show(GhostGesture.PalmDown, palmAt);
+            yield return Shot(1.2f, t => Orbit(64f, 0.6f, 0.3f, 0.05f));
             Palm(palmAt, palmUp: false);
             var rainedAt = Time.time;
-            yield return Shot(5f, t => Orbit(64f - 12f * t, 0.6f, 0.3f, 0.05f), at: 2f, still: "08-rain", mark: "rain");
+            yield return Shot(5f, t => { if (t > 0.15f) rainGhost.Hide(); Orbit(64f - 12f * t, 0.6f, 0.3f, 0.05f); }, at: 2f, still: "08-rain", mark: "rain");
 
             // 8. Close in on the villagers, low, at their eye level, while the rain passes.
             yield return Shot(4f, t => Orbit(2f - 14f * t, 0.42f, 0.14f, 0.03f), at: 2f, still: "09-villagers-close", mark: "close");
@@ -202,6 +215,10 @@ namespace Worldsmith.Tests
             yield return Shot(3f, t => Orbit(40f - 12f * t, 0.6f - 0.04f * t, 0.3f, 0.05f), mark: "sun");
 
             // 9. Time runs forward to night: lanterns and windows light up from inside the paper.
+            //    Two ghost hands pinch and pull apart over the island first: the gesture that moves time.
+            rainGhost.Show(GhostGesture.Stretch, island.transform.position);
+            yield return Shot(1.6f, t => Orbit(28f, 0.58f, 0.26f, 0.05f));
+            rainGhost.Hide();
             if (director.Simulation != null)
             {
                 var hours = Mathf.Repeat(21f - director.Simulation.Hour, 24f);
@@ -358,6 +375,20 @@ namespace Worldsmith.Tests
         }
 
         private const float GazeDistance = 0.13f, GazeHeight = 0.05f;
+
+        private Vector3 _framed;
+
+        /// <summary>
+        /// Where to aim at a villager so their words stay in frame: the head, eased toward the middle of
+        /// head and speech slip while they speak (the slip hangs above and beside the head).
+        /// </summary>
+        private Vector3 Framed(VillagerView v, Vector3 head)
+        {
+            var goal = v != null && v.Speaking ? Vector3.Lerp(head, v.SpeechCentre, 0.5f) : head;
+            if ((_framed - head).sqrMagnitude > 0.01f) _framed = head; // a new subject: start on them
+            _framed = Vector3.Lerp(_framed, goal, 0.08f);
+            return _framed;
+        }
 
         /// <summary>
         /// A yaw, as near the player's side as it can be, from which nothing but bare ground stands between

@@ -32,6 +32,8 @@ namespace Worldsmith.Input
         public float gazeAssistDegrees = 6f;
 
         public event Action<PlayerIntent> Intent;
+        /// <summary>The pointer came to rest on something that answers to it (not the bare ground): play a hover sound here.</summary>
+        public event Action<HandTargetable> HoverEntered;
         public GestureRouter Router { get; } = new GestureRouter();
 
         /// <summary>True while real hands or controllers are tracked (the editor mouse does not count).</summary>
@@ -84,6 +86,7 @@ namespace Worldsmith.Input
         private HandTargetable _hoverCollidersTarget;
         private Transform _swipeReference;
         private PointerReticle _reticle;
+        private ControllerHandSource _controller;
         private static int _syncedFrame = -1;
 
         /// <summary>
@@ -114,6 +117,7 @@ namespace Worldsmith.Input
                 if (!_sources.Contains(controller)) Add(controller);
             }
             if (controller != null) controller.HandsTracking = HandsTracked;
+            _controller = controller;
             if (gaze == null) gaze = GetComponent<GazeInput>();
             if (_swipeReference != null) SwipeReference = _swipeReference;
         }
@@ -173,6 +177,8 @@ namespace Worldsmith.Input
             }
             // Feedback first: the card may be dismissed by whatever the intent does next.
             if (pressed != null && IsPress(intent.Kind)) pressed.Pressed();
+            if (intent.Kind != IntentKind.TimeScrub) Haptic(0.3f, 0.03f); // the controller confirms: it took
+
             Intent?.Invoke(intent);
         }
 
@@ -290,6 +296,20 @@ namespace Worldsmith.Input
             if (_hovered != null) _hovered.SetHovered(false);
             _hovered = next;
             if (_hovered != null) _hovered.SetHovered(true);
+            if (_hovered != null && _hovered.ShowsHover)
+            {
+                Haptic(0.05f, 0.01f); // the faintest tick as the pointer arrives
+                HoverEntered?.Invoke(_hovered);
+            }
+        }
+
+        /// <summary>
+        /// A short buzz in the controller in use, when the player is on controllers (hands feel nothing, and
+        /// the editor mouse has nothing to buzz). Amplitude 0..1, duration in seconds.
+        /// </summary>
+        public void Haptic(float amplitude, float seconds)
+        {
+            if (_controller != null && UsingControllers) _controller.Pulse(amplitude, seconds);
         }
 
         /// <summary>Tracked hands first, then controllers, then the editor mouse.</summary>

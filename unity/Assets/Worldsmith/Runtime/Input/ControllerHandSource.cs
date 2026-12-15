@@ -45,6 +45,7 @@ namespace Worldsmith.Input
             public bool HoldSent;
             public float GripFor;
             public bool GripSent;
+            public bool? CanBuzz; // asked once per device
             public Pad(InputDeviceCharacteristics side) { Side = side; }
         }
 
@@ -53,6 +54,32 @@ namespace Worldsmith.Input
         private readonly List<InputDevice> _found = new List<InputDevice>();
         private float _nextScan;
         private float _stretchBase = -1f;
+        private Pad _lastUsed;
+
+        /// <summary>
+        /// A short buzz in the controller the player last used (or the pointing one), if it can buzz.
+        /// Silent while hands are tracked. Amplitude 0..1, duration in seconds.
+        /// </summary>
+        public void Pulse(float amplitude, float seconds)
+        {
+            var pad = _lastUsed != null && _lastUsed.Live ? _lastUsed : _right.Live ? _right : _left;
+            Buzz(pad, amplitude, seconds);
+        }
+
+        /// <summary>The same buzz in both controllers, for gestures made with both (a time stretch).</summary>
+        public void PulseBoth(float amplitude, float seconds)
+        {
+            Buzz(_left, amplitude, seconds);
+            Buzz(_right, amplitude, seconds);
+        }
+
+        private static void Buzz(Pad pad, float amplitude, float seconds)
+        {
+            if (pad == null || !pad.Live || !pad.Device.isValid) return;
+            if (!pad.CanBuzz.HasValue)
+                pad.CanBuzz = pad.Device.TryGetHapticCapabilities(out HapticCapabilities caps) && caps.supportsImpulse;
+            if (pad.CanBuzz.Value) pad.Device.SendHapticImpulse(0u, Mathf.Clamp01(amplitude), Mathf.Max(0.005f, seconds));
+        }
 
         private void Update()
         {
@@ -91,7 +118,7 @@ namespace Worldsmith.Input
             if (pad.Device.isValid) return;
             _found.Clear();
             InputDevices.GetDevicesWithCharacteristics(InputDeviceCharacteristics.Controller | pad.Side, _found);
-            if (_found.Count > 0) pad.Device = _found[0];
+            if (_found.Count > 0) { pad.Device = _found[0]; pad.CanBuzz = null; }
         }
 
         private void Read(Pad pad, Transform space)
@@ -131,10 +158,18 @@ namespace Worldsmith.Input
             if (!p.Live) { p.GripFor = 0f; p.GripSent = false; return; }
 
             // Trigger: a pinch. The tap acts on what was pointed at when the trigger went down.
-            if (p.Trigger && !p.WasTrigger) { p.PressedAt = Time.time; p.PressRay = p.Ray; p.HoldSent = both; }
+            if (p.Trigger && !p.WasTrigger)
+            {
+                p.PressedAt = Time.time;
+                p.PressRay = p.Ray;
+                p.HoldSent = both;
+                _lastUsed = p;
+                Buzz(p, 0.12f, 0.015f); // the trigger's own small click, like fingertips meeting
+            }
             if (p.Trigger && !p.HoldSent && !both && Time.time - p.PressedAt >= GestureRouter.HoldSeconds)
             {
                 p.HoldSent = true;
+                _lastUsed = p;
                 // How far the pointed spot wandered half a metre out, comparable to a fingertip's drift.
                 var moved = Vector3.Distance(p.PressRay.GetPoint(0.5f), p.Ray.GetPoint(0.5f));
                 Raise(Gesture.PinchHold, p.PressRay, Time.time - p.PressedAt, false, moved);
@@ -149,12 +184,14 @@ namespace Worldsmith.Input
                 if (!p.GripSent && p.GripFor >= GestureRouter.PalmSeconds)
                 {
                     p.GripSent = true;
+                    _lastUsed = p;
                     Raise(Gesture.PalmOver, p.Ray, p.GripFor, p.Primary, 0f);
                 }
             }
             else { p.GripFor = 0f; p.GripSent = false; }
 
             // B/Y: turn the page the controller points at.
+            if (p.Secondary && !p.WasSecondary && !p.Trigger) _lastUsed = p;
             if (p.Secondary && !p.WasSecondary && !p.Trigger) Raise(Gesture.PageSwipe, p.Ray, 0f, false, 0f);
         }
 
@@ -171,6 +208,7 @@ namespace Worldsmith.Input
             if (Mathf.Abs(delta) >= 0.03f)
             {
                 _stretchBase = d;
+                PulseBoth(0.1f, 0.012f); // a notch for each step of time, felt in both hands
                 var mid = (_left.Position + _right.Position) * 0.5f;
                 Raise(Gesture.TwoHandStretch, new Ray(mid, Vector3.down), delta, false, 0f);
             }

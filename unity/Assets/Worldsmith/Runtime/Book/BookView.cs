@@ -29,6 +29,8 @@ namespace Worldsmith.Book
         public const string NewPageId = "new-page";
         /// <summary>HandTargetable id of the "Chronicle" ribbon bookmark (kind Book): a pinch opens or closes the chronicle.</summary>
         public const string ChronicleId = "chronicle";
+        /// <summary>HandTargetable id of the "Comfort" ribbon bookmark (kind Book): a pinch turns the comfort setting on or off.</summary>
+        public const string ComfortId = "comfort";
         /// <summary>HandTargetable id of the pages and the cover (kind Book).</summary>
         public const string AtlasId = "atlas";
         /// <summary>How long a chronicle page takes to turn, in seconds.</summary>
@@ -94,6 +96,7 @@ namespace Worldsmith.Book
         private int _turnTo;
         private Transform _cover;
         private Transform _feather;
+        private TextMeshPro _comfortLabel, _newPageLabel, _chronicleLabel;
         private Quaternion _featherRest;
         private float _open;          // 0 closed, 1 open
         private float _openTarget;
@@ -142,8 +145,13 @@ namespace Worldsmith.Book
             BookTarget(_cover.gameObject, AtlasId, "the atlas");
 
             BuildQuill(spine);
-            BuildBookmark(spine, -pageWidth * 0.9f, NewPageId, "a new page", "New page", Color.Lerp(FolioPalette.Accent, FolioPalette.Ink, 0.3f), -6f);
-            BuildBookmark(spine, -pageWidth * 0.6f, ChronicleId, "the chronicle", "Chronicle", Color.Lerp(FolioPalette.Ok, FolioPalette.Ink, 0.35f), 5f);
+            // Ribbons differ by colour (colour-blind-safe: brick, blue, ochre) and by the cut of the tail
+            // (square, forked, pointed), so they never depend on telling red from green.
+            _newPageLabel = BuildBookmark(spine, -pageWidth * 0.9f, NewPageId, "a new page", "New page", FolioPalette.RibbonNewPage, -6f, RibbonEnd.Square);
+            _chronicleLabel = BuildBookmark(spine, -pageWidth * 0.6f, ChronicleId, "the chronicle", "Chronicle", FolioPalette.RibbonChronicle, 5f, RibbonEnd.Fork);
+            _comfortLabel = BuildBookmark(spine, pageWidth * 0.85f, ComfortId, "the comfort ribbon", ComfortTag(Comfort.Enabled),
+                                          FolioPalette.RibbonComfort, 4f, RibbonEnd.Point);
+            Comfort.Changed += OnComfortChanged;
             BuildContactShadow(spine);
             BuildLeaf(spine);
 
@@ -306,7 +314,10 @@ namespace Worldsmith.Book
         /// with a small paper tag that names it ("New page", "Chronicle"). Each is a Book target outside the
         /// island, so the book's gestures stay reachable while a world covers the right page.
         /// </summary>
-        private void BuildBookmark(Transform spine, float x, string id, string displayName, string tag, Color ribbon, float yawDegrees)
+        private enum RibbonEnd { Square, Fork, Point }
+
+        private TextMeshPro BuildBookmark(Transform spine, float x, string id, string displayName, string tag, Color ribbon, float yawDegrees,
+                                          RibbonEnd end)
         {
             var root = new GameObject("Bookmark " + tag).transform;
             root.SetParent(spine, false);
@@ -331,6 +342,45 @@ namespace Worldsmith.Book
             label.fontStyle = FontStyles.Italic;
             label.textWrappingMode = TextWrappingModes.NoWrap;
             label.text = tag;
+
+            // The tail shows past the tag: cut square, forked like a swallow's tail, or to a point.
+            var tail = new Vector3(0f, 0.0006f, -0.093f);
+            switch (end)
+            {
+                case RibbonEnd.Square:
+                    Piece("Ribbon tail", root, PaperMeshes.Box, tail, Quaternion.identity, new Vector3(0.016f, 0.0012f, 0.016f), ribbon, shadows: false);
+                    break;
+                case RibbonEnd.Fork:
+                    Piece("Ribbon tail L", root, PaperMeshes.Box, tail + new Vector3(-0.004f, 0f, -0.002f), Quaternion.Euler(0f, -22f, 0f),
+                          new Vector3(0.0065f, 0.0012f, 0.02f), ribbon, shadows: false);
+                    Piece("Ribbon tail R", root, PaperMeshes.Box, tail + new Vector3(0.004f, 0f, -0.002f), Quaternion.Euler(0f, 22f, 0f),
+                          new Vector3(0.0065f, 0.0012f, 0.02f), ribbon, shadows: false);
+                    break;
+                default:
+                    Piece("Ribbon tail", root, PaperMeshes.Box, tail + new Vector3(0f, 0f, 0.002f), Quaternion.identity,
+                          new Vector3(0.016f, 0.0012f, 0.012f), ribbon, shadows: false);
+                    Piece("Ribbon point", root, PaperMeshes.Box, tail + new Vector3(0f, 0f, -0.004f), Quaternion.Euler(0f, 45f, 0f),
+                          new Vector3(0.0113f, 0.0012f, 0.0113f), ribbon, shadows: false);
+                    break;
+            }
+            return label;
+        }
+
+        private static string ComfortTag(bool on) => on ? "Comfort: on" : "Comfort: off";
+
+        private void OnComfortChanged(bool on)
+        {
+            if (_comfortLabel != null) _comfortLabel.text = ComfortTag(on);
+        }
+
+        private void OnDestroy() => Comfort.Changed -= OnComfortChanged;
+
+        /// <summary>The world position of a ribbon's paper tag (NewPageId, ChronicleId or ComfortId), for pointing at it.</summary>
+        public bool TryGetRibbon(string id, out Vector3 at)
+        {
+            var label = id == NewPageId ? _newPageLabel : id == ChronicleId ? _chronicleLabel : id == ComfortId ? _comfortLabel : null;
+            at = label != null ? label.transform.position : transform.position;
+            return label != null;
         }
 
         // ---- states -------------------------------------------------------------------------------
@@ -595,11 +645,126 @@ namespace Worldsmith.Book
             }
         }
 
+        // ---- whisper fan ----------------------------------------------------------------------------
+
+        private const float FanGap = 0.005f;       // between the fan's cards
+        private const float FanAside = 0.02f;      // from the villager's axis to the fan's near edge
+        private const float FanSpread = 0.007f;    // each card a little further out than the one below: a fan, not a tower
+        private Transform _fanThread;
+        private VillagerView _fanFor;
+        private CardView _fanTie;                  // the card the thread is tied to
+        private float _fanSide;
+
+        /// <summary>True while whisper cards hang beside a villager.</summary>
+        public bool HasWhisperFan => _fanFor != null && _fanTie != null;
+
+        /// <summary>
+        /// Whisper cards as a small fan beside the villager, tied to their head by a thread: the first card
+        /// (help) lowest and nearest, each one above a little further out and tipped a little more. Each card
+        /// carries its intent's colour stripe and icon. The fan hangs on the island, not on the villager, so a
+        /// villager who shuffles doesn't carry the cards out from under a pinch. It goes on the side toward the
+        /// island's middle, or away from a speech slip already on show, so the head stays clear.
+        /// </summary>
+        public void ShowWhisperFan(IList<string> texts, Transform island, VillagerView villager)
+        {
+            ClearCards();
+            if (texts == null || island == null || villager == null || texts.Count == 0) return;
+            var cam = Camera.main;
+            var viewer = cam != null ? cam.transform : null;
+            var up = island.up;
+            var right = viewer != null ? Vector3.ProjectOnPlane(viewer.right, up) : island.right;
+            if (right.sqrMagnitude < 1e-8f) right = island.right;
+            right.Normalize();
+            var side = VillagerView.SideToward(villager.transform.position, island.position, viewer);
+            if (villager.Speaking) side = Vector3.Dot(villager.SpeechCentre - villager.HeadTop, right) >= 0f ? -1f : 1f;
+
+            var head = villager.HeadTop;
+            var size = CardView.SmallSize;
+            var n = Mathf.Min(texts.Count, 3);
+            for (int i = 0; i < n; i++)
+            {
+                var lift = 0.01f + i * (size.y + FanGap);
+                var aside = FanAside + size.x * 0.5f + i * FanSpread;
+                var world = head + up * lift + right * (side * aside);
+                var style = CardView.Style.Small((int)WhisperCards.IntentAt(i), side * (2f + 3f * i));
+                _cards.Add(CardView.Create(island, texts[i], island.InverseTransformPoint(world),
+                                           Motion.StaggerDelay(i, Motion.BuildingStagger), Paper, null, style));
+            }
+            _fanFor = villager;
+            _fanSide = side;
+            _fanTie = _cards.Count > 0 ? _cards[0] : null;
+            _cardsUntil = -1f;
+        }
+
+        /// <summary>
+        /// The picked whisper card flies into the villager it was meant for; the rest fold away. The thread
+        /// stays tied to the flying card until it lands. <paramref name="landed"/> gets the landing point.
+        /// False if no card on show has that text (the caller then just clears them).
+        /// </summary>
+        public bool SendWhisper(string text, VillagerView villager, System.Action<Vector3> landed)
+        {
+            CardView picked = null;
+            foreach (var c in _cards)
+                if (c != null && c.Text == text) { picked = c; break; }
+            if (picked == null || villager == null) { ClearCards(); return false; }
+            _cards.Remove(picked);
+            var chest = Vector3.Lerp(villager.transform.position, villager.HeadTop, 0.6f);
+            picked.FlyInto(villager.transform, villager.transform.InverseTransformPoint(chest), landed);
+            var keep = villager;
+            ClearCards();
+            _fanFor = keep;
+            _fanTie = picked;
+            return true;
+        }
+
+        /// <summary>The middle of the cards on show (world space), or false when none are.</summary>
+        public bool TryGetCards(out Vector3 centre)
+        {
+            centre = Vector3.zero;
+            var count = 0;
+            foreach (var c in _cards)
+            {
+                if (c == null) continue;
+                centre += c.transform.position;
+                count++;
+            }
+            if (count == 0) return false;
+            centre /= count;
+            return true;
+        }
+
+        /// <summary>The thread from the head of the villager being whispered to, to the near lower corner of its card.</summary>
+        private void LateUpdate()
+        {
+            var show = _fanFor != null && _fanTie != null;
+            if (!show)
+            {
+                if (_fanThread != null && _fanThread.gameObject.activeSelf) _fanThread.gameObject.SetActive(false);
+                _fanFor = null;
+                _fanTie = null;
+                return;
+            }
+            if (_fanThread == null)
+                _fanThread = Piece("Whisper thread", transform, PaperMeshes.Box, Vector3.zero, Quaternion.identity, Vector3.one,
+                                   Color.Lerp(FolioPalette.Ink, FolioPalette.Paper, 0.25f), shadows: false);
+            if (!_fanThread.gameObject.activeSelf) _fanThread.gameObject.SetActive(true);
+            var from = _fanFor.HeadTop;
+            // The card's local space is its face in units: its near lower corner, toward the villager.
+            var to = _fanTie.Flying ? _fanTie.transform.position : _fanTie.transform.TransformPoint(new Vector3(-_fanSide * 0.42f, -0.4f, 0f));
+            var d = to - from;
+            var length = d.magnitude;
+            if (length < 1e-4f) { _fanThread.localScale = Vector3.zero; return; }
+            var scale = transform.lossyScale.x > 1e-6f ? 1f / transform.lossyScale.x : 1f;
+            _fanThread.SetPositionAndRotation(from + d * 0.5f, Quaternion.FromToRotation(Vector3.up, d / length));
+            _fanThread.localScale = new Vector3(0.0009f * scale, length * scale, 0.0009f * scale);
+        }
+
         public void ClearCards()
         {
             foreach (var c in _cards) if (c != null) c.Dismiss();
             _cards.Clear();
             _cardsUntil = -1f;
+            if (_fanTie != null && !_fanTie.Flying) _fanTie = null; // a card in flight keeps its thread until it lands
         }
 
         // ---- motion -------------------------------------------------------------------------------

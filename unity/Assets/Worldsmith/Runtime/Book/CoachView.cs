@@ -8,7 +8,8 @@ namespace Worldsmith.Book
     /// <summary>
     /// The onboarding hint: a narrow paper slip tucked under the front edge of the book, tilted toward
     /// the player, with the hint in italic ink. It slides out and fades in when there is a hint and
-    /// tucks itself away when the player acts. Text sits on paper, never floating on nothing.
+    /// tucks itself away when the player acts. Text sits on paper, never floating on nothing. Beside it,
+    /// a ghost hand (Demonstrate) acts out the gesture where it should be made.
     /// </summary>
     public sealed class CoachView : MonoBehaviour
     {
@@ -24,10 +25,23 @@ namespace Worldsmith.Book
 
         public void Show(string hint)
         {
-            if (string.IsNullOrEmpty(hint)) { _target = 0f; return; }
+            if (string.IsNullOrEmpty(hint)) { _target = 0f; StopDemonstrating(); return; }
             if (_shown > 0.01f && _text.text != hint) { _next = hint; _target = 0f; return; }
             _text.text = hint;
             _target = 1f;
+        }
+
+        /// <summary>A paper ghost hand acts out the hint's gesture at a place in the world (a card, the island, a ribbon).</summary>
+        public void Demonstrate(GhostGesture gesture, Vector3 at) => GhostHand.Ensure().Show(gesture, at);
+
+        /// <summary>A paper ghost hand acts out the hint's gesture on something that moves (a villager).</summary>
+        public void Demonstrate(GhostGesture gesture, Transform follow, Vector3 offset = default) => GhostHand.Ensure().Show(gesture, follow, offset);
+
+        /// <summary>The ghost hand fades away (it also goes whenever the hint does).</summary>
+        public void StopDemonstrating()
+        {
+            var ghost = GhostHand.Current;
+            if (ghost != null) ghost.Hide();
         }
 
         private void Awake()

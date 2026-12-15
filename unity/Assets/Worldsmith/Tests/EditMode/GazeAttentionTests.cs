@@ -22,6 +22,20 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void StareProgressFillsFromNoticeToStare()
+        {
+            var g = new GazeAttention();
+            Look(g, "mira", 0.4f);
+            Assert.AreEqual(0f, g.StareProgress, "nothing is noticed yet");
+            Look(g, "mira", GazeAttention.NoticeAfter - 0.4f + (GazeAttention.StareAfter - GazeAttention.NoticeAfter) * 0.5f);
+            Assert.AreEqual(0.5f, g.StareProgress, 0.05f);
+            Look(g, "mira", GazeAttention.StareAfter);
+            Assert.AreEqual(1f, g.StareProgress);
+            Look(g, null, 1f);
+            Assert.AreEqual(0f, g.StareProgress, "looking away empties it");
+        }
+
+        [Test]
         public void AGlanceIsNotNoticed()
         {
             var g = new GazeAttention();

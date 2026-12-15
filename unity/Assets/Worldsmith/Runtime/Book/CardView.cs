@@ -1,6 +1,7 @@
 using TMPro;
 using UnityEngine;
 using Motion = Worldsmith.Core.Design.Motion;
+using CubicBezier = Worldsmith.Core.Design.CubicBezier;
 using Spring = Worldsmith.Core.Design.Spring;
 using Worldsmith.Core.Interaction;
 using Worldsmith.Input;
@@ -9,16 +10,46 @@ using Worldsmith.World;
 namespace Worldsmith.Book
 {
     /// <summary>
-    /// A paper card the hands can tap: seed cards on the blank page and whisper cards over a villager.
+    /// A paper card the hands can tap: seed cards on the blank page and whisper cards beside a villager.
     /// Pops in on a paper spring, leans toward the player, and carries its text as the target id.
     /// While pointed at it lifts a few millimetres toward the player and brightens (SetHover); a pinch
-    /// presses it in and lets it spring back (Pulse). A card either turns to face the player every frame,
-    /// or keeps a fixed pose given at creation (the fanned seed cards).
+    /// presses it in and lets it spring back (Pulse). A card either turns to face the player every frame
+    /// (tilted by its style's roll), or keeps a fixed pose given at creation (the fanned seed cards).
+    /// A whisper card is smaller and carries its intent on a coloured stripe down its left edge with an
+    /// icon cut into it (help: a hand, mischief: a spark, wonder: a star), so colour is never the only cue.
+    /// FlyInto sends a picked card into the villager it was meant for, shrinking as it goes.
     /// </summary>
     public sealed class CardView : MonoBehaviour
     {
         /// <summary>Card face in metres: wide enough for a seed sentence at a readable size.</summary>
         public static readonly Vector2 Size = new Vector2(0.18f, 0.09f);
+
+        /// <summary>A whisper or note card's face in metres: small enough to hang beside a villager.</summary>
+        public static readonly Vector2 SmallSize = new Vector2(0.11f, 0.052f);
+
+        /// <summary>How a card looks: its face, its type sizes, its intent stripe and its tilt.</summary>
+        public struct Style
+        {
+            public Vector2 Size;
+            public float MinFont, MaxFont;
+            /// <summary>-1 for none, else the WhisperIntent shown on the stripe.</summary>
+            public int Intent;
+            /// <summary>Degrees the card is turned in its own plane while it faces the player.</summary>
+            public float Roll;
+
+            /// <summary>A seed card on the blank page.</summary>
+            public static Style Seed => new Style { Size = CardView.Size, MinFont = MinFontSize, MaxFont = MaxFontSize, Intent = -1 };
+
+            /// <summary>A small card: a whisper (with its intent) or a note about a building (intent -1).</summary>
+            public static Style Small(int intent = -1, float roll = 0f) =>
+                new Style { Size = SmallSize, MinFont = 0.07f, MaxFont = 0.095f, Intent = intent, Roll = roll };
+        }
+
+        /// <summary>How long a picked card takes to fly into its villager.</summary>
+        public const float FlySeconds = 0.35f;
+        // The intent stripe and its icon, in metres.
+        private const float StripeWidth = 0.014f;
+        private const float IconSize = 0.0095f;
 
         /// <summary>How far a hovered card lifts toward the player, in metres.</summary>
         public const float HoverLift = 0.006f;
@@ -42,14 +73,36 @@ namespace Worldsmith.Book
         private float _tintApplied = -1f;
         private bool _fixedPose;
         private Quaternion _pose;
+        private Vector2 _size;
+        private float _roll;
+        private Collider _hit;
+        // A flight into a villager: seconds so far (< 0 when not flying), from where, to what.
+        private float _fly = -1f;
+        private Vector3 _flyFrom;
+        private Transform _flyTo;
+        private Vector3 _flyToLocal;
+        private System.Action<Vector3> _landed;
+
+        /// <summary>The card's face size in metres.</summary>
+        public Vector2 FaceSize => _size;
+        /// <summary>The whisper intent on the stripe, or -1.</summary>
+        public int Intent { get; private set; } = -1;
+        /// <summary>True while the card flies into a villager.</summary>
+        public bool Flying => _fly >= 0f;
 
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
         /// <param name="localRotation">A fixed pose relative to the parent; null turns the card to the player every frame.</param>
         public static CardView Create(Transform parent, string text, Vector3 localPosition, float delay, Material material = null,
-                                      Quaternion? localRotation = null)
+                                      Quaternion? localRotation = null) =>
+            Create(parent, text, localPosition, delay, material, localRotation, Style.Seed);
+
+        /// <param name="localRotation">A fixed pose relative to the parent; null turns the card to the player every frame.</param>
+        public static CardView Create(Transform parent, string text, Vector3 localPosition, float delay, Material material,
+                                      Quaternion? localRotation, Style style)
         {
+            var size = style.Size.x > 0f && style.Size.y > 0f ? style.Size : Size;
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = "Card";
             go.transform.SetParent(parent, false);
@@ -58,10 +111,18 @@ namespace Worldsmith.Book
             var r = go.GetComponent<Renderer>();
             if (material == null) material = FolioMaterials.Paper;
             if (material != null) r.sharedMaterial = material;
+            // A generous target: a little wider and taller than the face, and 1.2 cm deep, so a fingertip that
+            // stops short or pushes through still finds it.
+            var box = go.GetComponent<BoxCollider>();
+            if (box != null) box.size = new Vector3(1.1f, 1.1f, 6f);
 
             var view = go.AddComponent<CardView>();
             view.Text = text;
-            view._pop = new Spring(0f, 1f, Spring.Paper);
+            view._size = size;
+            view._roll = style.Roll;
+            view._hit = box;
+            view.Intent = style.Intent;
+            view._pop = new Spring(0f, 1f, Comfort.Enabled ? Spring.Ui : Spring.Paper);
             view._press = new Spring(1f, 1f, Spring.Ui);
             view._delay = delay;
             view._renderer = r;
@@ -76,24 +137,57 @@ namespace Worldsmith.Book
             target.id = text;
             target.displayName = text;
 
+            // The intent stripe down the left edge, and its icon near the top, in the card's unit space.
+            var stripe = 0f;
+            if (style.Intent >= 0)
+            {
+                stripe = StripeWidth;
+                var intent = (WhisperIntent)Mathf.Clamp(style.Intent, 0, 2);
+                var colour = FolioPalette.Whisper(intent);
+                var sx = StripeWidth / size.x;
+                Part(go.transform, "Intent stripe", PaperMeshes.Box, new Vector3(-0.5f + sx * 0.5f, 0f, -0.52f),
+                     new Vector3(sx, 1f, 0.06f), material, colour);
+                // Ink on the light gold, paper on the darker blue and vermilion: the icon always shows.
+                var iconColour = FolioPalette.Luma(colour) > 0.55f ? FolioPalette.Ink : FolioPalette.Paper;
+                var iy = 0.5f - (IconSize * 0.5f + 0.004f) / size.y;
+                Part(go.transform, "Intent icon", PaperIcons.For(intent), new Vector3(-0.5f + sx * 0.5f, iy, -0.6f),
+                     new Vector3(IconSize / size.x, IconSize / size.y, 0.2f), material, iconColour);
+            }
+
             var label = new GameObject("Label").AddComponent<TextMeshPro>();
             label.transform.SetParent(go.transform, false);
-            // The card is scaled to Size times its pop; the label undoes Size (not the pop), so the text
-            // pops in with the card. It sits just in front of the face.
-            label.transform.localPosition = new Vector3(0f, 0f, -0.55f);
-            label.transform.localScale = new Vector3(1f / Size.x, 1f / Size.y, 1f);
+            // The card is scaled to its size times its pop; the label undoes the size (not the pop), so the
+            // text pops in with the card. It sits just in front of the face, clear of the stripe.
+            label.transform.localPosition = new Vector3(stripe * 0.5f / size.x, 0f, -0.55f);
+            label.transform.localScale = new Vector3(1f / size.x, 1f / size.y, 1f);
             label.text = text;
             label.color = FolioPalette.Ink;
             label.alignment = TextAlignmentOptions.Center;
             label.textWrappingMode = TextWrappingModes.Normal;
             label.overflowMode = TextOverflowModes.Ellipsis;
             label.enableAutoSizing = true;
-            label.fontSizeMin = MinFontSize;
-            label.fontSizeMax = MaxFontSize;
-            label.rectTransform.sizeDelta = new Vector2(Size.x * 0.88f, Size.y * 0.8f);
+            label.fontSizeMin = style.MinFont > 0f ? style.MinFont : MinFontSize;
+            label.fontSizeMax = style.MaxFont > 0f ? style.MaxFont : MaxFontSize;
+            label.rectTransform.sizeDelta = new Vector2(size.x * 0.88f - stripe, size.y * 0.8f);
             label.Voice();
             view._label = label;
             return view;
+        }
+
+        private static void Part(Transform card, string name, Mesh mesh, Vector3 pos, Vector3 scale, Material material, Color colour)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(card, false);
+            go.transform.localPosition = pos;
+            go.transform.localScale = scale;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = material;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            _block.Clear();
+            _block.SetColor(BaseColorId, colour);
+            r.SetPropertyBlock(_block);
         }
 
         /// <summary>The pointer rests on this card (true) or has left it (false): it lifts and brightens a little.</summary>
@@ -109,14 +203,34 @@ namespace Worldsmith.Book
 
         public void Dismiss()
         {
+            if (Flying) return; // a card on its way into a villager finishes its flight
             _leaving = true;
             _pop.Target = 0f;
             _hoverTarget = 0f;
         }
 
+        /// <summary>
+        /// Sends the card into a villager: it flies from where it hangs to <paramref name="localPoint"/> in the
+        /// target's space over FlySeconds, arcing up a little and shrinking as it goes, can't be pinched again
+        /// on the way, and is gone when it lands. <paramref name="landed"/> gets the world point it landed at.
+        /// </summary>
+        public void FlyInto(Transform target, Vector3 localPoint, System.Action<Vector3> landed)
+        {
+            if (target == null) { Dismiss(); return; }
+            _fly = 0f;
+            _flyFrom = transform.position;
+            _flyTo = target;
+            _flyToLocal = localPoint;
+            _landed = landed;
+            _hoverTarget = 0f;
+            _delay = 0f;
+            if (_hit != null) _hit.enabled = false;
+        }
+
         private void Update()
         {
             float dt = Mathf.Min(Time.deltaTime, Motion.MaxDeltaTime);
+            if (_fly >= 0f) { Fly(dt); return; }
             if (_delay > 0f) { _delay -= dt; return; }
             _pop.Step(dt);
             _press.Step(dt);
@@ -124,7 +238,7 @@ namespace Worldsmith.Book
             _flash = Mathf.Max(0f, _flash - dt * 4f);
 
             var k = Mathf.Max(0f, _pop.Value) * Mathf.Max(0.5f, _press.Value);
-            transform.localScale = new Vector3(Size.x * k, Size.y * k, Thickness * k + 0.0001f);
+            transform.localScale = new Vector3(_size.x * k, _size.y * k, Thickness * k + 0.0001f);
 
             if (_fixedPose)
             {
@@ -133,7 +247,7 @@ namespace Worldsmith.Book
             else
             {
                 var cam = Camera.main;
-                if (cam != null) transform.rotation = Quaternion.LookRotation(transform.position - cam.transform.position, Vector3.up);
+                if (cam != null) transform.rotation = Quaternion.LookRotation(transform.position - cam.transform.position, Vector3.up) * Quaternion.Euler(0f, 0f, _roll);
             }
             // Lift toward the player: the card faces away from the camera along +z, so toward is -forward.
             var parent = transform.parent;
@@ -142,6 +256,34 @@ namespace Worldsmith.Book
 
             ApplyTint(Mathf.Max(_hover * 0.6f, _flash));
             if (_leaving && _pop.Value < 0.02f) Destroy(gameObject);
+        }
+
+        private void Fly(float dt)
+        {
+            _fly += dt;
+            var t = Mathf.Clamp01(_fly / FlySeconds);
+            var e = CubicBezier.EaseInOut.Evaluate(t);
+            var to = _flyTo != null ? _flyTo.TransformPoint(_flyToLocal) : _flyFrom;
+            var up = _flyTo != null ? _flyTo.up : Vector3.up;
+            // A small arc over the top, unless comfort asks for the plainest path.
+            var arc = Comfort.Enabled ? 0f : Mathf.Sin(Mathf.PI * t) * 0.025f;
+            transform.position = Vector3.LerpUnclamped(_flyFrom, to, e) + up * arc;
+            var k = Mathf.Lerp(1f, 0.1f, e);
+            transform.localScale = new Vector3(_size.x * k, _size.y * k, Thickness * k + 0.0001f);
+            var cam = Camera.main;
+            if (cam != null)
+            {
+                var away = transform.position - cam.transform.position;
+                if (away.sqrMagnitude > 1e-8f)
+                    transform.rotation = Quaternion.LookRotation(away, Vector3.up) * Quaternion.Euler(0f, 0f, Mathf.Lerp(_roll, _roll + 25f, e));
+            }
+            ApplyTint(0.4f * (1f - t));
+            if (t < 1f) return;
+            var landed = _landed;
+            _landed = null;
+            _fly = -1f;
+            landed?.Invoke(to);
+            Destroy(gameObject);
         }
 
         /// <summary>0 = plain paper, 1 = fully brightened. Written only when it changes, so batching stays cheap.</summary>

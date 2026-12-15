@@ -294,7 +294,8 @@ namespace Worldsmith.World
                 if (!waved && t >= sequence.VillagersEnd && _villagers.Count > 0) { _villagers[0].Wave(); waved = true; }
                 CreationProgress?.Invoke(sequence, t);
                 yield return null;
-                t += Mathf.Min(Time.deltaTime, Worldsmith.Core.Design.Motion.MaxDeltaTime);
+                // With the comfort setting on, the whole moment plays in about a second: a short crossfade, not a show.
+                t += Mathf.Min(Time.deltaTime, Worldsmith.Core.Design.Motion.MaxDeltaTime) * Comfort.Rate(sequence.Duration);
             }
             while (spawned < sim.Villagers.Count) { Spawn(sim, world, spawned); spawned++; } // a very short timeline
             island.ApplyCreation(sequence, sequence.Duration);
