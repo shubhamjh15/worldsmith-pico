@@ -15,7 +15,7 @@ also has a route for optional Tripo hero models (`/v1/asset`), which the app doe
 
 ```bash
 cd relay
-npm ci && npm run typecheck && npm test   # 46 tests
+npm ci && npm run typecheck && npm test   # 47 tests
 npx wrangler login                         # opens Cloudflare in your browser
 npx wrangler secret put ANTHROPIC_API_KEY
 npx wrangler secret put CLIENT_KEY         # any long random string; the app sends it in x-worldsmith-key

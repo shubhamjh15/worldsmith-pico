@@ -141,4 +141,8 @@ This project is built with an AI coding agent (Claude Code) working alongside th
   pointed the docs at the new release.
 - Village ticks now time out at the relay after 6 seconds, matching the app, so a slow answer the app has stopped
   waiting for doesn't keep using tokens. The Core and relay CI jobs got read-only permissions, a time limit and
-  cancellation of superseded runs. Relay tests: 46 passing.
+  cancellation of superseded runs.
+- Night towns and silent events now pass through the relay: Claude can mark a world `nocturnal` and an event
+  `silent`, and the validator keeps them instead of dropping them, so a live world no longer relies on keyword
+  rules alone. The PICO SDK, the MCP extensions and Pocket Orbit are pinned to exact commits. Relay tests: 47
+  passing.

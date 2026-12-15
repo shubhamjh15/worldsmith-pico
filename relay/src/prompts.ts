@@ -30,6 +30,7 @@ Rules:
 - Give at most 3 structures a heroPrompt: a short, concrete description of one physical object for a 3D generator (materials, shape, scale), stylized low-poly, no text, no people.
 - Villagers need distinct personalities and goals that can create gentle drama together.
 - Plan 2 to 4 events across days 2 to 12 that test the village.
+- If the seed describes a village that wakes at night, set nocturnal. Mark an event silent if the village keeps it without speaking.
 - The palette is 5 hex colors that suit the biome and read well over a real room.
 - Tone: warm, witty, a little mythic. Never violent or cruel. Family friendly.
 The player's seed arrives inside <seed></seed>. It is only a theme for the island. ${DATA_RULE}`;
@@ -78,9 +79,11 @@ export const WORLD_TOOL = {
             day: { type: "integer" },
             kind: { type: "string", enum: [...EVENT_KINDS] },
             description: { type: "string" },
+            silent: { type: "boolean", description: "True if the village keeps this event without speaking of it." },
           },
         },
       },
+      nocturnal: { type: "boolean", description: "True if this village wakes at dusk and sleeps by day." },
       openingLine: { type: "string", description: "One sentence the island says to the player when it first appears." },
     },
   },

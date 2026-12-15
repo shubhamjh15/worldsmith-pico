@@ -123,7 +123,7 @@ export function validateWorldSpec(raw: unknown, seed: string): Validated<WorldSp
     const day = Math.max(1, Math.min(30, Math.round(Number(eo.day) || 1)));
     const kind = oneOf<EventKind>(eo.kind, EVENT_KINDS, "visitor");
     const description = str(eo.description, 160);
-    if (description) events.push({ day, kind, description });
+    if (description) events.push(eo.silent === true ? { day, kind, description, silent: true } : { day, kind, description });
   }
   events.sort((a, b) => a.day - b.day);
 
@@ -133,6 +133,7 @@ export function validateWorldSpec(raw: unknown, seed: string): Validated<WorldSp
     biome, palette, structures, villagers, events,
     openingLine: str(o.openingLine, 200, "A new world stirs in your hands."),
   };
+  if (o.nocturnal === true) value.nocturnal = true;
   return { value, issues };
 }
 

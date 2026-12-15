@@ -28,6 +28,17 @@ test("a valid world passes without issues and events are sorted", () => {
   assert.equal(value.seed, "volcano fishing village");
 });
 
+test("night towns and silent events survive validation; anything but true is dropped", () => {
+  const night = validateWorldSpec({ ...good, nocturnal: true,
+    events: [{ day: 3, kind: "festival", description: "A vigil kept in silence.", silent: true },
+      { day: 4, kind: "festival", description: "Songs at the pier.", silent: "yes" }] }, "a town that wakes at night");
+  assert.equal(night.value.nocturnal, true);
+  assert.equal(night.value.events[0].silent, true);
+  assert.equal("silent" in night.value.events[1], false);
+  const day = validateWorldSpec({ ...good, nocturnal: "true" }, "volcano fishing village");
+  assert.equal("nocturnal" in day.value, false);
+});
+
 test("bad values are repaired, not fatal", () => {
   const { value, issues } = validateWorldSpec({
     ...good,

@@ -36,7 +36,7 @@ judge build needs no network, account or API key.
 ## Status
 
 > **Verified:** the [v0.2.0 APK](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0) (arm64, 47 MB)
-> builds in the cloud from a clean checkout. 186 Core tests and 46 relay tests pass, and CI runs them on every push
+> builds in the cloud from a clean checkout. 186 Core tests and 47 relay tests pass, and CI runs them on every push
 > that touches them. An early build launched in the PICO Emulator on the developer's laptop on Dec 13; its
 > screenshots showed text errors and layout problems, which were fixed. The demo plays in the real Unity scene in a
 > CI PlayMode capture (no passthrough).
@@ -96,7 +96,7 @@ The full table, with controller and Editor mouse equivalents, is in [docs/TESTIN
 ### Relay
 ```bash
 cd relay
-npm test            # 46 tests; Node 22.18+; npm ci first for the typecheck
+npm test            # 47 tests; Node 22.18+; npm ci first for the typecheck
 ```
 Deploying needs `ANTHROPIC_API_KEY` and `CLIENT_KEY` as secrets (`TRIPO_API_KEY` only for the optional Tripo route,
 which the app doesn't call yet). See [docs/RELAY.md](docs/RELAY.md).

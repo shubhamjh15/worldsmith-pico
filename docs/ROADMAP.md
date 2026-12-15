@@ -29,7 +29,7 @@
 - In-engine capture: a PlayMode test films the demo in CI (no passthrough)
 - v0.1.0 released, then [v0.2.0](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0) with the controller fallback, the ribbons and the village story (arm64, 47 MB)
 - An early build launched in the PICO Emulator on Dec 13; the text errors and layout problems it showed are fixed
-- Relay hardening: request caps, a 32 KB body limit, a 40 second upstream timeout (6 for ticks), a bounded rate limiter, 46 tests
+- Relay hardening: request caps, a 32 KB body limit, a 40 second upstream timeout (6 for ticks), a bounded rate limiter, 47 tests
 - Controller fallback: trigger, grip, A/X and B/Y stand in for hands whenever no hands are tracked
 - Two ribbons: "New page" (two presses within 3 seconds, so nothing wipes by accident) and "Chronicle"
 - The island lifts 6 cm off the page on paper struts

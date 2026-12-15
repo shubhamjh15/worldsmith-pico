@@ -71,7 +71,7 @@ on real tables and floors from PICO's scene capture, or on paper plateaus beside
 ## Status
 > **Verified**
 > - The v0.2.0 APK (arm64, 47 MB) builds in the cloud from a clean checkout and is published as a GitHub release.
-> - 186 Core tests and 46 relay tests pass; CI runs them on every push that touches them.
+> - 186 Core tests and 47 relay tests pass; CI runs them on every push that touches them.
 > - An early build launched in the PICO Emulator on the developer's laptop on Dec 13. Its screenshots showed text
 >   errors and layout problems, which were fixed.
 > - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough: a 52 second run with a
@@ -96,7 +96,7 @@ proposes, the simulation decides:** Claude says *"Mara walks to the Long Pier"*;
 exists, plans the path and runs the clock. Bad output is repaired or dropped, never fatal.
 
 **The relay and offline first.** A Cloudflare Worker keeps API keys off the headset, validates every answer, caps
-requests at 32 KB and upstream calls at 40 seconds (6 for a village tick), and rate limits clients; 46 tests include hostile model output.
+requests at 32 KB and upstream calls at 40 seconds (6 for a village tick), and rate limits clients; 47 tests include hostile model output.
 The Showcase worlds pass the same validator with zero repairs, and an offline village brain runs them on the same
 simulation. Any relay error falls back to it mid-turn.
 

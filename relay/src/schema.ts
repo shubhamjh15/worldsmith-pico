@@ -51,6 +51,8 @@ export interface WorldEvent {
   day: number;
   kind: EventKind;
   description: string;
+  /** The village keeps this event without talking about it ("a vigil kept in silence"). */
+  silent?: boolean;
 }
 
 export interface WorldSpec {
@@ -62,6 +64,8 @@ export interface WorldSpec {
   villagers: VillagerPlan[];
   events: WorldEvent[];
   openingLine: string;
+  /** A night town: the village wakes at dusk and sleeps by day. */
+  nocturnal?: boolean;
 }
 
 export interface VillagerIntent {

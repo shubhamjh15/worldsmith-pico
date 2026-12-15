@@ -118,7 +118,7 @@ tracking.
 
 | Layer | How | Where |
 | --- | --- | --- |
-| Relay (TypeScript) | `cd relay && npm ci && npm run typecheck && npm test` (46 tests, Node 22.18+) | `relay/test/` |
+| Relay (TypeScript) | `cd relay && npm ci && npm run typecheck && npm test` (47 tests, Node 22.18+) | `relay/test/` |
 | Showcase worlds | Validated by the same code that checks live AI output, with zero repairs allowed | `relay/test/showcase.test.ts` |
 | Core (C#) | `dotnet test tools/core-tests` (186 tests) here and in CI, and the Unity Test Runner (EditMode) on the laptop | `unity/Assets/Worldsmith/Tests/EditMode/` |
 | In-engine capture | A PlayMode test plays the demo in the real scene and records it (no passthrough): the island rising, a gaze, a whisper sent through the same input path as a pinch, rain over a building, sun, night, the bridge and outpost on days 2 and 3, and the chronicle. The longer version has not run in CI yet | `.github/workflows/capture.yml` |
