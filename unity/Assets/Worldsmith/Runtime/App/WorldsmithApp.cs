@@ -39,6 +39,8 @@ namespace Worldsmith.App
         public float handsHintAfter = 4f;
         [Tooltip("Seconds the creation moment may take before the app gives up on it and returns to the blank page.")]
         public float creationWatchdogSeconds = 20f;
+        [Tooltip("With a headset on and no hands or controllers seen: a 2 s look at a seed card picks it, and after 25 s of nothing the first page opens the first Showcase world (Ember Cove) by itself.")]
+        public bool noInputFallback = true;
         [Tooltip("Camera clip planes for a tabletop world: close enough for hands, far enough for the room.")]
         public float nearClip = 0.05f;
         public float farClip = 20f;
@@ -59,6 +61,9 @@ namespace Worldsmith.App
         private VillagerView _watched;      // who has noticed the player's eyes
         private VillagerView _listening;    // who is waiting on a whisper card
         private float _hoverSoundAt = -1f;
+        private readonly NoInputFallback _fallback = new NoInputFallback();
+        private InkRing _lookRing;          // fills on the seed card a hands-free look rests on
+        private HandTargetable _lookedAt;
         private const float HoverSoundGap = 0.08f; // a pointer sweeping over the village ticks, it doesn't buzz
 
         private void Awake()
@@ -120,6 +125,7 @@ namespace Worldsmith.App
             if (gestures != null) { gestures.Intent -= OnIntent; gestures.HoverEntered -= OnHoverEntered; }
             if (gaze != null) gaze.Moment -= OnGaze;
             if (_coach != null) _coach.HintChanged -= OnHint;
+            if (_lookRing != null) Destroy(_lookRing.gameObject);
             if (director != null)
             {
                 DropFirstFrameHandler();
@@ -233,6 +239,7 @@ namespace Worldsmith.App
 
         private void OnFlowChanged(ExperienceState from, ExperienceState to)
         {
+            if (from == ExperienceState.Open && to != ExperienceState.Open) _fallback.LeftFirstPage();
             book.SetLiving(to == ExperienceState.Living);
             if (to != ExperienceState.Living) { ReleaseGaze(); ReleaseListener(); }
             _creatingFor = to == ExperienceState.Creating ? 0f : -1f;
@@ -266,6 +273,7 @@ namespace Worldsmith.App
 
         private void OnIntent(PlayerIntent intent)
         {
+            _fallback.Acted();
             // The chronicle and a new page are learned only when they really happen (a pinch on the atlas
             // or a first swipe does neither), and a backwards stretch moves no time.
             if (intent.Kind != IntentKind.OpenChronicle && intent.Kind != IntentKind.NewWorld
@@ -663,9 +671,74 @@ namespace Worldsmith.App
             if (_listening != null && !book.HasWhisperFan) ReleaseListener();
         }
 
+        /// <summary>
+        /// The safety net for no hands and no controllers (NoInputFallback): only with a headset on, since the
+        /// editor's mouse is input of its own. On a page of seed cards, a look that rests on one card fills a ring
+        /// on it and picks it after 2 s; if the first page sees nothing at all for 25 s, the first Showcase world
+        /// (Ember Cove) opens by itself and the book says why. The help line says plainly that looking picks.
+        /// </summary>
+        private void NoInput()
+        {
+            var active = noInputFallback && UnityEngine.XR.XRSettings.isDeviceActive && gestures != null;
+            var onCards = active && Flow.State == ExperienceState.Open && book.TryGetCards(out _);
+            var tracked = !active || gestures.AnyHandsTracked;
+            HandTargetable card = null;
+            if (onCards && !tracked)
+            {
+                var cam = Camera.main;
+                Ray? ray = gaze != null && gaze.Gaze.HasValue ? gaze.Gaze : (cam != null ? new Ray(cam.transform.position, cam.transform.forward) : (Ray?)null);
+                if (ray.HasValue) card = GazeInput.CardAlong(ray.Value);
+            }
+            var step = _fallback.Step(Time.unscaledDeltaTime, tracked, onCards, card != null ? card.id : null);
+            if (book != null) book.SetLookHint(step.LookPicks);
+            _lookedAt = step.Dwelling != null ? card : null;
+            ShowLookRing(_lookedAt, step.Progress);
+
+            if (step.Picked != null && Flow.State == ExperienceState.Open)
+            {
+                Debug.Log($"[Worldsmith] No hands or controllers: a {NoInputFallback.DwellSeconds:0} s look picked \"{step.Picked}\".");
+                if (sound != null) sound.Tick(book.transform.position);
+                ShowLookRing(null, 0f);
+                Submit(step.Picked);
+            }
+            else if (step.AutoOpen && Flow.State == ExperienceState.Open)
+            {
+                var world = _showcase.Find(w => w != null && !string.IsNullOrEmpty(w.title) && w.title.IndexOf("Ember", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                            ?? _showcase.Find(w => w != null && !string.IsNullOrEmpty(w.seed));
+                if (world == null || string.IsNullOrEmpty(world.seed))
+                {
+                    Debug.LogWarning("[Worldsmith] No hands or controllers for 25 s, but no Showcase world to open.");
+                    return;
+                }
+                Debug.Log($"[Worldsmith] No hands or controllers and nothing picked for {NoInputFallback.IdleSeconds:0} s: opening {world.title} by itself.");
+                ShowLookRing(null, 0f);
+                Submit(world.seed);
+                book.ShowNote(ModelText.Safe(AppNotes.NoInputOpened(world.title)));
+            }
+        }
+
+        /// <summary>A small vermilion ink ring on the lower edge of the card being looked at, filling toward the pick.</summary>
+        private void ShowLookRing(HandTargetable card, float progress)
+        {
+            if (card == null)
+            {
+                if (_lookRing != null && _lookRing.gameObject.activeSelf) _lookRing.gameObject.SetActive(false);
+                return;
+            }
+            if (_lookRing == null) _lookRing = InkRing.Create(null, "Look ring", OutlineShell.Vermilion); // world-sized, so unparented
+            if (!_lookRing.gameObject.activeSelf) _lookRing.gameObject.SetActive(true);
+            var t = card.transform;
+            // The card's local space is its face in units (z toward the viewer is negative): the middle of its
+            // lower edge, just in front of the face, the ring turned to face the viewer.
+            _lookRing.transform.SetPositionAndRotation(t.TransformPoint(new Vector3(0f, -0.5f, -0.8f)), t.rotation * Quaternion.Euler(-90f, 0f, 0f));
+            _lookRing.transform.localScale = new Vector3(0.018f, 0.0004f, 0.018f);
+            _lookRing.SetFill(Mathf.Clamp01(progress));
+        }
+
         private void Update()
         {
             _hands.Update(gestures, _coach, Flow.State, handsHintAfter);
+            NoInput();
             FollowGaze();
             WatchCreation();
             ShowDay();

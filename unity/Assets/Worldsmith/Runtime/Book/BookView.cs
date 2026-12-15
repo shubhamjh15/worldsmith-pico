@@ -393,6 +393,17 @@ namespace Worldsmith.Book
 
         // ---- states -------------------------------------------------------------------------------
 
+        /// <summary>The look-to-pick hint, on the help line of the blank page while no hands or controllers are seen.</summary>
+        public const string LookHint = "Looking at a card for 2 seconds picks it.";
+
+        /// <summary>Shows or clears <see cref="LookHint"/> on the help line; it never replaces another help text.</summary>
+        public void SetLookHint(bool on)
+        {
+            if (_help == null) return;
+            if (on && string.IsNullOrEmpty(_help.text)) _help.text = LookHint;
+            else if (!on && _help.text == LookHint) _help.text = "";
+        }
+
         public void ShowClosed()
         {
             _openTarget = 0f;

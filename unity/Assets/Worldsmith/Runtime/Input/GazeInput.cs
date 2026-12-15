@@ -143,6 +143,30 @@ namespace Worldsmith.Input
             return new Ray(cam.transform.position, dir.normalized);
         }
 
+        private static readonly RaycastHit[] CardHits = new RaycastHit[16];
+
+        /// <summary>
+        /// The card (a seed or whisper card) nearest along <paramref name="ray"/> within a thin cone, or null:
+        /// what a look rests on when the player has no hands or controllers (WorldsmithApp's look-to-pick).
+        /// Physics is synced first, so cards that just popped in are found.
+        /// </summary>
+        public static HandTargetable CardAlong(Ray ray, float radius = 0.008f, float maxDistance = 3f)
+        {
+            GestureInput.SyncPhysicsOnce();
+            var n = Physics.SphereCastNonAlloc(ray, radius, CardHits, maxDistance, ~0, QueryTriggerInteraction.Collide);
+            HandTargetable best = null;
+            var bestDistance = float.MaxValue;
+            for (var i = 0; i < n; i++)
+            {
+                var c = CardHits[i].collider;
+                if (c == null) continue;
+                var t = c.GetComponentInParent<HandTargetable>();
+                if (t == null || t.kind != TargetKind.Card || string.IsNullOrEmpty(t.id)) continue;
+                if (CardHits[i].distance < bestDistance) { bestDistance = CardHits[i].distance; best = t; }
+            }
+            return best;
+        }
+
         private HandTargetable VillagerUnder(Ray ray)
         {
             var n = Physics.SphereCastNonAlloc(ray, gazeRadius, _hits, maxDistance, layers, QueryTriggerInteraction.Collide);

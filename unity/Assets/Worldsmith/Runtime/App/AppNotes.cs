@@ -11,5 +11,8 @@ namespace Worldsmith.App
         public const string TimeForward = "Time only runs forward. Pull your hands apart.";
         public const string ComfortOn = "Comfort on: worlds open with a short fade, and villagers move gently.";
         public const string ComfortOff = "Comfort off: worlds rise in full.";
+        /// <summary>The first page waited with no hands, no controllers and nothing picked, and opened a world itself.</summary>
+        public static string NoInputOpened(string title) =>
+            $"No hands or controllers found, so {(string.IsNullOrWhiteSpace(title) ? "a ready world" : title.Trim())} opened by itself.";
     }
 }
