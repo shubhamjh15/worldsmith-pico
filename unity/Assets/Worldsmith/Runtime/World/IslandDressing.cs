@@ -2,13 +2,15 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using Worldsmith.Core;
+using Worldsmith.Core.Design;
 
 namespace Worldsmith.World
 {
     /// <summary>
     /// Dresses a built island so it reads as a crafted paper diorama rather than boxes on a board:
-    /// stepping-stone paths from every building to the heart of the village, a ring of folded pines and
-    /// loose rocks around the coast, all placed from the world's own seed, so the same world always looks
+    /// stepping-stone paths from every building to the heart of the village, a ring of folded trees and
+    /// loose rocks inside the coast (pines, or cacti in a desert, snowy pines on the tundra, crystal shards on a
+    /// glass reef), clear of the landmark, all placed from the world's own seed, so the same world always looks
     /// the same and two worlds never do. Pure decoration: no colliders, nothing the hands can hit, and
     /// every piece shares two meshes and one material, so the whole set draws in a few instanced batches,
     /// and none of it casts shadows (each piece is smaller than a shadow texel at this scale).
@@ -46,6 +48,8 @@ namespace Worldsmith.World
 
             // The heart of the village: the building nearest the middle of the grid.
             var middle = new Vector2((grid - 1) * 0.5f, (grid - 1) * 0.5f);
+            var shape = island.Shape;
+            var biome = shape != null ? shape.Biome : "meadow";
             var heart = world.structures[0];
             foreach (var s in world.structures)
                 if ((new Vector2(s.cell.x, s.cell.y) - middle).sqrMagnitude < (new Vector2(heart.cell.x, heart.cell.y) - middle).sqrMagnitude)
@@ -104,25 +108,44 @@ namespace Worldsmith.World
                 Color.Lerp(FolioPalette.Ok, FolioPalette.Ink, 0.25f),
             };
 
-            // Pines grow toward the coast, in small clumps, never on a path or against a wall.
+            // The kind of tree the land grows.
+            var treeMesh = PaperMeshes.Pine;
+            var treeWidth = 0.72f;
+            if (biome == "desert") { treeMesh = PaperMeshes.Cactus; treeWidth = 1f; foliage = new List<Color> { Color.Lerp(FolioPalette.Ok, FolioPalette.Glow, 0.25f), Color.Lerp(FolioPalette.Ok, FolioPalette.Ink, 0.15f) }; }
+            else if (biome == "tundra") foliage = new List<Color> { Color.Lerp(FolioPalette.Ok, Color.white, 0.35f), Color.Lerp(FolioPalette.Ok, FolioPalette.Night, 0.3f) };
+            else if (biome == "volcanic") foliage = new List<Color> { Color.Lerp(FolioPalette.Ok, FolioPalette.Ink, 0.35f), Color.Lerp(FolioPalette.Ok, FolioPalette.PaperShade, 0.2f), foliage[0] };
+            else if (biome == "jungle") foliage = new List<Color> { Color.Lerp(FolioPalette.Ok, FolioPalette.Ink, 0.15f), FolioPalette.Ok, Color.Lerp(FolioPalette.Ok, FolioPalette.Glow, 0.2f) };
+            var shards = new[] { new Color(0.56f, 0.80f, 0.86f), new Color(0.74f, 0.70f, 0.93f) };
+
+            // Trees grow toward the coast, in small clumps, never on a path, against a wall, on the landmark or in the sea.
             var trees = 0;
-            var wanted = 16 + rng.Next(8);
+            var wanted = biome == "desert" ? 8 + rng.Next(5) : biome == "jungle" ? 26 + rng.Next(8) : 16 + rng.Next(8);
             for (var attempt = 0; attempt < 400 && trees < wanted; attempt++)
             {
                 int x = rng.Next(grid), y = rng.Next(grid);
                 if (blocked[x, y] || pathCells.Contains(x * grid + y)) continue;
                 var r = (new Vector2(x, y) - middle).magnitude / (grid * 0.5f);
-                if (r < 0.48f || r > 0.92f) continue; // the middle belongs to the village; the very corners to the sea
-                var clump = 1 + rng.Next(3);
+                if (r < 0.4f || !Clear(shape, x, y, 0.035f)) continue; // the middle belongs to the village
+                var clump = biome == "desert" ? 1 : 1 + rng.Next(3);
                 for (var k = 0; k < clump && trees < wanted; k++)
                 {
                     var jitter = new Vector3(((float)rng.NextDouble() - 0.5f) * cell * 0.8f, 0f, ((float)rng.NextDouble() - 0.5f) * cell * 0.8f);
                     var height = cell * Mathf.Lerp(0.95f, 1.6f, (float)rng.NextDouble());
                     var colour = Color.Lerp(foliage[rng.Next(foliage.Count)], FolioPalette.Ink, (float)rng.NextDouble() * 0.18f);
-                    var tree = Piece("Pine", PaperMeshes.Pine, parent, material, colour);
+                    var mesh = treeMesh;
+                    var width = treeWidth;
+                    if (biome == "crystal" && rng.Next(3) > 0)
+                    {
+                        // A glass reef grows shards more than trees.
+                        mesh = PaperMeshes.Spire;
+                        width = 0.28f;
+                        height *= 0.8f;
+                        colour = shards[rng.Next(shards.Length)];
+                    }
+                    var tree = Piece(mesh == PaperMeshes.Spire ? "Shard" : "Tree", mesh, parent, material, colour);
                     tree.localPosition = island.CellToLocal(new Cell(x, y)) + jitter + Vector3.up * top;
                     tree.localRotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
-                    tree.localScale = new Vector3(height * 0.72f, height, height * 0.72f);
+                    tree.localScale = new Vector3(height * width, height, height * width);
                     pieces.Add(tree);
                     trees++;
                     if (Time.realtimeSinceStartup - frameStart > frameBudget)
@@ -142,9 +165,10 @@ namespace Worldsmith.World
                 int x = rng.Next(grid), y = rng.Next(grid);
                 if (blocked[x, y] || pathCells.Contains(x * grid + y)) continue;
                 var r = (new Vector2(x, y) - middle).magnitude / (grid * 0.5f);
-                if (r < 0.6f || r > 0.95f) continue;
+                if (r < 0.55f || !Clear(shape, x, y, 0.02f)) continue;
                 var size = cell * Mathf.Lerp(0.25f, 0.55f, (float)rng.NextDouble());
-                var rock = Piece("Rock", PaperMeshes.Stone, parent, material, Color.Lerp(FolioPalette.PaperShade, FolioPalette.InkDim, 0.25f));
+                var stone = biome == "volcanic" ? Color.Lerp(FolioPalette.Ink, FolioPalette.InkDim, 0.45f) : Color.Lerp(FolioPalette.PaperShade, FolioPalette.InkDim, 0.25f);
+                var rock = Piece("Rock", PaperMeshes.Stone, parent, material, stone);
                 rock.localPosition = island.CellToLocal(new Cell(x, y)) + Vector3.up * top;
                 rock.localRotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 60f, 0f);
                 rock.localScale = new Vector3(size, size * 0.45f, size * 0.8f);
@@ -158,6 +182,19 @@ namespace Worldsmith.World
                     frameStart = Time.realtimeSinceStartup;
                 }
             }
+        }
+
+        /// <summary>True when a cell's centre is on the island's top sheet (at least inset inside the coast) and off the landmark.</summary>
+        private static bool Clear(IslandShape shape, int x, int y, float inset)
+        {
+            if (shape == null) return true;
+            IslandShape.CellCentre(new Cell(x, y), out var ux, out var uz);
+            if (!shape.OnLand(ux, uz, inset)) return false;
+            if (shape.Landmark == Landmark.None) return true;
+            var dx = ux - shape.LandmarkX;
+            var dz = uz - shape.LandmarkZ;
+            var keep = shape.LandmarkRadius + 0.03f;
+            return dx * dx + dz * dz > keep * keep;
         }
 
         private static Transform Piece(string name, Mesh mesh, Transform parent, Material material, Color colour)

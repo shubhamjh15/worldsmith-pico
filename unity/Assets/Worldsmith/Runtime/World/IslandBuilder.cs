@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using Worldsmith.Core;
+using Worldsmith.Core.Design;
 using Worldsmith.Core.Flow;
 using Worldsmith.Core.Interaction;
 using Worldsmith.Input;
@@ -36,11 +37,12 @@ namespace Worldsmith.World
         public const float SurfaceY = 0.0146f;
         /// <summary>How far the finished island stands above the page, in metres.</summary>
         public const float LiftHeight = 0.06f;
+        /// <summary>Height of the sea (or sand, or ice) sheet's top above the island's base: boats float here.</summary>
+        public const float SeaY = PlinthBottom + PlinthThickness;
 
         // The dark plinth: a thin sheet lifted clear of the page so the two never fight for the same depth.
         private const float PlinthBottom = 0.0006f;
         private const float PlinthThickness = 0.002f;
-        private const float PlinthScale = 1.05f;
         // Rock, grass and paths stack on the plinth, each one sheet thick.
         private const float LayerThickness = 0.004f;
         private const float LayerBase = PlinthBottom + PlinthThickness; // bottom of the rock sheet
@@ -69,6 +71,11 @@ namespace Worldsmith.World
         private readonly Dictionary<string, Transform> _structures = new Dictionary<string, Transform>();
         private readonly Dictionary<string, Folded> _folds = new Dictionary<string, Folded>();
         private readonly List<Transform> _layers = new List<Transform>();
+        private readonly List<Transform> _hinges = new List<Transform>(); // each layer turns on its front edge
+        private readonly HashSet<string> _popped = new HashSet<string>();
+        private BiomeDressing _biome;
+        private ParticleSystem _confetti, _inkRings;
+        private Color[] _burstColours;
         private readonly List<Transform> _decor = new List<Transform>();
         private readonly List<Vector3> _decorScale = new List<Vector3>();
         private Transform _plinth;
@@ -94,7 +101,10 @@ namespace Worldsmith.World
         public int CoastKey { get; private set; }
 
         /// <summary>The wobble of the rock sheet's coastline, for PaperMeshes.Contour/ContourOutline.</summary>
-        public const float CoastWobble = 0.04f;
+        public const float CoastWobble = IslandShape.Wobble;
+
+        /// <summary>The current world's island: its coastlines, landmark and shore (null before the first Build).</summary>
+        public IslandShape Shape { get; private set; }
 
         /// <summary>True once Build has cut a coastline for the current world (CoastKey and CoastWash are valid).</summary>
         public bool HasCoast { get; private set; }
@@ -121,6 +131,11 @@ namespace Worldsmith.World
             _structures.Clear();
             _folds.Clear();
             _layers.Clear();
+            _hinges.Clear();
+            _popped.Clear();
+            _biome = null;
+            _confetti = null;
+            _inkRings = null;
             _decor.Clear();
             _decorScale.Clear();
             _plinth = null;
@@ -150,9 +165,12 @@ namespace Worldsmith.World
             _root.SetParent(transform, false);
             var hidden = sequence != null; // ApplyCreation reveals each piece in its turn
 
-            // Every world cuts its own coastline from its seed, and takes its washes from its palette.
+            // Every world cuts its own coastline from its seed, and takes its washes from its palette. The shape
+            // keeps every building, path and the landmark on land, and says what the sentence's landmark is.
             var coast = IslandDressing.StableHash(world.seed ?? world.title ?? "worldsmith");
             var wash = FolioPalette.Wash(world.palette);
+            var shape = IslandShape.For(world, coast);
+            Shape = shape;
             CoastKey = coast;
             CoastWash = wash[0];
             HasCoast = true;
@@ -161,31 +179,33 @@ namespace Worldsmith.World
             BuildStruts();
             SetLift(0f);
 
-            // A dark sheet under everything, a little wider than the island, so the diorama reads as
-            // one made object on the page. It floats just above the paper so the two never z-fight.
-            var plinth = Part("Plinth", _root, PaperMeshes.Plinth,
-                              new Vector3(islandSize * PlinthScale, PlinthThickness, islandSize * PlinthScale),
+            // The sheet the island stands on is its sea (or its sand, or its ice), a little wider than the land
+            // and following its coast, so the diorama reads as one island on the page. It floats just above the
+            // paper so the two never z-fight.
+            var plinth = Part("Sea", _root, PaperMeshes.Contour(coast + LayerNames.Length * 7919, shape.Sea),
+                              new Vector3(islandSize, PlinthThickness, islandSize),
                               new Vector3(0f, PlinthBottom + PlinthThickness * 0.5f, 0f),
-                              Color.Lerp(FolioPalette.PaperShade, FolioPalette.Ink, 0.45f), castShadows: true);
+                              ShoreColour(shape), castShadows: true);
             _plinth = plinth;
             if (hidden) plinth.gameObject.SetActive(false);
 
-            // Three paper layers fold up in turn: rock, grass, paths. Each is a little smaller and higher,
-            // and each is cut by hand: a rounded sheet with its own wobbling edge, like a topographic model.
-            // Rock is the world's first wash darkened toward ink, so the cliff reads under the grass; grass and
-            // paths are paper washed with the world's colours.
-            var layerColours = new[]
-            {
-                Color.Lerp(wash[0], FolioPalette.Ink, 0.25f),
-                Color.Lerp(FolioPalette.Paper, wash[0], 0.6f),
-                Color.Lerp(FolioPalette.Paper, wash[1 % wash.Count], 0.35f),
-            };
+            // Three paper layers fold up in turn: rock, grass, paths. Each steps in from the one below along
+            // the same hand-cut coast, like a topographic model, in the colours of the world's land.
+            // Each turns on a hinge along its own front edge, so it can stand up and flop down onto the stack.
+            var layerColours = LayerColours(shape, wash);
             for (int i = 0; i < CreationSequence.LayerCount; i++)
             {
-                float inset = 1f - i * 0.06f;
-                var layer = Part(LayerNames[i], _root, PaperMeshes.Contour(coast + i * 7919, CoastWobble - i * 0.01f),
-                                 new Vector3(islandSize * inset, LayerThickness, islandSize * inset),
-                                 new Vector3(0f, LayerCentre(i), 0f), layerColours[i], castShadows: true);
+                var ring = shape.LayerRing(i);
+                var front = 0f;
+                for (var k = 0; k < ring.Length; k++) front = Mathf.Min(front, ring[k] * Mathf.Sin(IslandShape.AngleOf(k)));
+                front *= islandSize;
+                var hinge = new GameObject(LayerNames[i] + " hinge").transform;
+                hinge.SetParent(_root, false);
+                hinge.localPosition = new Vector3(0f, LayerCentre(i) - LayerThickness * 0.5f, front);
+                // The rock sheet shares its key with the ink on the page, so the ink bleeds into this very coast.
+                var layer = Part(LayerNames[i], hinge, PaperMeshes.Contour(coast + i * 7919, ring),
+                                 new Vector3(islandSize, LayerThickness, islandSize),
+                                 new Vector3(0f, LayerThickness * 0.5f, -front), layerColours[i], castShadows: true);
                 if (i == 0)
                 {
                     // The ground target spans the whole island's height, so a pinch on any sheet lands on it.
@@ -197,9 +217,19 @@ namespace Worldsmith.World
                     ground.displayName = "the village";
                     ground.cellAt = p => LocalToCell(_root.InverseTransformPoint(p));
                 }
-                if (hidden) layer.gameObject.SetActive(false);
+                if (hidden) hinge.gameObject.SetActive(false);
                 _layers.Add(layer);
+                _hinges.Add(hinge);
             }
+
+            // The landmark and the shore: what makes this island the sentence's island.
+            var biomeGo = new GameObject("Landmark and shore");
+            biomeGo.transform.SetParent(_root, false);
+            _biome = biomeGo.AddComponent<BiomeDressing>();
+            yield return _biome.Build(world, this, shape, Mat, wash, FrameBudget);
+            if (build != _buildId || _root == null) yield break;
+            frameStart = Time.realtimeSinceStartup;
+            BuildBursts(wash);
 
             var pieces = new List<Folded>();
             var order = new List<StructurePlan>(world.structures);
@@ -220,6 +250,8 @@ namespace Worldsmith.World
                 piece.gameObject.AddComponent<OutlineShell>(); // built only if someone asks for the hover outline
                 _structures[s.id] = piece;
                 _folds[s.id] = fold;
+                // Lived-in buildings throw a warm pool of light on the ground at night.
+                if (LanternFor(s.kind) > 0f && _biome != null) _biome.AddLightPool(piece.localPosition, CellSize * (s.kind == "tower" || s.kind == "temple" ? 3.4f : 2.7f));
                 SetFold(fold, 0f);
                 pieces.Add(fold);
 
@@ -252,8 +284,9 @@ namespace Worldsmith.World
                 ApplyCreation(sequence, 0f);
                 yield break;
             }
-            for (int i = 0; i < _layers.Count; i++) _layers[i].gameObject.SetActive(true);
+            for (int i = 0; i < _hinges.Count; i++) SetLayerFold(i, 1f);
             if (_plinth != null) _plinth.gameObject.SetActive(true);
+            if (_biome != null) { _biome.SetSea(1f); _biome.Reveal(_biome.RevealDuration); }
             StartCoroutine(UnfoldDecor(build));
             yield return Unfold(pieces, build);
         }
@@ -269,27 +302,22 @@ namespace Worldsmith.World
             var foldSpan = sequence.FoldUpEnd - sequence.InkBleedEnd;
             SetLift(foldSpan > 1e-4f ? Clamp01((t - sequence.InkBleedEnd) / foldSpan) : (t >= sequence.InkBleedEnd ? 1f : 0f));
 
-            for (int i = 0; i < _layers.Count; i++)
-            {
-                var k = sequence.Layer(i, t);
-                var l = _layers[i];
-                if (l == null) continue;
-                // A layer lies flat on the page and lifts while it grows to full size.
-                float inset = 1f - i * 0.06f;
-                float size = islandSize * inset * Mathf.Lerp(0.85f, 1f, k);
-                l.localScale = new Vector3(size, Mathf.Lerp(0.0005f, LayerThickness, k), size);
-                l.gameObject.SetActive(k > 0f);
-            }
+            // Each sheet stands up on its front edge and flops down onto the stack, one after another.
+            for (int i = 0; i < _hinges.Count; i++) SetLayerFold(i, sequence.LayerLinear(i, t));
             if (_plinth != null)
             {
                 var k0 = sequence.Layer(0, t);
                 _plinth.gameObject.SetActive(k0 > 0f);
-                var size = islandSize * Mathf.Lerp(0.9f, PlinthScale, k0);
+                var size = islandSize * Mathf.Lerp(0.9f, 1f, k0);
                 _plinth.localScale = new Vector3(size, PlinthThickness, size);
+                if (_biome != null) _biome.SetSea(k0);
             }
 
-            // Each dressing piece pops up a beat after the one before, once the paths sheet is down.
-            var decorStart = sequence.InkBleedEnd + CreationSequence.LayerStagger * (CreationSequence.LayerCount - 1);
+            // Once the top sheet has landed the landmark rises tier by tier, and the dressing pops up a beat
+            // after the one before.
+            var landed = sequence.LayerStart(CreationSequence.LayerCount - 1) + CreationSequence.LayerDuration * FlopFall;
+            if (_biome != null) _biome.Reveal(t - landed);
+            var decorStart = landed + 0.1f;
             for (int i = 0; i < _decor.Count; i++)
             {
                 if (_decor[i] == null) continue;
@@ -301,6 +329,8 @@ namespace Worldsmith.World
                 var start = sequence.BuildingStart(pair.Key);
                 var local = start == null ? 1f : Clamp01((t - start.Value) / CreationSequence.BuildingDuration);
                 SetFold(pair.Value, local);
+                // Each house pops with a puff of paper scraps and an ink ring, so the eye can follow the wave.
+                if (local > 0f && t < sequence.Duration && _popped.Add(pair.Key)) Burst(pair.Value.Holder, _popped.Count);
             }
         }
 
@@ -371,6 +401,188 @@ namespace Worldsmith.World
                 leg.localPosition = (foot + head) * 0.5f;
                 leg.localRotation = Quaternion.FromToRotation(Vector3.up, along / Mathf.Max(1e-5f, length));
                 leg.localScale = new Vector3(StrutThickness, length, StrutWidth);
+            }
+        }
+
+        /// <summary>How far through a layer's fold it lands flat (the rest is a small paper bounce).</summary>
+        private const float FlopFall = 0.62f;
+
+        /// <summary>
+        /// The hinge angle of a layer at linear progress x: it rises out of its front edge standing up toward the
+        /// player, falls back faster and faster like a dropped card, lands, and bounces once a few degrees.
+        /// </summary>
+        private static float Flop(float x)
+        {
+            if (x <= 0f) return -88f;
+            if (x >= 1f) return 0f;
+            if (x < FlopFall)
+            {
+                var u = x / FlopFall;
+                return -88f * (1f - u * u);
+            }
+            var v = (x - FlopFall) / (1f - FlopFall);
+            return -8f * Mathf.Sin(v * Mathf.PI) * (1f - v);
+        }
+
+        /// <summary>x is the layer's linear fold progress, 0 (not there yet) to 1 (lying on the stack).</summary>
+        private void SetLayerFold(int i, float x)
+        {
+            var hinge = _hinges[i];
+            if (hinge == null) return;
+            var show = x > 0f;
+            if (hinge.gameObject.activeSelf != show) hinge.gameObject.SetActive(show);
+            if (!show) return;
+            // It grows up out of the hinge line first, then falls.
+            var grow = Clamp01(x / 0.2f);
+            grow = 1f - (1f - grow) * (1f - grow) * (1f - grow);
+            hinge.localRotation = Quaternion.Euler(Flop(x), 0f, 0f);
+            hinge.localScale = new Vector3(1f, 1f, Mathf.Max(0.02f, grow));
+        }
+
+        /// <summary>
+        /// Rock, grass and paths in the colours of the sentence's land (dark basalt and green slopes for a volcano,
+        /// sand for a desert, snow for the tundra, glassy blue for crystal), each leaning a little toward the world's
+        /// own first wash so every palette still shows.
+        /// </summary>
+        private static Color[] LayerColours(IslandShape shape, IList<Color> wash)
+        {
+            var w0 = wash[0];
+            var w1 = wash[1 % wash.Count];
+            Color rock, grass, paths;
+            switch (shape.Biome)
+            {
+                case "volcanic":
+                    rock = Color.Lerp(FolioPalette.Ink, FolioPalette.Accent, 0.14f);
+                    grass = Color.Lerp(Color.Lerp(FolioPalette.Ok, FolioPalette.PaperShade, 0.4f), w0, 0.1f);
+                    paths = Color.Lerp(FolioPalette.Paper, FolioPalette.PaperShade, 0.3f);
+                    break;
+                case "desert":
+                    rock = Color.Lerp(Color.Lerp(FolioPalette.Glow, FolioPalette.Accent, 0.35f), FolioPalette.Ink, 0.2f);
+                    grass = Color.Lerp(FolioPalette.Paper, FolioPalette.Glow, 0.5f);
+                    paths = Color.Lerp(FolioPalette.Paper, FolioPalette.Glow, 0.22f);
+                    break;
+                case "crystal":
+                    rock = Color.Lerp(FolioPalette.Night, FolioPalette.InkDim, 0.4f);
+                    grass = Color.Lerp(FolioPalette.Paper, new Color(0.56f, 0.78f, 0.84f), 0.4f);
+                    paths = Color.Lerp(FolioPalette.Paper, new Color(0.86f, 0.94f, 0.97f), 0.5f);
+                    break;
+                case "tundra":
+                    rock = Color.Lerp(FolioPalette.InkDim, FolioPalette.Night, 0.3f);
+                    grass = Color.Lerp(FolioPalette.Paper, Color.white, 0.55f);
+                    paths = Color.Lerp(FolioPalette.Paper, FolioPalette.PaperShade, 0.35f);
+                    break;
+                case "jungle":
+                    rock = Color.Lerp(FolioPalette.Ok, FolioPalette.Ink, 0.5f);
+                    grass = Color.Lerp(FolioPalette.Ok, FolioPalette.Paper, 0.18f);
+                    paths = Color.Lerp(FolioPalette.Paper, FolioPalette.Glow, 0.3f);
+                    break;
+                default:
+                    rock = Color.Lerp(Color.Lerp(FolioPalette.PaperShade, FolioPalette.InkDim, 0.55f), w0, 0.2f);
+                    grass = Color.Lerp(Color.Lerp(FolioPalette.Ok, FolioPalette.Paper, 0.38f), w0, 0.15f);
+                    paths = Color.Lerp(FolioPalette.Paper, w1, 0.25f);
+                    break;
+            }
+            return new[] { rock, grass, paths };
+        }
+
+        /// <summary>The sheet around the island: a soft paper sea, deeper for a glass reef, sand for a desert, pale for ice.</summary>
+        private static Color ShoreColour(IslandShape shape)
+        {
+            var sea = new Color(0.36f, 0.52f, 0.72f);
+            switch (shape.Shore)
+            {
+                case Shore.Sand: return Color.Lerp(FolioPalette.Paper, FolioPalette.Glow, 0.4f);
+                case Shore.Ice: return Color.Lerp(FolioPalette.Paper, new Color(0.72f, 0.84f, 0.94f), 0.65f);
+                default: return shape.Biome == "crystal" ? Color.Lerp(sea, FolioPalette.Night, 0.35f) : Color.Lerp(FolioPalette.Paper, sea, 0.6f);
+            }
+        }
+
+        /// <summary>Two small particle systems on the island: paper scraps and an ink ring for every house that pops.</summary>
+        private void BuildBursts(IList<Color> wash)
+        {
+            var scraps = FolioMaterials.ParticleScraps;
+            if (scraps == null) return;
+            _burstColours = new Color[wash.Count + 2];
+            for (var i = 0; i < wash.Count; i++) _burstColours[i] = Color.Lerp(wash[i], FolioPalette.Paper, 0.15f);
+            _burstColours[wash.Count] = FolioPalette.Paper;
+            _burstColours[wash.Count + 1] = FolioPalette.Accent;
+
+            _confetti = BurstSystem("Pop scraps", scraps, PaperMeshes.Confetti, 0.55f, 120);
+            var main = _confetti.main;
+            main.startSize = 0.0038f;
+            main.startRotation3D = true;
+            main.gravityModifier = 0.45f;
+
+            _inkRings = BurstSystem("Pop rings", scraps, PaperMeshes.Ring, 0.5f, 24);
+            main = _inkRings.main;
+            main.startSize3D = true;
+            main.startSizeX = 0.007f;
+            main.startSizeY = 0.0003f;
+            main.startSizeZ = 0.007f;
+            main.startColor = new Color(FolioPalette.Ink.r, FolioPalette.Ink.g, FolioPalette.Ink.b, 0.85f);
+            main.gravityModifier = 0f;
+            var size = _inkRings.sizeOverLifetime;
+            size.enabled = true;
+            size.separateAxes = true;
+            size.x = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 1f, 0f, 4f), new Keyframe(1f, 3.2f, 0.5f, 0f)));
+            size.y = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(1f, 1f)));
+            size.z = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 1f, 0f, 4f), new Keyframe(1f, 3.2f, 0.5f, 0f)));
+        }
+
+        private ParticleSystem BurstSystem(string name, Material material, Mesh mesh, float lifetime, int max)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(_root, false);
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = ps.main;
+            main.loop = true;
+            main.playOnAwake = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.Local; // rides with the island as it rises
+            main.startLifetime = lifetime;
+            main.startSpeed = 0f;
+            main.maxParticles = max;
+            var emission = ps.emission;
+            emission.enabled = false; // only Emit() makes particles
+            var shape = ps.shape;
+            shape.enabled = false;
+            var colour = ps.colorOverLifetime;
+            colour.enabled = true;
+            var fade = new Gradient();
+            fade.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                         new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.6f), new GradientAlphaKey(0f, 1f) });
+            colour.color = fade;
+            var r = go.GetComponent<ParticleSystemRenderer>();
+            r.renderMode = ParticleSystemRenderMode.Mesh;
+            r.mesh = mesh;
+            r.alignment = ParticleSystemRenderSpace.Local;
+            r.sharedMaterial = material;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            ps.Play();
+            return ps;
+        }
+
+        /// <summary>Six paper scraps fly up from a building as it pops, and an ink ring spreads on the ground under it.</summary>
+        private void Burst(Transform holder, int index)
+        {
+            if (holder == null || _confetti == null || _burstColours == null) return;
+            var at = holder.localPosition;
+            var p = new ParticleSystem.EmitParams();
+            for (var i = 0; i < 6; i++)
+            {
+                var a = (i + Random.value * 0.7f) * (Mathf.PI * 2f / 6f);
+                p.position = at + new Vector3(Mathf.Cos(a) * CellSize * 0.3f, CellSize * 0.5f, Mathf.Sin(a) * CellSize * 0.3f);
+                p.velocity = new Vector3(Mathf.Cos(a) * 0.07f, Random.Range(0.13f, 0.21f), Mathf.Sin(a) * 0.07f);
+                p.startColor = _burstColours[(index + i) % _burstColours.Length];
+                p.rotation3D = new Vector3(Random.value * 360f, Random.value * 360f, Random.value * 360f);
+                p.angularVelocity3D = new Vector3(Random.Range(-600f, 600f), Random.Range(-600f, 600f), Random.Range(-600f, 600f));
+                _confetti.Emit(p, 1);
+            }
+            if (_inkRings != null)
+            {
+                var ring = new ParticleSystem.EmitParams { position = at + Vector3.up * 0.0006f };
+                _inkRings.Emit(ring, 1);
             }
         }
 
