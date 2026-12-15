@@ -1,15 +1,21 @@
 # Demo video: script and shot list
 
-Target length 2:55 at most (the limit is 3:00). Public on YouTube. Use music you have the rights to (YouTube Audio
-Library, for example) or none. Voiceover is optional; the lines below work read aloud or as captions.
+Target length 2:55 at most (the limit is 3:00). Public on YouTube. Use music you have the rights to (the trailer's
+score is synthesised in `tools/trailer`, so it qualifies) or none. Voiceover is optional; the lines below work read
+aloud or as captions.
 
-App shots come from the PICO Emulator when it runs again (an early build ran there on Dec 13; see the known issue in
-[SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label)).
-If it doesn't run in time, use the fallback plan at the end. Label every shot honestly on screen: "PICO Emulator",
-"in-engine render, no passthrough" or "screen recording".
+**The video must include footage of Worldsmith running in the PICO Emulator or on a PICO headset.** The rules require
+it, and a video made only of in-engine renders and screen recordings does not meet them, however it is labelled. So
+the emulator has to run again before recording (an early build ran there on Dec 13; see the known issue in
+[SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label)). Nothing has run in the emulator or on a headset
+since, so none of the footage that exists today is emulator footage. In-engine renders may still go in, as short
+labelled inserts (see the end of this page). Label every shot honestly on screen: "PICO Emulator", "in-engine render,
+no passthrough" or "screen recording".
 
 ## Before recording
-- Use the release APK in Showcase mode, so every take is the same.
+- Use the newest release APK, built from `main` (v0.3.0 once published; v0.2.0 lacks the passthrough, controller,
+  eye-tracking and look-back changes), in Showcase mode, so every take is the same.
+- Say "on your real table" only over footage that shows passthrough. The emulator and the in-engine render don't.
 - Turn on the emulator's webcam hand simulation, sit in good light, plain background behind your hands.
 - 1920x1080, 30 or 60 fps. Hide the desktop and notifications.
 - Do one full dry run: open, Ember Cove, whisper, rain, gaze, time to day 2, chronicle, new page (two presses).
@@ -28,13 +34,15 @@ If it doesn't run in time, use the fallback plan at the end. Label every shot ho
 | 7 | 1:05 to 1:32 | The room escape. Pull both hands apart to reach day 2. A paper bridge grows to a new surface, a porter walks it, a rope lowers to the floor, an outpost unfolds with a red pennant and its name | "And then they leave the book." |
 | 8 | 1:32 to 1:45 | Pinch the Chronicle ribbon. The chronicle: day headings, your deeds in red ink, a line that begins "It is written" | "They write their own history, and their faith in you." |
 | 9 | 1:45 to 2:05 | **Needs relay deployed.** Pinch the quill, type a new sentence, and a world Claude designed rises. Caption the sentence on screen. Without a relay, replace with: pinch the New page ribbon twice and pick "Islands of singing crystal where people trade in echoes" (The Glass Reef), captioned "bundled Showcase world" | "Any sentence, a new world." (relay) or "Turn the page for a different world." (fallback) |
-| 10 | 2:05 to 2:29 | The agentic build, about 24 seconds: Claude Code in a terminal running the setup and the tests; `docs/AI_WORKFLOW.md` scrolling; green core-ci and relay-ci runs; the Build PICO APKs run finishing and the v0.2.0 release page with `Worldsmith.apk` | "Built by one person directing Claude Code with the PICO CLI: setup, code, tests, the cloud APK build, all logged." |
+| 10 | 2:05 to 2:29 | The agentic build, about 24 seconds: Claude Code in a terminal running the setup and the tests; `docs/AI_WORKFLOW.md` scrolling; green core-ci and relay-ci runs; the Build PICO APKs run finishing and the release page with `Worldsmith.apk` | "Built by one person directing Claude Code with the PICO CLI: setup, code, tests, the cloud APK build, all logged." |
 | 11 | 2:29 to 2:43 | Diagram ([media/architecture.svg](media/architecture.svg)): headset, relay, Claude, validator, simulation, offline brain. Then "186 + 47 tests in CI" | "Claude proposes, the simulation decides. Keys stay off the headset, and it runs offline." |
 | 12 | 2:43 to 2:55 | The island at dusk, lanterns glowing through paper, a villager waves. End card: repo link and #PICOSpaceProgram | "Worldsmith. Open source on GitHub." |
 
-## Fallback plan: no emulator capture
+## In-engine inserts (not a replacement for emulator footage)
 
-If the app still can't be captured in the PICO Emulator by recording day:
+The emulator footage carries the video. In-engine renders can add close-ups the emulator window can't show well, each
+a few seconds long and labelled. If the app still can't be captured in the PICO Emulator by recording day, the video
+does not meet the rules yet: keep working on the emulator (or a headset) rather than submitting renders alone.
 
 1. Run the **Film in-engine footage** workflow (`.github/workflows/capture.yml`) from the Actions tab. It plays the
    real scene in a PlayMode test (about 65 seconds of film) and outputs a 1080p landscape cut, a vertical cut and 4K
@@ -42,14 +50,16 @@ If the app still can't be captured in the PICO Emulator by recording day:
    whisper cards and the villager's reply, rain over a building, sun, night with lanterns, the paper bridge on day 2,
    the outpost on day 3 and the chronicle. Pinches and palms go in through the same input path as a tracked hand;
    no hands are drawn.
-2. Use it for shots 1 to 8 (shot 4 without the held thought) and 12. Caption each one "in-engine render, no passthrough".
+2. Cut short close-ups from it for shots 1 to 8 (shot 4 without the held thought) and 12, next to the emulator
+   footage of the same moment. Caption each one "in-engine render, no passthrough".
 3. The capture shows what the gestures do, not the hands doing them. If that reads unclearly, cut in the gestures
-   diagram ([media/gestures.svg](media/gestures.svg)) for a second before shots 4, 5 and 7. The longer capture has
-   not run in CI yet: check its stills before planning around them.
+   diagram ([media/gestures.svg](media/gestures.svg)) for a second before shots 4, 5 and 7. The longer capture ran in
+   CI on Dec 15 (a 66 second film and 13 stills), before villagers learned to stop and look back, so film the gaze
+   shot again from `main`.
 4. Shot 9 uses the fallback line unless the relay is deployed. Shots 10 and 11 are screen recordings and don't
    change.
-5. Before uploading, re-read the rules on what the video must show. The original plan assumed real emulator capture
-   is required; if it is, say plainly in the Devpost text which shots are in-engine renders.
+5. Before uploading, check that the emulator (or headset) footage is in the cut, and say plainly in the Devpost text
+   which shots are in-engine renders.
 
 ## After recording
 - Check the length is under 3:00 and the audio is clean.
