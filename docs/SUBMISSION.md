@@ -6,7 +6,9 @@ The Worldsmith entry to Build with AI: PICO Space Program, section by section, r
 ## Fill-ins before submitting
 - [ ] Demo video link (public YouTube, under 3 minutes, no copyrighted music) and team members.
 - [ ] Status and Challenges, if the current build runs on PICO or the relay is deployed before the deadline.
-- [ ] APK and testing links: v0.2.0, or a newer tag if one is released before submitting (a published release never changes).
+- [ ] APK and testing links: v0.3.0, built from `main` with the Build PICO APKs workflow, once it has been released and
+  run in the PICO Emulator (a published release never changes). v0.2.0 is older than `main` and lacks the fixes
+  listed under Status.
 - [ ] Submit before Feb 1, 2027, 12:00 PM PT.
 
 ---
@@ -74,13 +76,20 @@ on real tables and floors from PICO's scene capture, or on paper plateaus beside
 > - 186 Core tests and 47 relay tests pass; CI runs them on every push that touches them.
 > - An early build launched in the PICO Emulator on the developer's laptop on Dec 13. Its screenshots showed text
 >   errors and layout problems, which were fixed.
-> - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough: a 52 second run with a
->   gaze, a whisper, rain, sun, night and day 2, with no errors in the log.
+> - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough. The longer capture passed
+>   in CI on Dec 15: a 66 second film and 13 stills with a gaze, a whisper, rain, sun, night, the bridge on day 2,
+>   the outpost on day 3 and the chronicle.
 >
 > **Not verified yet**
-> - Since that first run, a pico-cli 1.0.0 bug has kept the emulator from starting, so the current code, with its
->   passthrough, hand, eye, controller and room input, has not run in the emulator or on a headset.
-> - The relay is not deployed, so the judge build runs offline. Frame rate has not been profiled.
+> - Since that first run, a pico-cli 1.0.0 bug has kept the emulator from starting, so no later build, v0.2.0
+>   included, has run in the emulator, and no build has run on a headset. Passthrough, hand, eye, controller and
+>   room input are untested on PICO.
+> - v0.2.0 is older than `main`. Since it, `main` turns passthrough on at launch and on every resume, declares
+>   controllers and hands instead of hands only, turns on eye tracking, asks for the spatial-data permission before
+>   reading the room, asks for 90 Hz where offered, keeps the village turn from stalling and drops the mouse
+>   stand-in from the headset build. None of that has run on PICO yet.
+> - The relay is not deployed and the APK ships with no relay address, so the judge build always runs on the offline
+>   village brain: no AI model runs inside it. Frame rate has not been profiled.
 
 ## Inspiration
 Generative AI rarely makes a place you can lean over and come back to, and mixed reality rarely puts things on your
@@ -100,10 +109,12 @@ requests at 32 KB and upstream calls at 40 seconds (6 for a village tick), and r
 The Showcase worlds pass the same validator with zero repairs, and an offline village brain runs them on the same
 simulation. Any relay error falls back to it mid-turn.
 
-**Built for PICO.** Passthrough, scene capture, and eye tracking with head direction as the fallback. Hand tracking
-through XR Hands, guarded against noise: pinch hysteresis, the tap ray taken at pinch start, no phantom swipe on the
-first tracked frame, swipes measured across the book. A controller fallback that stands down whenever hands are
-tracked. Fixed foveated rendering on, mixed reality capture off, a pause on focus loss.
+**Built for PICO.** Passthrough turned on at launch and again on every resume, scene capture behind PICO's
+spatial-data permission, and eye tracking with head direction as the fallback, all written against the PICO SDK's
+own calls but not yet tried on a headset. Hand tracking through XR Hands (PICO's own hand subsystem), guarded against
+noise: pinch hysteresis, the tap ray taken at pinch start, no phantom swipe on the first tracked frame, swipes
+measured across the book. A controller fallback that stands down whenever hands are tracked. Fixed foveated
+rendering on, mixed reality capture off, 90 Hz where the headset offers it, a pause on focus loss.
 
 **The Folio look and sound.** A custom URP paper shader, procedural paper geometry with a hand-cut coastline per
 world, and no audio files: a small synthesiser builds every sound at start-up. The APK builds with GameCI on every
@@ -116,7 +127,7 @@ One person directed Claude Code, with the PICO CLI and PICO's MCP knowledge serv
 - Designed the headset-relay contract first, then wrote the relay, Core and the Unity runtime, each with tests, the
   cloud APK build and the CI capture.
 - Ran scored reviews: six independent reviewer agents scored six areas (overall 5.2, then 6.3 after round 1's
-  fixes); round 2 is in progress.
+  fixes), with further rounds on Dec 15 (see `docs/AI_WORKFLOW.md`).
 
 In the app, Claude Sonnet (worlds) and Claude Haiku (village turns) run through the Anthropic API behind the relay.
 
@@ -149,6 +160,7 @@ claude, anthropic-api, claude-code, pico-cli, node.js, github-actions, gameci, f
 
 ## Links
 - Code (MIT): https://github.com/shubhamjh15/worldsmith-pico
-- APK: https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0 (Worldsmith.apk, arm64, 47 MB)
+- APK: [v0.3.0 release link] (Worldsmith.apk, arm64). Until then the latest is
+  https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0 (47 MB), which is older than `main`.
 - Testing instructions: https://github.com/shubhamjh15/worldsmith-pico/blob/main/docs/TESTING.md
 - Demo video (public YouTube, under 3 minutes): [link]
