@@ -75,6 +75,7 @@ namespace Worldsmith.World
             public Transform Hinge;
             public Transform Roof;
             public Vector3 RoofScale;
+            public float Height; // above the top sheet, to about halfway up the roof: where rain lands on it
         }
 
         private readonly Dictionary<string, Transform> _structures = new Dictionary<string, Transform>();
@@ -134,6 +135,41 @@ namespace Worldsmith.World
         {
             float half = islandSize * 0.5f;
             return new Vector3(-half + (c.x + 0.5f) * CellSize, 0f, -half + (c.y + 0.5f) * CellSize);
+        }
+
+        /// <summary>
+        /// The height (in this transform's space, lift included) of whatever rain falling at a local x, z lands on: a
+        /// building's roof, the landmark's slopes, the top sheet, a terrace ledge along the coast, or the sea (or sand,
+        /// or ice) sheet. False beyond the sea sheet, where nothing of the island's is below.
+        /// </summary>
+        public bool SurfaceAt(Vector3 local, out float y)
+        {
+            y = 0f;
+            if (Shape == null || islandSize <= 1e-5f) return false;
+            var x = local.x / islandSize;
+            var z = local.z / islandSize;
+            var d = Mathf.Sqrt(x * x + z * z);
+            var a = Mathf.Atan2(z, x);
+            var top = IslandShape.RadiusAt(Shape.Top, a);
+            float h;
+            if (d <= top)
+            {
+                h = SurfaceY + BiomeDressing.LandmarkHeightAt(Shape, islandSize, local.x, local.z);
+                var half = CellSize * 0.42f;
+                foreach (var pair in _folds)
+                {
+                    var f = pair.Value;
+                    if (f.Holder == null || !f.Holder.gameObject.activeSelf) continue;
+                    var p = f.Holder.localPosition;
+                    if (Mathf.Abs(local.x - p.x) < half && Mathf.Abs(local.z - p.z) < half) h = Mathf.Max(h, SurfaceY + f.Height);
+                }
+            }
+            else if (d <= top + IslandShape.TerraceStep) h = SurfaceY - LayerThickness;
+            else if (d <= top + 2f * IslandShape.TerraceStep) h = SurfaceY - 2f * LayerThickness;
+            else if (d <= IslandShape.RadiusAt(Shape.Sea, a)) h = SeaY;
+            else return false;
+            y = h + Lift;
+            return true;
         }
 
         public Transform FindStructure(string id) => id != null && _structures.TryGetValue(id, out var t) ? t : null;
@@ -750,7 +786,7 @@ namespace Worldsmith.World
                         box.size = new Vector3(depth, CellSize * HeightFor(s.kind), depth);
                         box.center = new Vector3(0f, box.size.y * 0.5f, 0f);
                     }
-                    return new Folded { Holder = holder, Hinge = hinge };
+                    return new Folded { Holder = holder, Hinge = hinge, Height = CellSize * HeightFor(s.kind) };
                 }
             }
             return MakePlaceholder(s, wash, index);
@@ -795,7 +831,7 @@ namespace Worldsmith.World
             var roof = Part("Roof", content, PaperMeshes.GableRoof, new Vector3(w * 1.25f, w * 0.9f, w * 1.12f), new Vector3(0f, h, 0f), roofColour, castShadows: true);
             roof.localRotation = Quaternion.Euler(0f, (index % 2) * 90f, 0f); // ridges vary, like a real village
 
-            return new Folded { Holder = holder, Hinge = hinge, Roof = roof, RoofScale = roof.localScale };
+            return new Folded { Holder = holder, Hinge = hinge, Roof = roof, RoofScale = roof.localScale, Height = h + w * 0.27f };
         }
 
         /// <summary>
@@ -855,7 +891,7 @@ namespace Worldsmith.World
                      Color.Lerp(roofColour, FolioPalette.Paper, 0.35f), castShadows: false);
                 Part("Pyramid", top, PaperMeshes.PyramidRoof, new Vector3(w * 1.3f, w * 1.05f, w * 1.3f), Vector3.zero, roofColour, castShadows: true);
             }
-            return new Folded { Holder = holder, Hinge = hinge, Roof = top, RoofScale = Vector3.one };
+            return new Folded { Holder = holder, Hinge = hinge, Roof = top, RoofScale = Vector3.one, Height = h + w * 0.5f };
         }
 
         /// <summary>
