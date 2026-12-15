@@ -6,7 +6,7 @@ The Worldsmith entry to Build with AI: PICO Space Program, section by section, r
 ## Fill-ins before submitting
 - [ ] Demo video link (public YouTube, under 3 minutes, no copyrighted music) and team members.
 - [ ] Status and Challenges, if the current build runs on PICO or the relay is deployed before the deadline.
-- [ ] APK and testing links: v0.1.0, or the new tag once the next release is out (a published release never changes).
+- [ ] APK and testing links: v0.2.0, or a newer tag if one is released before submitting (a published release never changes).
 - [ ] Submit before Feb 1, 2027, 12:00 PM PT.
 
 ---
@@ -70,17 +70,16 @@ on real tables and floors from PICO's scene capture, or on paper plateaus beside
 
 ## Status
 > **Verified**
-> - The v0.1.0 APK (arm64, 46 MB) builds in the cloud from a clean checkout and is published as a GitHub release.
+> - The v0.2.0 APK (arm64, 47 MB) builds in the cloud from a clean checkout and is published as a GitHub release.
 > - 186 Core tests and 45 relay tests pass; CI runs them on every push that touches them.
 > - An early build launched in the PICO Emulator on the developer's laptop on Dec 13. Its screenshots showed text
 >   errors and layout problems, which were fixed.
-> - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough (on an earlier build; the
->   longer capture with a gaze, a whisper and day 2 has not run yet).
+> - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough: a 52 second run with a
+>   gaze, a whisper, rain, sun, night and day 2, with no errors in the log.
 >
 > **Not verified yet**
 > - Since that first run, a pico-cli 1.0.0 bug has kept the emulator from starting, so the current code, with its
 >   passthrough, hand, eye, controller and room input, has not run in the emulator or on a headset.
-> - v0.1.0 predates the controller fallback, the ribbons and the villager errands. A new release follows.
 > - The relay is not deployed, so the judge build runs offline. Frame rate has not been profiled.
 
 ## Inspiration
@@ -150,7 +149,6 @@ claude, anthropic-api, claude-code, pico-cli, node.js, github-actions, gameci, f
 
 ## Links
 - Code (MIT): https://github.com/shubhamjh15/worldsmith-pico
-- APK: https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.1.0 (Worldsmith.apk, arm64, 46 MB; the current
-  release, a new release follows)
-- Testing instructions for this APK: https://github.com/shubhamjh15/worldsmith-pico/blob/v0.1.0/docs/TESTING.md
+- APK: https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0 (Worldsmith.apk, arm64, 47 MB)
+- Testing instructions: https://github.com/shubhamjh15/worldsmith-pico/blob/main/docs/TESTING.md
 - Demo video (public YouTube, under 3 minutes): [link]

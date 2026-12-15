@@ -4,11 +4,7 @@ This file has two parts: how judges install and run the app, and how we test it 
 
 ## For judges
 
-> **Which build this page describes:** the code on `main`, which the next release ships. The current release,
-> [v0.1.0](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.1.0), was built before the controller
-> fallback, the two ribbons and the villager errands; for that APK follow
-> [TESTING.md at v0.1.0](https://github.com/shubhamjh15/worldsmith-pico/blob/v0.1.0/docs/TESTING.md). A new release
-> follows.
+> **Which build this page describes:** the current release, [v0.2.0](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0), and the code on `main`.
 >
 > **Status:** an early build launched in the PICO Emulator on Dec 13 and showed text and layout problems, which were
 > fixed. Since then a pico-cli 1.0.0 bug has kept the emulator from starting
@@ -20,10 +16,10 @@ This file has two parts: how judges install and run the app, and how we test it 
 
 | | |
 | --- | --- |
-| Release | [v0.1.0](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.1.0) (current; a new release follows) |
-| File | `Worldsmith.apk`, arm64, 46 MB |
+| Release | [v0.2.0](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0) |
+| File | `Worldsmith.apk`, arm64, 47 MB |
 | Package id | `com.shubhamjh15.worldsmith` |
-| SHA-256 | listed in the [v0.1.0 release notes](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.1.0) |
+| SHA-256 | listed in the [v0.2.0 release notes](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0) |
 
 1. Install the standalone PICO Emulator (Windows or macOS) with PICO's official setup guide, and turn on its webcam
    hand simulation.
@@ -116,7 +112,7 @@ tracking.
 | Black screen after launch | Give it a few seconds to load. If it stays black, quit the app and launch it again, then capture logcat (below). |
 | Old build or odd behaviour | Reinstall over the old one: `adb uninstall com.shubhamjh15.worldsmith`, then install again as above. |
 | See what the app reports | `adb logcat -s Unity` shows Unity's log; the app's own log lines start with `[Worldsmith]`. Filter for it with `adb logcat -s Unity \| grep Worldsmith` (macOS, Linux) or `adb logcat -s Unity \| findstr Worldsmith` (Windows). |
-| Check the download | Compare the file's SHA-256 with the value in the [v0.1.0 release notes](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.1.0): `certutil -hashfile Worldsmith.apk SHA256` (Windows) or `shasum -a 256 Worldsmith.apk` (macOS, Linux). |
+| Check the download | Compare the file's SHA-256 with the value in the [v0.2.0 release notes](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0): `certutil -hashfile Worldsmith.apk SHA256` (Windows) or `shasum -a 256 Worldsmith.apk` (macOS, Linux). |
 
 ## While building
 

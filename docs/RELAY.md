@@ -2,7 +2,7 @@
 
 The app works without the relay: the three Showcase worlds and the offline village brain are bundled in the APK.
 The relay adds the live parts: a new world from any sentence you write, and villagers that think with Claude. It
-keeps every API key off the headset. The relay is ready to deploy but not deployed for the v0.1.0 judges' build. It
+keeps every API key off the headset. The relay is ready to deploy but not deployed for the v0.2.0 judges' build. It
 also has a route for optional Tripo hero models (`/v1/asset`), which the app doesn't call yet.
 
 ## What you need

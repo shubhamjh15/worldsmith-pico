@@ -27,7 +27,7 @@
 - `unity/` is a PICO OS 6 XR project on Unity 6000.6.12f1; first Unity compile and EditMode tests on the laptop
 - Cloud APK build with GameCI on GitHub Actions from a clean checkout
 - In-engine capture: a PlayMode test films the demo in CI (no passthrough)
-- v0.1.0 released: [Worldsmith.apk](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.1.0), arm64, 46 MB
+- v0.1.0 released, then [v0.2.0](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0) with the controller fallback, the ribbons and the village story (arm64, 47 MB)
 - An early build launched in the PICO Emulator on Dec 13; the text errors and layout problems it showed are fixed
 - Relay hardening: request caps, a 32 KB body limit, a 40 second upstream timeout, a bounded rate limiter, 45 tests
 - Controller fallback: trigger, grip, A/X and B/Y stand in for hands whenever no hands are tracked
@@ -41,8 +41,6 @@
 
 ## Not done yet
 - Run the current app end to end in the PICO Emulator (blocked by the pico-cli 1.0.0 emulator version-label bug) and on a headset
-- Publish a new release with the controller fallback, the ribbons and the village story (v0.1.0 predates them)
-- Run the extended in-engine capture in CI
 - Tune gesture thresholds on PICO hand tracking, and profile frame rate and draw calls
 - Deploy the relay, so a typed sentence becomes a new world instead of opening a Showcase world
 - Load Tripo hero models in the app (the relay route exists; the app doesn't call it)

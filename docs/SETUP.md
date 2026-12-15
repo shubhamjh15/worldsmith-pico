@@ -53,11 +53,11 @@ Then:
 ## Step 3: publish the judges' APK (when the app is ready)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools/release.ps1 -Apk unity/Builds/Worldsmith.apk -Version v0.1.0
+powershell -ExecutionPolicy Bypass -File tools/release.ps1 -Apk unity/Builds/Worldsmith.apk -Version v0.3.0
 ```
 
-The current judges' build, [v0.1.0](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.1.0), is already
-published (by the cloud build below), so a later build needs a new tag such as `v0.2.0`. The script tags the commit, uploads `Worldsmith.apk` as a GitHub release with install notes and the file's SHA-256, and
+The current judges' build, [v0.2.0](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0), is already
+published (by the cloud build below), so a later build needs a new tag such as `v0.3.0`. The script tags the commit, uploads `Worldsmith.apk` as a GitHub release with install notes and the file's SHA-256, and
 refuses to overwrite an existing release (the rules say the submitted release must not change). Needs the GitHub
 CLI signed in to your account.
 
@@ -95,4 +95,4 @@ run the same arm64 APK. A cloud-built APK has not run in the emulator yet (see t
 It needs a Unity Personal licence as three repository secrets (Settings > Secrets and variables > Actions):
 `UNITY_LICENSE` (the whole text of `C:\ProgramData\Unity\Unity_lic.ulf` from a PC signed in to Unity Hub),
 `UNITY_EMAIL` and `UNITY_PASSWORD`. Until they exist, pushes skip the build. Run it by hand from the Actions
-tab, and fill in a new tag such as `v0.1.0` to also publish `Worldsmith.apk` as a GitHub release.
+tab, and fill in a new tag such as `v0.3.0` to also publish `Worldsmith.apk` as a GitHub release.

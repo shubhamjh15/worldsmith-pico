@@ -3,7 +3,7 @@
 [![core-ci](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/core-ci.yml/badge.svg)](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/core-ci.yml)
 [![relay-ci](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/relay-ci.yml/badge.svg)](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/relay-ci.yml)
 [![Build PICO APKs](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/apk.yml/badge.svg)](https://github.com/shubhamjh15/worldsmith-pico/actions/workflows/apk.yml)
-[![Latest release](https://img.shields.io/github/v/release/shubhamjh15/worldsmith-pico)](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.1.0)
+[![Latest release](https://img.shields.io/github/v/release/shubhamjh15/worldsmith-pico)](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **A living world that grows in your hands.**
@@ -35,7 +35,7 @@ judge build needs no network, account or API key.
 
 ## Status
 
-> **Verified:** the [v0.1.0 APK](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.1.0) (arm64, 46 MB)
+> **Verified:** the [v0.2.0 APK](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0) (arm64, 47 MB)
 > builds in the cloud from a clean checkout. 186 Core tests and 45 relay tests pass, and CI runs them on every push
 > that touches them. An early build launched in the PICO Emulator on the developer's laptop on Dec 13; its
 > screenshots showed text errors and layout problems, which were fixed. The demo plays in the real Unity scene in a
@@ -43,8 +43,7 @@ judge build needs no network, account or API key.
 >
 > **Not verified yet:** since that first run, a pico-cli 1.0.0 bug has kept the emulator from starting
 > ([known issue](docs/SETUP.md#known-issue-pico-cli-100-emulator-version-label)), so the current code has not run in
-> the emulator or on a headset. v0.1.0 predates the controller fallback, the ribbons and the villager errands; a new
-> release follows. The relay is ready to deploy but not deployed. Frame rate has not been profiled.
+> the emulator or on a headset. The relay is ready to deploy but not deployed. Frame rate has not been profiled.
 >
 > Plan and progress: [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -53,13 +52,11 @@ judge build needs no network, account or API key.
 About 5 minutes to install once the PICO Emulator is set up, and about 3 minutes to try.
 
 1. Install the PICO Emulator with PICO's official setup guide.
-2. Download `Worldsmith.apk` from the [v0.1.0 release](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.1.0)
-   (the current release; a new release follows).
+2. Download `Worldsmith.apk` from the [v0.2.0 release](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0).
 3. `pico-cli app install Worldsmith.apk` then `pico-cli app launch`, or with adb:
    `adb install -r Worldsmith.apk` then `adb shell monkey -p com.shubhamjh15.worldsmith 1`.
-4. Pinch a seed card on the open page. Steps for this build:
-   [TESTING.md at v0.1.0](https://github.com/shubhamjh15/worldsmith-pico/blob/v0.1.0/docs/TESTING.md). Steps for
-   the code on `main`, which the next release ships: [docs/TESTING.md](docs/TESTING.md).
+4. Pinch a seed card on the open page. Steps:
+   [docs/TESTING.md](docs/TESTING.md).
 
 ## How it works
 
