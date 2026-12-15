@@ -217,6 +217,9 @@ namespace Worldsmith.World
             float dt = Mathf.Min(Time.deltaTime, CoreMotion.MaxDeltaTime);
             var target = _island.CellToLocal(State.Cell) + Vector3.up * _island.TopY;
             var p = transform.localPosition;
+            // A villager the giant is looking at stops where they stand to look back; once the giant looks
+            // away they walk on to wherever their day has taken them in the meantime.
+            if (_watched) target = new Vector3(p.x, target.y, p.z);
             var next = new Vector3(CoreMotion.Damp(p.x, target.x, 8f, dt), target.y, CoreMotion.Damp(p.z, target.z, 8f, dt));
             if ((next - p).sqrMagnitude > 1e-12f) transform.localPosition = next;
 

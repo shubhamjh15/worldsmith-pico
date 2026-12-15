@@ -143,7 +143,7 @@ namespace Worldsmith.Tests
                 Debug.Log($"[DemoCapture] Nearest building to {hero.name}'s head: {near:F3} m.");
             }
             Debug.Log($"[DemoCapture] Following {(hero != null ? hero.name : "nobody")} from yaw {heroYaw:F0}.");
-            DropSightColliders();
+            if (hero == null) DropSightColliders();
 
             if (hero != null)
             {
@@ -151,7 +151,27 @@ namespace Worldsmith.Tests
                 //    Four seconds of looking is a stare, which the village writes down. Filmed close and low,
                 //    from a side with nothing in front of them, and held until they speak.
                 _lookAt = hero.transform;
-                yield return Shot(6.5f, t => OrbitAt(Head(hero.transform), heroYaw - 6f + 12f * t, GazeDistance + 0.03f * (1f - t), GazeHeight), at: 6f, still: "05-gaze", mark: "gaze");
+                // Until the villager notices and stops, they may walk on; every few frames the camera checks it
+                // still sees them and, if a house has come between, eases round to the nearest clear side.
+                var aimYaw = heroYaw;
+                var gazeFrame = 0;
+                var turns = 0;
+                yield return Shot(6.5f, t =>
+                {
+                    var head = Head(hero.transform);
+                    var dist = GazeDistance + 0.03f * (1f - t);
+                    if (gazeFrame++ % 6 == 0)
+                    {
+                        Physics.SyncTransforms();
+                        var dir = Quaternion.AngleAxis(heroYaw - 6f + 12f * t, _anchor.up) * -_anchor.forward;
+                        if (!Clear(head + dir * dist + _anchor.up * GazeHeight, head, hero.transform)
+                            && ClearYaw(hero.transform, dist, GazeHeight, out var y)) { aimYaw = y; turns++; }
+                    }
+                    heroYaw = Mathf.LerpAngle(heroYaw, aimYaw, 0.12f);
+                    OrbitAt(head, heroYaw - 6f + 12f * t, dist, GazeHeight);
+                }, at: 6f, still: "05-gaze", mark: "gaze");
+                Debug.Log($"[DemoCapture] Gaze shot turned to a clear side {turns} times; {hero.name} watched: {hero.IsWatched}.");
+                DropSightColliders();
 
                 // 6. A whisper: a pinch on the villager brings three cards; a pinch on one, and they act on it.
                 Tap(hero.transform);
