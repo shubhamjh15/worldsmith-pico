@@ -22,3 +22,6 @@ tools/core-tests/obj/
 unity/.vscode/
 unity/*.slnx
 capture/
+# Python
+__pycache__/
+*.pyc
