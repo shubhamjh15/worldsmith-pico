@@ -42,8 +42,9 @@ EDIT = [
 ]
 # Seconds into a shot to start from, where the opening frames are dull.
 OFFSET = {"write": 0.0, "unfold": 1.6, "gaze": 2.0}
-# Punch in on wide shots: zoom, and the centre of the crop as fractions of the frame.
-ZOOM = {"bridge": (1.8, 0.62, 0.40)}
+# Punch in on wide shots: zoom, and the centre of the crop as fractions of the frame. The capture's day 2
+# and day 3 wides already push in on the diorama, so only a light punch is left to add.
+ZOOM = {"bridge": (1.15, 0.52, 0.47)}
 GAP = 0.45      # breath between lines
 XFADE = 0.4     # crossfade between shots
 LABEL = "In-engine footage. On the headset, the island sits on your real table."

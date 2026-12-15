@@ -8,6 +8,17 @@
 
 **A living world that grows in your hands.**
 
+| | |
+| --- | --- |
+| ![The paper island risen from the atlas page, with houses, trees and a volcano](docs/media/still-03-island-risen.jpg) | ![A gaze ring under the villager the viewer is looking at](docs/media/still-05-gaze.jpg) |
+| The island has folded up out of the page. | A ring marks the villager you are looking at. |
+| ![A villager answers a whisper with a speech slip: "Thanks. I suppose I needed that."](docs/media/still-07-whisper-reply.jpg) | ![The island at night, its windows lit from inside the paper](docs/media/still-10-night-lanterns.jpg) |
+| A villager answers a whisper. | Night: windows glow through the paper. |
+
+*In-engine render, not a headset capture: stills from the CI PlayMode capture of the real Unity scene, with a plain
+table in place of passthrough. They come from the Dec 15 film, so they still show known glitches (villagers clipping into houses, and the
+light turning to dusk too early in the whisper reply).*
+
 Worldsmith is a mixed reality app for PICO. An old atlas lies open on your real table. Write one sentence on its
 blank page, or pinch a seed card such as "A fishing village built on the slopes of a sleeping volcano", and the ink
 bleeds into a coastline, a paper island folds up and lifts off the page on paper struts, houses unfold one by one and
@@ -39,7 +50,7 @@ offline village brain; Claude runs inside the app only in a build configured wit
 ## Status
 
 > **Verified:** the [v0.2.0 APK](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0) (arm64, 47 MB)
-> builds in the cloud from a clean checkout. 186 Core tests and 47 relay tests pass, and CI runs them on every push
+> builds in the cloud from a clean checkout. 216 Core tests and 47 relay tests pass, and CI runs them on every push
 > that touches them. An early build launched in the PICO Emulator on the developer's laptop on Dec 13; its
 > screenshots showed text errors and layout problems, which were fixed. The demo plays in the real Unity scene in a
 > CI PlayMode capture (no passthrough).
@@ -115,7 +126,7 @@ which the app doesn't call yet). See [docs/RELAY.md](docs/RELAY.md).
 
 ### Core simulation (no Unity needed)
 ```bash
-dotnet test tools/core-tests   # 186 tests; .NET 8 SDK; compiles Core with C# 9 like Unity
+dotnet test tools/core-tests   # 216 tests; .NET 8 SDK; compiles Core with C# 9 like Unity
 ```
 
 ### App

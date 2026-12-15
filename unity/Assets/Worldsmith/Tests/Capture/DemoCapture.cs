@@ -36,6 +36,8 @@ namespace Worldsmith.Tests
         private const int Fps = 30;
         private const int FrameW = 2560, FrameH = 1440;   // downscaled to 1080p by ffmpeg, which smooths every edge
         private const int StillW = 3840, StillH = 2160;
+        private const float TableSize = 40f;
+        private static readonly Color TableColour = new Color(0.23f, 0.19f, 0.17f);
         private const string Seed = "A fishing village built on the slopes of a sleeping volcano";
 
         private Camera _cam;
@@ -45,6 +47,8 @@ namespace Worldsmith.Tests
         private int _frame;
         private Transform _anchor;
         private WorldsmithApp _app;
+        private DayCycleView _day;
+        private Transform _table;
         private Camera _viewer;        // stands in for the player's head: Camera.main for gaze, cards and labels
         private Transform _lookAt;     // what the viewer looks at; null looks up into empty air
 
@@ -80,6 +84,15 @@ namespace Worldsmith.Tests
             // Frames take far longer than real time on a software renderer, and the creation watchdog counts
             // real time: give it room, or it calls a healthy creation stuck and closes the world mid-shot.
             app.creationWatchdogSeconds = 3600f;
+
+            // The day clock. At the app's pace (half an hour a second) the village reaches dusk before the
+            // rain shot, so the light is held at late morning for every shot but the night one, and the
+            // village's own clock is slowed so the villagers stay up and at work until then (it still runs,
+            // so they keep walking). The night shot lets the light go dark; day 2 is held at morning again.
+            _day = UnityEngine.Object.FindAnyObjectByType<DayCycleView>();
+            if (_day == null) Debug.LogWarning("[DemoCapture] No DayCycleView: the light follows the village clock.");
+            HoldDaylight();
+            app.director.hoursPerSecond = FilmHoursPerSecond;
 
             // The headset camera would render passthrough; switch it off and film with our own.
             foreach (var c in UnityEngine.Object.FindObjectsByType<Camera>()) c.enabled = false;
@@ -178,11 +191,14 @@ namespace Worldsmith.Tests
 
                 // 6. A whisper: a pinch on the villager brings three cards; a pinch on one, and they act on it.
                 //    The ghost hand reaches in and pinches first, showing the gesture.
+                //    Filmed from the reader's side of the book (the gaze shot's clear side can be behind it,
+                //    where every word on the page reads upside down), higher up, so roofs don't hide the cards.
+                var readerYaw = Mathf.Clamp(Mathf.DeltaAngle(0f, heroYaw), -40f, 40f);
                 ghost.Show(GhostGesture.Pinch, hero.transform, hero.transform.up * 0.02f);
-                yield return Shot(0.9f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, heroYaw + 2f * t, 0.42f, 0.16f));
+                yield return Shot(0.9f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, readerYaw + 2f * t, 0.42f, 0.2f));
                 ghost.Hide();
                 Tap(hero.transform);
-                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, heroYaw + 2f + 4f * t, 0.42f, 0.16f), at: 2f, still: "06-whisper-cards", mark: "whisper");
+                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, readerYaw + 2f + 4f * t, 0.42f, 0.2f), at: 2f, still: "06-whisper-cards", mark: "whisper");
                 var card = LowestWhisperCard(island.transform);
                 if (card != null) Tap(card.transform);
                 else Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
@@ -206,10 +222,12 @@ namespace Worldsmith.Tests
             var rainedAt = Time.time;
             yield return Shot(5f, t => { if (t > 0.15f) rainGhost.Hide(); Orbit(64f - 12f * t, 0.6f, 0.3f, 0.05f); }, at: 2f, still: "08-rain", mark: "rain");
 
-            // 8. Close in on the villagers, low, at their eye level, while the rain passes.
-            yield return Shot(4f, t => Orbit(2f - 14f * t, 0.42f, 0.14f, 0.03f), at: 2f, still: "09-villagers-close", mark: "close");
+            // 8. Close in on the villagers on the island top, a little above their eye level, while the rain
+            //    passes. Aimed at where the villagers are, not at the page, which framed the island's underside.
+            var crowd = Crowd(director);
+            yield return Shot(4f, t => OrbitAt(crowd, 2f - 14f * t, 0.24f, 0.07f), at: 2f, still: "09-villagers-close", mark: "close");
             while (Time.time - rainedAt < GestureRouter.WeatherCooldown + 0.1f)
-                yield return Shot(0.5f, t => Orbit(-12f, 0.42f, 0.14f, 0.03f));
+                yield return Shot(0.5f, t => OrbitAt(crowd, -12f, 0.24f, 0.07f));
             Palm(palmAt, palmUp: true);
             yield return Shot(3f, t => Orbit(40f - 12f * t, 0.6f - 0.04f * t, 0.3f, 0.05f), mark: "sun");
 
@@ -218,21 +236,26 @@ namespace Worldsmith.Tests
             rainGhost.Show(GhostGesture.Stretch, island.transform.position);
             yield return Shot(1.6f, t => Orbit(28f, 0.58f, 0.26f, 0.05f));
             rainGhost.Hide();
+            // The village goes to 20:00 (still up, lanterns lit) and the light runs from late afternoon into
+            // night over the first half of the shot, then follows the village clock.
             if (director.Simulation != null)
+                director.FastForward(Mathf.Repeat(NightHour - director.Simulation.Hour, 24f));
+            yield return Shot(5f, t =>
             {
-                var hours = Mathf.Repeat(21f - director.Simulation.Hour, 24f);
-                director.FastForward(hours);
-            }
-            yield return Shot(5f, t => Orbit(28f - 30f * Ease(t), 0.58f, 0.26f + 0.06f * t, 0.05f), at: 3f, still: "10-night-lanterns", mark: "night");
+                if (_day != null) _day.HourOverride = t < 0.5f ? Mathf.Lerp(16.5f, NightHour, Ease(t / 0.5f)) : (float?)null;
+                Orbit(28f - 30f * Ease(t), 0.58f, 0.26f + 0.06f * t, 0.05f);
+            }, at: 3f, still: "10-night-lanterns", mark: "night");
 
             // 10. Day 2: the village leaves the book. A paper bridge grows to a plateau beside it (with no room
             //     scan the room is the paper fallback), then on day 3 the outpost unfolds with its pennant.
             if (director.Simulation != null)
                 director.FastForward(Mathf.Repeat(8f - director.Simulation.Hour, 24f) + 0.25f);
-            yield return Shot(7f, t => Wide(-10f + 20f * t, 0.12f), at: 5.5f, still: "11-bridge", mark: "bridge");
+            HoldDaylight();
+            //     Short, and pushing in: a wide that sits still on a small diorama for ten seconds loses the viewer.
+            yield return Shot(4f, t => Wide(t, -10f + 14f * t, 1.12f - 0.2f * Ease(t)), at: 3.4f, still: "11-bridge", mark: "bridge");
             LogExpansion("bridge");
             director.FastForward(24f);
-            yield return Shot(5f, t => Wide(10f + 10f * t, 0.1f), at: 4f, still: "12-outpost", mark: "outpost");
+            yield return Shot(3.5f, t => Wide(t, 8f + 8f * t, 0.98f - 0.16f * Ease(t)), at: 3f, still: "12-outpost", mark: "outpost");
 
             // 11. The chronicle: a pinch on the Chronicle ribbon opens the village's history.
             var ribbon = Ribbon(BookView.ChronicleId);
@@ -285,26 +308,31 @@ namespace Worldsmith.Tests
         {
             var table = GameObject.CreatePrimitive(PrimitiveType.Cube);
             table.name = "Capture table";
+            _table = table.transform;
             UnityEngine.Object.Destroy(table.GetComponent<Collider>());
             // The table rides with the atlas, its top just under the open cover (1.3 cm below the pages' base),
             // so it can never slice through the pages or the island.
             table.transform.SetParent(_app.book.transform, false);
             table.transform.localPosition = new Vector3(0f, -0.0145f - 0.02f, 0f);
             table.transform.localRotation = Quaternion.identity;
-            table.transform.localScale = new Vector3(4f, 0.04f, 4f);
+            // Wide enough that no shot, however low, sees past its edge into the clear colour (a black band
+            // along the top of low shots, a black corner in the wide ones).
+            table.transform.localScale = new Vector3(TableSize, 0.04f, TableSize);
             var r = table.GetComponent<Renderer>();
             r.sharedMaterial = FolioMaterials.Paper;
             var block = new MaterialPropertyBlock();
-            block.SetColor("_BaseColor", new Color(0.23f, 0.19f, 0.17f)); // walnut, a shade warmer than the ink
+            block.SetColor("_BaseColor", TableColour); // walnut, a shade warmer than the ink
             r.SetPropertyBlock(block);
 
             var go = new GameObject("Capture camera");
             _cam = go.AddComponent<Camera>();
             _cam.clearFlags = CameraClearFlags.SolidColor;
-            _cam.backgroundColor = new Color(0.07f, 0.065f, 0.075f);
+            // Should anything still show past the table, it is the table's own shaded colour, not black.
+            _cam.backgroundColor = new Color(0.24f, 0.185f, 0.165f);
             _cam.fieldOfView = 32f;
+            _cam.aspect = FrameW / (float)FrameH; // frames and stills are both 16:9
             _cam.nearClipPlane = 0.01f;
-            _cam.farClipPlane = 20f;
+            _cam.farClipPlane = TableSize * 1.5f;
             _cam.allowMSAA = true;
             _cam.enabled = false; // rendered by hand, once per captured frame
 
@@ -315,7 +343,7 @@ namespace Worldsmith.Tests
             _viewer.cullingMask = 0;
             _viewer.clearFlags = CameraClearFlags.SolidColor;
             _viewer.nearClipPlane = 0.01f;
-            _viewer.farClipPlane = 20f;
+            _viewer.farClipPlane = TableSize * 1.5f;
             _viewer.targetTexture = new RenderTexture(32, 32, 16);
 
             _frameRt = new RenderTexture(FrameW, FrameH, 24, RenderTextureFormat.ARGB32) { antiAliasing = 8 };
@@ -334,6 +362,7 @@ namespace Worldsmith.Tests
             for (var i = 0; i < frames; i++)
             {
                 move(frames > 1 ? i / (float)(frames - 1) : 1f);
+                KeepSlipsInFrame(snap: i == 0);
                 Follow();
                 // Let the app run its frame first (WaitForEndOfFrame never fires in a batch-mode editor).
                 yield return null;
@@ -341,6 +370,44 @@ namespace Worldsmith.Tests
                 if (i == stillFrame && still != null) Still(still);
             }
         }
+
+        private Vector2 _nudge; // degrees of yaw and pitch added to the shot's aim to keep speech in frame
+
+        /// <summary>
+        /// Turns the camera a little (at most 10 degrees, eased) when a speech slip that is partly in frame
+        /// would be cut by an edge, so the words stay inside the safe area. Measured from the shot's own aim
+        /// every frame, so it settles instead of chasing itself; slips well out of frame are left alone.
+        /// </summary>
+        private void KeepSlipsInFrame(bool snap)
+        {
+            var goal = Vector2.zero;
+            var villagers = _app != null && _app.director != null ? _app.director.Villagers : null;
+            if (villagers != null)
+            {
+                var hFov = Camera.VerticalToHorizontalFieldOfView(_cam.fieldOfView, _cam.aspect);
+                foreach (var v in villagers)
+                {
+                    if (v == null || !v.Speaking) continue;
+                    var p = _cam.WorldToViewportPoint(v.SpeechCentre);
+                    if (p.z <= 0f || p.x < -0.3f || p.x > 1.3f || p.y < -0.3f || p.y > 1.3f) continue;
+                    var dx = p.x < SafeX ? p.x - SafeX : p.x > 1f - SafeX ? p.x - (1f - SafeX) : 0f;
+                    var dy = p.y < SafeY ? p.y - SafeY : p.y > 1f - SafeY ? p.y - (1f - SafeY) : 0f;
+                    var yaw = dx * hFov;
+                    var pitch = -dy * _cam.fieldOfView;
+                    if (Mathf.Abs(yaw) > Mathf.Abs(goal.x)) goal.x = yaw;
+                    if (Mathf.Abs(pitch) > Mathf.Abs(goal.y)) goal.y = pitch;
+                }
+            }
+            goal = Vector2.ClampMagnitude(goal, 10f);
+            _nudge = snap ? goal : Vector2.Lerp(_nudge, goal, 0.15f);
+            if (_nudge.sqrMagnitude < 1e-6f) return;
+            var t = _cam.transform;
+            t.rotation = Quaternion.AngleAxis(_nudge.x, _anchor.up) * Quaternion.AngleAxis(_nudge.y, t.right) * t.rotation;
+        }
+
+        // A slip's centre is kept this far in from the edges (as a fraction of the frame), which leaves room
+        // for the slip itself on either side.
+        private const float SafeX = 0.2f, SafeY = 0.16f;
 
         private void Still(string name) => Write(_stillRt, _stillTex, Path.Combine(_stills, name + ".png"), jpg: false);
 
@@ -501,17 +568,45 @@ namespace Worldsmith.Tests
             return _buildingBoxes;
         }
 
-        /// <summary>A wide view that takes in the book and everything the village has built beside it.</summary>
-        private void Wide(float yaw, float lookUp)
+        /// <summary>
+        /// A wide view that takes in the book and everything the village has built beside it, framed on what
+        /// stands above the table: the paper plateaus' columns run down to the room's floor, under the table,
+        /// and counting them aimed the old wide below the table and left the diorama small at the top of frame.
+        /// zoom scales the distance (1 frames everything; less pushes in). The framing is measured on the
+        /// shot's first frame (t = 0) and kept, so smoke or a porter moving can't make the camera drift.
+        /// </summary>
+        private void Wide(float t, float yaw, float zoom)
         {
-            var bounds = new Bounds(_anchor.position, Vector3.one * 0.4f);
-            var built = _app.director.expansion;
-            if (built != null)
-                foreach (var r in built.GetComponentsInChildren<Renderer>())
-                    if (r.enabled && r.bounds.size.sqrMagnitude < 25f) bounds.Encapsulate(r.bounds);
-            var reach = Mathf.Clamp(bounds.extents.magnitude * 2.2f, 0.9f, 2.2f);
-            OrbitAt(bounds.center + _anchor.up * lookUp, yaw, reach, reach * 0.55f);
+            if (t > 0f && _wide.HasValue) { OrbitAt(_wide.Value.center, yaw, WideReach(_wide.Value) * zoom, WideReach(_wide.Value) * zoom * 0.5f); return; }
+            var up = _anchor.up;
+            var book = _app.book.transform;
+            var tableTop = book.position - up * 0.0145f; // see BuildSet
+            var bounds = new Bounds(book.position, Vector3.zero);
+            foreach (var root in new Component[] { book, _app.director.island, _app.director.expansion })
+            {
+                if (root == null) continue;
+                foreach (var r in root.GetComponentsInChildren<Renderer>())
+                {
+                    // Not the capture's own table, and nothing room-sized.
+                    if (!r.enabled || r.transform == _table || r.bounds.size.sqrMagnitude > 4f) continue;
+                    var b = r.bounds;
+                    for (var c = 0; c < 8; c++)
+                    {
+                        var p = new Vector3((c & 1) == 0 ? b.min.x : b.max.x, (c & 2) == 0 ? b.min.y : b.max.y, (c & 4) == 0 ? b.min.z : b.max.z);
+                        var above = Vector3.Dot(p - tableTop, up);
+                        if (above < 0f) p -= up * above; // clamp to the table top: what is under it can't be seen
+                        bounds.Encapsulate(p);
+                    }
+                }
+            }
+            _wide = bounds;
+            var reach = WideReach(bounds) * zoom;
+            OrbitAt(bounds.center, yaw, reach, reach * 0.5f);
         }
+
+        private Bounds? _wide;
+
+        private static float WideReach(Bounds b) => Mathf.Clamp(b.extents.magnitude * 2.1f, 0.6f, 1.6f);
 
         /// <summary>Keeps the viewer at the film camera, looking at _lookAt, or up into empty air when there is none.</summary>
         private void Follow()
@@ -521,6 +616,28 @@ namespace Worldsmith.Tests
             _viewer.transform.position = from;
             var to = _lookAt != null ? Centre(_lookAt) - from : _anchor.up;
             if (to.sqrMagnitude > 1e-6f) _viewer.transform.rotation = Quaternion.LookRotation(to.normalized, _lookAt != null ? _anchor.up : _anchor.forward);
+        }
+
+        /// <summary>
+        /// Where the close shot aims: the villager nearest the middle of the village (so the shot holds a
+        /// person, not a gap between groups), pulled a third of the way toward that middle. Fixed for the shot.
+        /// </summary>
+        private Vector3 Crowd(WorldDirector director)
+        {
+            var sum = Vector3.zero;
+            var n = 0;
+            foreach (var v in director.Villagers) if (v != null) { sum += Head(v.transform); n++; }
+            if (n == 0) return director.island != null ? director.island.transform.position : _anchor.position;
+            var mean = sum / n;
+            var best = mean;
+            var bestD = float.MaxValue;
+            foreach (var v in director.Villagers)
+            {
+                if (v == null) continue;
+                var d = (Head(v.transform) - mean).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = Head(v.transform); }
+            }
+            return Vector3.Lerp(best, mean, 0.33f);
         }
 
         /// <summary>Just above a villager's feet, where the camera looks when it frames them.</summary>
@@ -610,6 +727,15 @@ namespace Worldsmith.Tests
             foreach (var t in UnityEngine.Object.FindObjectsByType<HandTargetable>())
                 if (t != null && t.kind == TargetKind.Book && t.id == id) return t;
             return null;
+        }
+
+        private const float FilmHoursPerSecond = 0.25f; // 8:00 to about 18:00 across the day shots
+        private const float HeldHour = 11f, NightHour = 20f;
+
+        /// <summary>Holds the island's light at late morning, whatever the village clock says.</summary>
+        private void HoldDaylight()
+        {
+            if (_day != null) _day.HourOverride = HeldHour;
         }
 
         private static float Ease(float t) => t * t * (3f - 2f * t);

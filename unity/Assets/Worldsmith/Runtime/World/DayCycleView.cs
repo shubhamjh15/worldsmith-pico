@@ -16,23 +16,27 @@ namespace Worldsmith.World
         [Tooltip("Sun strength at noon.")]
         public float noonIntensity = 1.1f;
 
+        /// <summary>
+        /// When set, the light shows this hour instead of the village clock, which keeps running underneath.
+        /// Null (the default) follows the clock. The filmed demo uses it to keep its day shots in daylight.
+        /// </summary>
+        public float? HourOverride { get; set; }
+
         private static readonly int NightId = Shader.PropertyToID("_WorldsmithNight");
         private static readonly Color Midday = new Color(1f, 0.98f, 0.94f);
         private static readonly Color Golden = new Color(1f, 0.70f, 0.42f);
         // Moonlight is a deep ink-blue, not grey, so lit windows read warm against it.
         private static readonly Color Moon = new Color(0.42f, 0.55f, 1f);
 
-        private float? _override;
-
         /// <summary>
         /// Holds the island's light at a fixed hour (null gives it back to the village clock), without touching the
         /// simulation: a film or a demo can keep the light at late morning while the village lives on, and the sun
         /// never sets on a shot that is about rain or sunshine.
         /// </summary>
-        public void OverrideHour(float? hour) => _override = hour;
+        public void OverrideHour(float? hour) => HourOverride = hour;
 
         /// <summary>The hour the light is showing now: the override, or the village clock.</summary>
-        public float Hour => _override ?? (director != null && director.Simulation != null ? director.Simulation.Hour : 15f);
+        public float Hour => HourOverride ?? (director != null && director.Simulation != null ? director.Simulation.Hour : 15f);
 
         private void Update()
         {
