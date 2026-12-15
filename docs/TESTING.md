@@ -68,7 +68,7 @@ pulls of about 35 cm each.
 
 Hands come first. When no hands are tracked, the PICO controllers take over, and they stand down again as soon as
 hands are seen, so the two never act at once. The mouse and keyboard work only in the Unity Editor: the headset build
-ignores the mouse pointer.
+leaves the mouse stand-in out.
 
 | Hands | Controllers | Editor mouse | What happens |
 | --- | --- | --- | --- |

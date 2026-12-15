@@ -178,7 +178,10 @@ namespace Worldsmith.App
             var xr = hands.AddComponent<XRHandsSource>();
             xr.origin = xrOrigin;
 #endif
+#if !UNITY_ANDROID || UNITY_EDITOR
+            // The mouse stands in for hands only off the headset; on the headset hands or controllers do.
             hands.AddComponent<PointerHandSource>();
+#endif
             var gaze = hands.AddComponent<GazeInput>();
             var gestures = hands.AddComponent<GestureInput>();
             gestures.gaze = gaze;

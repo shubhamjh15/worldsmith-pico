@@ -8,8 +8,8 @@ using UnityEngine.InputSystem;
 namespace Worldsmith.Input
 {
     /// <summary>
-    /// Mouse and keyboard stand-in for hands, so the whole experience runs in the Editor and in the
-    /// PICO Emulator when hand simulation isn't available.
+    /// Mouse and keyboard stand-in for hands, so the whole experience runs in the Unity Editor.
+    /// It is not added in an Android build: there, hands or the PICO controllers drive the app.
     /// Click = pinch, hold click = pinch hold, hold R over the island = rain (Shift+R = sun),
     /// scroll wheel = time scrub, N = turn the page.
     /// </summary>
