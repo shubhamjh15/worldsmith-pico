@@ -1,7 +1,8 @@
 # Films Worldsmith in the real engine, so every screenshot and video frame on the Devpost page and in the
 # devlogs is the app itself, not a mock-up. Runs the PlayMode test Worldsmith.Tests.DemoCapture in the
 # same Unity 6000.6.12f1 image the APK build uses, under a virtual display with software OpenGL, then
-# joins the frames into a 1080p landscape cut and a 1080x1920 vertical cut with ffmpeg.
+# joins the frames and the frame-locked sound it records into a 1080p landscape cut and a 1080x1920
+# vertical cut with ffmpeg.
 # Passthrough can't be filmed this way: the island sits on a plain dark table, and the footage is
 # labelled an in-engine render wherever it is used.
 #
@@ -81,18 +82,31 @@ jobs:
           ls capture/stills || true
           ls capture/frames | wc -l || true
 
-      - name: Join the frames into video
+      - name: Join the frames and the sound into video
         run: |
           set -e
           command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; }
           n=$(ls capture/frames | wc -l)
           if [ "$n" -lt 300 ]; then echo "::error::Only $n frames were written"; exit 1; fi
-          ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg \
+          # DemoCapture writes capture/audio.wav, frame-locked to the frames and mastered to about -16 LUFS. Audio
+          # is not disabled for this run (no -noaudio, and AudioManager's Disable Unity Audio is off); if the wav is
+          # missing anyway, the same video settings still give a silent cut instead of no cut.
+          sound=()
+          if [ -s capture/audio.wav ]; then
+            sound=(-i capture/audio.wav -map 0:v:0 -map 1:a:0 -c:a aac -b:a 192k -ar 48000 -shortest)
+            ffprobe -hide_banner -loglevel error -show_entries stream=sample_rate,channels:format=duration -of compact capture/audio.wav || true
+          else
+            echo "::warning::capture/audio.wav is missing; the videos will be silent"
+          fi
+          ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg "${sound[@]}" \
             -vf "scale=1920:1080:flags=lanczos,format=yuv420p" -c:v libx264 -preset slow -crf 16 -movflags +faststart \
             capture/worldsmith-in-engine-1080p.mp4
-          ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg \
+          ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg "${sound[@]}" \
             -vf "crop=810:1440:(iw-810)/2:0,scale=1080:1920:flags=lanczos,format=yuv420p" -c:v libx264 -preset slow -crf 17 -movflags +faststart \
             capture/worldsmith-in-engine-vertical.mp4
+          if [ -s capture/audio.wav ]; then
+            ffmpeg -hide_banner -nostats -i capture/worldsmith-in-engine-1080p.mp4 -map 0:a:0 -af ebur128 -f null - 2>&1 | grep -E "^\s+I:" | tail -n 1 || true
+          fi
           ls -la capture
 
       - uses: actions/upload-artifact@v4
@@ -101,6 +115,7 @@ jobs:
           name: worldsmith-in-engine
           path: |
             capture/*.mp4
+            capture/audio.wav
             capture/stills/
             capture/shots.txt
             capture/results.xml

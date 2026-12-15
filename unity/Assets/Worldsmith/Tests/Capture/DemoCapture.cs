@@ -24,7 +24,8 @@ namespace Worldsmith.Tests
     /// the chronicle) and writes every frame from a slow camera move to disk, plus 4K stills at the key
     /// moments. Pinches and palms go in through GestureInput.Inject, the same path a tracked hand takes,
     /// and the gaze comes from a tiny "viewer" camera that GazeInput reads as the player's head.
-    /// Time is locked to 30 frames a second, so the footage is smooth however slow the machine renders.
+    /// Time is locked to 30 frames a second, so the footage is smooth however slow the machine renders, and the
+    /// sound is recorded in step with it (FilmSound): capture/audio.wav, which the workflow lays under the video.
     /// What it can't show is passthrough: the island sits on a plain dark table instead of a real room,
     /// and every frame is labelled an in-engine render where it is used.
     ///
@@ -51,6 +52,7 @@ namespace Worldsmith.Tests
         private Transform _table;
         private Camera _viewer;        // stands in for the player's head: Camera.main for gaze, cards and labels
         private Transform _lookAt;     // what the viewer looks at; null looks up into empty air
+        private FilmSound _sound;      // the soundtrack, one frame of audio kept for every frame written
 
         [UnityTest, Category("Capture"), Timeout(3600000)]
         public IEnumerator FilmTheDemo()
@@ -98,15 +100,19 @@ namespace Worldsmith.Tests
             foreach (var c in UnityEngine.Object.FindObjectsByType<Camera>()) c.enabled = false;
             BuildSet();
             LogSet("set built");
+            // The ear: one AudioListener that rides with the film camera; every frame written keeps its frame of sound.
+            _sound = new GameObject("Capture ear").AddComponent<FilmSound>();
+            _sound.Begin(app.sound, Fps);
 
             // 1. The open atlas with its seed cards, the camera drifting in. High enough that the left page's
             //    words read and every card on the right page shows whole.
             yield return Shot(4f, t => OrbitAt(OnBook(0f, 0.03f, 0f), -24f + 6f * t, 0.8f - 0.06f * t, 0.5f), mark: "atlas");
             Still("01-atlas-open");
 
-            // 2. A seed is chosen, exactly as a pinch on its card would choose it.
+            // 2. A seed is chosen, exactly as a pinch on its card would choose it (with the pinch's tick).
             var submit = typeof(WorldsmithApp).GetMethod("Submit", BindingFlags.NonPublic | BindingFlags.Instance);
             Assert.IsNotNull(submit, "WorldsmithApp.Submit was renamed; update the capture.");
+            if (app.sound != null) app.sound.Tick(app.book.transform.position);
             submit.Invoke(app, new object[] { Seed });
 
             // 3. The island folds up out of the page. Aimed a little left of the spine and from higher up, so the
@@ -215,7 +221,8 @@ namespace Worldsmith.Tests
             }
 
             // 7. Rain over a named building, as a palm held over it brings it; then the sun once the weather
-            //    can change again. Rain into a drought breaks it, and sun after rain leaves a rainbow line.
+            //    can change again. Rain into a drought breaks it, and sun after rain stands a paper rainbow over the
+            //    island, which a villager calls out.
             var farm = director.CurrentWorld?.structures?.Find(s => s.kind == "farm")
                        ?? (director.CurrentWorld?.structures != null && director.CurrentWorld.structures.Count > 0 ? director.CurrentWorld.structures[0] : null);
             var place = farm != null ? island.FindStructure(farm.id) : null;
@@ -238,8 +245,50 @@ namespace Worldsmith.Tests
             yield return Shot(4f, t => OrbitAt(crowd, 2f - 14f * t, 0.24f, 0.07f), at: 2f, still: "09-villagers-close", mark: "close");
             while (Time.time - rainedAt < GestureRouter.WeatherCooldown + 0.1f)
                 yield return Shot(0.5f, t => OrbitAt(crowd, -12f, 0.24f, 0.07f));
+            var talking = new HashSet<VillagerView>();
+            foreach (var v in director.Villagers) if (v != null && v.Speaking) talking.Add(v);
             Palm(palmAt, palmUp: true);
-            yield return Shot(3f, t => Orbit(40f - 12f * t, 0.6f - 0.04f * t, 0.3f, 0.05f), mark: "sun");
+
+            //    The sun, and the rainbow inking in: lower than the old sun shot, so the arc stands against the room
+            //    instead of lying flat on the page. Held until the arc is whole and a villager who wasn't already
+            //    talking speaks up (the rainbow's line), at most three seconds.
+            var islandTop = island.transform.position + island.transform.up * island.TopY;
+            var sunAim = islandTop + _anchor.up * 0.05f;
+            VillagerView speaker = null;
+            var sunFrames = 0;
+            var sunMin = Mathf.RoundToInt(1.9f * Fps);
+            var sunMax = 3 * Fps;
+            while (sunFrames < sunMax && (sunFrames < sunMin || speaker == null))
+            {
+                var k = sunFrames / (float)sunMax;
+                yield return Shot(1f / Fps, _ => OrbitAt(sunAim, 34f - 10f * k, 0.56f - 0.04f * k, 0.17f), mark: sunFrames == 0 ? "sun" : null);
+                if (sunFrames == Mathf.RoundToInt(1.6f * Fps)) Still("09b-rainbow");
+                sunFrames++;
+                if (speaker == null)
+                    foreach (var v in director.Villagers)
+                        if (v != null && v.Speaking && !talking.Contains(v)) { speaker = v; break; }
+            }
+            var arc = app.weather != null ? app.weather.Rainbow : null;
+            Debug.Log($"[DemoCapture] {(arc != null ? $"A rainbow stands over the island (radius {arc.OuterRadius:F3} m)" : "No rainbow after the sun")}; " +
+                      $"{(speaker != null ? speaker.name + " speaks up" : "nobody spoke up")} after {sunFrames / (float)Fps:F1} s.");
+
+            //    Close on whoever spoke, from the side away from the rainbow, so the arc stands behind them with their
+            //    words; low and a little back, so the arc's crown and feet both stay in the frame.
+            var said = speaker != null ? speaker.transform : null;
+            var sayAt = said != null ? Head(said) : crowd;
+            var sayYaw = 6f;
+            if (arc != null)
+            {
+                var away = Vector3.ProjectOnPlane(sayAt - arc.Foot, _anchor.up);
+                if (away.sqrMagnitude > 1e-4f) sayYaw = Vector3.SignedAngle(-_anchor.forward, away.normalized, _anchor.up);
+            }
+            _framed = sayAt;
+            yield return Shot(4f, t =>
+            {
+                var head = said != null ? Head(said) : crowd;
+                var aim = (speaker != null ? Framed(speaker, head) : head) + _anchor.up * 0.025f;
+                OrbitAt(aim, sayYaw - 5f + 10f * t, 0.36f, 0.06f);
+            }, at: 1.5f, still: "09c-rainbow-said", mark: "rainbow");
 
             // 9. Time runs forward to night: lanterns and windows light up from inside the paper.
             //    Two ghost hands pinch and pull apart over the island first: the gesture that moves time.
@@ -271,12 +320,14 @@ namespace Worldsmith.Tests
             // 11. The chronicle: a pinch on the Chronicle ribbon opens the village's history.
             var ribbon = Ribbon(BookView.ChronicleId);
             if (ribbon != null) Tap(ribbon.transform, fromAbove: false);
-            // A ribbon hidden from this angle is opened the way the ribbon would open it.
-            if (app.Flow.State != ExperienceState.Reading) app.Flow.OpenChronicle();
+            // A ribbon hidden from this angle is opened the way the ribbon would open it, page sound and all.
+            if (app.Flow.State != ExperienceState.Reading && app.Flow.OpenChronicle() && app.sound != null)
+                app.sound.PageTurn(app.book.transform.position);
             yield return Shot(5f, t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f), at: 3.5f, still: "13-chronicle", mark: "chronicle");
 
+            var wav = _sound.Finish(Path.Combine(root, "audio.wav"), _frame);
             Time.captureFramerate = 0;
-            Debug.Log($"[DemoCapture] Wrote {_frame} frames to {_frames} and stills to {_stills}.");
+            Debug.Log($"[DemoCapture] Wrote {_frame} frames to {_frames}, stills to {_stills} and the soundtrack to {wav ?? "nowhere"}.");
             Assert.Greater(_frame, Fps * 30, "Too few frames were written.");
         }
 
@@ -375,9 +426,11 @@ namespace Worldsmith.Tests
                 move(frames > 1 ? i / (float)(frames - 1) : 1f);
                 KeepSlipsInFrame(snap: i == 0);
                 Follow();
+                if (_sound != null) _sound.Follow(_cam.transform, Subject());
                 // Let the app run its frame first (WaitForEndOfFrame never fires in a batch-mode editor).
                 yield return null;
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
+                if (_sound != null) _sound.Keep = true; // this frame's sound goes with this frame
                 if (i == stillFrame && still != null) Still(still);
             }
         }
@@ -641,6 +694,13 @@ namespace Worldsmith.Tests
         private Bounds? _wide;
 
         private static float WideReach(Bounds b) => Mathf.Clamp(b.extents.magnitude * 2.1f, 0.6f, 1.6f);
+
+        /// <summary>What the film is listening to: the island's top while there is one, else the atlas.</summary>
+        private Vector3 Subject()
+        {
+            var island = _app != null && _app.director != null ? _app.director.island : null;
+            return island != null ? island.transform.position + island.transform.up * island.TopY : _anchor.position;
+        }
 
         /// <summary>Keeps the viewer at the film camera, looking at _lookAt, or up into empty air when there is none.</summary>
         private void Follow()

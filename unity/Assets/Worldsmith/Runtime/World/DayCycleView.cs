@@ -6,7 +6,10 @@ namespace Worldsmith.World
     /// <summary>
     /// The island's day: swings the sun along its arc from the village clock, warms it at dawn and
     /// dusk, cools it to moonlight at night, and tells the paper shader how dark it is so lanterns in
-    /// the houses glow through their walls. Only the island's light changes, never the real room.
+    /// the houses glow through their walls. Only the island's light changes, never the real room: the shader is also
+    /// told where the page is, and night darkens and blues only what stands above it (the island on its struts, the
+    /// villagers, the rain cloud). The atlas, the cards lying on it and the table under it stay paper in the room,
+    /// a little dimmer and cooler, so the warm windows read against a dark island, not through a blue filter.
     /// </summary>
     public sealed class DayCycleView : MonoBehaviour
     {
@@ -23,6 +26,7 @@ namespace Worldsmith.World
         public float? HourOverride { get; set; }
 
         private static readonly int NightId = Shader.PropertyToID("_WorldsmithNight");
+        private static readonly int NightPlaneId = Shader.PropertyToID("_WorldsmithNightPlane");
         private static readonly Color Midday = new Color(1f, 0.98f, 0.94f);
         private static readonly Color Golden = new Color(1f, 0.70f, 0.42f);
         // Moonlight is a deep ink-blue, not grey, so lit windows read warm against it.
@@ -44,6 +48,7 @@ namespace Worldsmith.World
             var d = Daylight.At(Hour);
 
             Shader.SetGlobalFloat(NightId, d.Night);
+            Shader.SetGlobalVector(NightPlaneId, PagePlane());
             if (sun == null) return;
 
             // Below the horizon the light becomes the moon, kept high enough to light the island.
@@ -57,6 +62,24 @@ namespace Worldsmith.World
             else sun.intensity = strength;
         }
 
-        private void OnDisable() => Shader.SetGlobalFloat(NightId, 0f);
+        /// <summary>
+        /// The page under the island as a plane (xyz its up, w the offset) for the paper shader, which gives the night
+        /// only to what stands above it. The island's own transform sits on the page (it lifts a child, not itself).
+        /// All zero without an island: then the shader darkens everything, as it did before it knew the page.
+        /// </summary>
+        private Vector4 PagePlane()
+        {
+            var island = director != null ? director.island : null;
+            if (island == null) return Vector4.zero;
+            var t = island.transform;
+            var up = t.up;
+            return new Vector4(up.x, up.y, up.z, -Vector3.Dot(up, t.position));
+        }
+
+        private void OnDisable()
+        {
+            Shader.SetGlobalFloat(NightId, 0f);
+            Shader.SetGlobalVector(NightPlaneId, Vector4.zero);
+        }
     }
 }

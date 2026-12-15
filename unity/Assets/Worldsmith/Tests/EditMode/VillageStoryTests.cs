@@ -189,6 +189,42 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void ARainbowIsOnlyCalledOutWhenItIsDrawn()
+        {
+            // The view can't draw it: no rainbow, no chronicle line, and nobody shouts about one.
+            var sim = new VillageSimulation(World());
+            var brain = new OfflineVillageBrain();
+            StructurePlan asked = null;
+            sim.ShowRainbow = place => { asked = place; return false; };
+            sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over Pumpkin Farm");
+            Tick(sim, brain);
+            sim.RecordPlayerAction("The clouds parted over Pumpkin Farm and warm light poured down from a giant hand");
+            Assert.AreEqual("farm", asked?.id, "the view is asked to draw it over the rain");
+            Assert.IsNull(sim.RainbowPlace);
+            var log = new List<TickResponse>();
+            Tick(sim, brain, log);
+            Assert.IsFalse(sim.Chronicle.Any(c => c.Contains("rainbow")), string.Join(" | ", sim.Chronicle));
+            Assert.IsFalse(log.SelectMany(r => r.intents).Any(i => (i.say ?? "").IndexOf("rainbow", StringComparison.OrdinalIgnoreCase) >= 0));
+
+            // Drawn: the same sun makes one, and the village says so.
+            var shown = new VillageSimulation(World());
+            var drawn = 0;
+            shown.ShowRainbow = place => { drawn++; return true; };
+            shown.RecordPlayerAction("A giant hand darkened the sky and rain poured over Pumpkin Farm");
+            Tick(shown, brain);
+            shown.RecordPlayerAction("The clouds parted over Pumpkin Farm and warm light poured down from a giant hand");
+            Assert.AreEqual(1, drawn);
+            Assert.AreEqual("farm", shown.RainbowPlace?.id);
+            var said = new List<TickResponse>();
+            Tick(shown, brain, said);
+            Assert.IsTrue(shown.Chronicle.Any(c => c.Contains("rainbow")), string.Join(" | ", shown.Chronicle));
+            Assert.IsTrue(said.SelectMany(r => r.intents).Any(i => (i.say ?? "").IndexOf("rainbow", StringComparison.OrdinalIgnoreCase) >= 0));
+            // One rainbow per rain: more sun asks for no second one.
+            shown.RecordPlayerAction("The clouds parted over Pumpkin Farm and warm light poured down from a giant hand");
+            Assert.AreEqual(1, drawn);
+        }
+
+        [Test]
         public void TheNearestVillagerFindsTheGiantsGift()
         {
             var sim = new VillageSimulation(World());
