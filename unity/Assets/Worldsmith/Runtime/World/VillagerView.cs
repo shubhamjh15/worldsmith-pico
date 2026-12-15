@@ -33,10 +33,16 @@ namespace Worldsmith.World
         /// <summary>How much larger than a cell-sized pin the figure is: big enough to read at arm's length.</summary>
         public const float FigureScale = 1.6f;
 
-        // The caption: a 13 mm em on a 12 cm slip, at most two lines.
+        // The caption: a 13 mm em on a 12 cm slip, at most two lines; a longer line shrinks (to 9 mm) to fit
+        // rather than being cut, and three lines are allowed at the smallest size.
         private const float CaptionSize = 0.13f;
+        private const float CaptionMinSize = 0.09f;
         private const float CaptionWidth = 0.12f;
-        private const int CaptionLines = 2;
+        private const int CaptionLines = 3;
+        // Paper round the words on the slip: across, and above and below.
+        private const float SlipPadX = 0.006f, SlipPadY = 0.0055f;
+        // How far the slip may climb to clear the roofs around the speaker, so a tower doesn't hide the words.
+        private const float SlipClimb = 0.07f;
         // The slip's lower edge sits this far above the top of the head (hat included) ...
         private const float SlipLift = 0.012f;
         // ... and its near edge this far to the side of the villager's middle, so it never covers the head.
@@ -91,6 +97,7 @@ namespace Worldsmith.World
         private float _standSet = float.NaN;
         private float _alphaSet = -1f;
         private float _slipRollSet = -1f;
+        private float _slipClear;      // extra lift that takes the slip over the roofs beside the speaker, metres
 
         /// <param name="structures">The world's buildings (the list itself, so ones added later count too); the
         /// figure is kept out of their footprints. Null leaves it wherever its cell puts it.</param>
@@ -143,7 +150,7 @@ namespace Worldsmith.World
             caption.fontSize = CaptionSize;
             caption.alignment = TextAlignmentOptions.Bottom;
             caption.color = FolioPalette.Ink;
-            // Two lines of 13 mm type, then an ellipsis: a slip, not a page.
+            // Up to three lines; the box is tall enough for them at the smallest size, so nothing is cut.
             caption.rectTransform.sizeDelta = new Vector2(CaptionWidth, CaptionSize * 0.135f * CaptionLines);
             // Pivot on the lower edge: the slip turns to the player about where its thread is tied.
             caption.rectTransform.pivot = new Vector2(0.5f, 0f);
@@ -152,6 +159,7 @@ namespace Worldsmith.World
             caption.maxVisibleLines = CaptionLines;
             caption.text = "";
             caption.Voice();
+            caption.FitInside(CaptionMinSize / CaptionSize);
             view._caption = caption;
 
             // Words sit on paper, never on nothing: a thin paper slip behind the caption, sized to the text.
@@ -227,13 +235,16 @@ namespace Worldsmith.World
             ShowCaption(true);
             _caption.text = words.Trim();
             _caption.ForceMeshUpdate();
-            // Fit the slip to the words: the text's own bounds plus a small paper margin, just behind it.
+            // Fit the slip to the words as laid out (after auto-size): the glyphs' bounds, never less than the
+            // rendered lines' height, plus a paper margin all round, just behind the text.
             var b = _caption.textBounds;
-            var pad = 0.006f;
-            _slipSize = new Vector3(Mathf.Max(0.02f, b.size.x + pad * 2f), Mathf.Max(0.014f, b.size.y + pad * 1.6f), 0.0008f);
+            var height = Mathf.Max(b.size.y, _caption.renderedHeight);
+            var width = Mathf.Max(b.size.x, Mathf.Min(_caption.renderedWidth, CaptionWidth));
+            _slipSize = new Vector3(Mathf.Max(0.02f, width + SlipPadX * 2f), Mathf.Max(0.014f, height + SlipPadY * 2f), 0.0008f);
             if (_slip != null) _slip.localPosition = new Vector3(b.center.x, b.center.y, 0.0015f);
             _slipBottom = b.center.y - _slipSize.y * 0.5f;
             _slipCentreX = b.center.x;
+            _slipClear = RoofsAround();
             // The slip hangs toward the middle of the island, and keeps that side while it shows.
             var cam = Camera.main;
             _speechSide = SideToward(transform.position, _island.transform.position, cam != null ? cam.transform : null);
@@ -312,7 +323,7 @@ namespace Worldsmith.World
             right.Normalize();
             var head = HeadTop;
             var half = _slipSize.x * 0.5f;
-            var anchor = head + up * SlipLift + right * (_speechSide * (half + SlipAside));
+            var anchor = head + up * (SlipLift + _slipClear) + right * (_speechSide * (half + SlipAside));
             var away = anchor - cam.transform.position;
             var rot = away.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(away, up) : _caption.transform.rotation;
             _caption.transform.SetPositionAndRotation(anchor - rot * new Vector3(_slipCentreX, _slipBottom, 0f), rot);
@@ -326,6 +337,39 @@ namespace Worldsmith.World
             var scale = transform.lossyScale.x > 1e-6f ? 1f / transform.lossyScale.x : 1f;
             _thread.SetPositionAndRotation(from + d * 0.5f, Quaternion.FromToRotation(Vector3.up, d / length));
             _thread.localScale = new Vector3(0.001f * scale, length * scale, 0.001f * scale);
+        }
+
+        private static readonly System.Collections.Generic.List<Renderer> RoofRenderers = new System.Collections.Generic.List<Renderer>();
+
+        /// <summary>
+        /// How far the speech slip must climb above its usual place to clear the roofs of the buildings under it
+        /// (within the slip's width on its side and a cell around), capped at SlipClimb. Worked out once per line.
+        /// </summary>
+        private float RoofsAround()
+        {
+            if (_structures == null || _island == null) return 0f;
+            var up = transform.up;
+            var usual = Vector3.Dot(HeadTop, up) + SlipLift;
+            var reach = _slipSize.x + SlipAside + _island.CellSize * 1.5f;
+            var me = transform.position;
+            var climb = 0f;
+            for (var i = 0; i < _structures.Count; i++)
+            {
+                var s = _structures[i];
+                var t = s != null ? _island.FindStructure(s.id) : null;
+                if (t == null) continue;
+                var flat = Vector3.ProjectOnPlane(t.position - me, up);
+                if (flat.magnitude > reach) continue;
+                t.GetComponentsInChildren(false, RoofRenderers);
+                for (var k = 0; k < RoofRenderers.Count; k++)
+                {
+                    var r = RoofRenderers[k];
+                    if (r == null || !r.enabled || r is ParticleSystemRenderer) continue;
+                    climb = Mathf.Max(climb, Vector3.Dot(r.bounds.max, up) + 0.004f - usual);
+                }
+                RoofRenderers.Clear();
+            }
+            return Mathf.Clamp(climb, 0f, SlipClimb);
         }
 
         private void BuildExclaim()

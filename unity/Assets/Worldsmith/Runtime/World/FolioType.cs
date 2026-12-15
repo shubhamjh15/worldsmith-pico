@@ -38,6 +38,21 @@ namespace Worldsmith.World
             return t;
         }
 
+        /// <summary>
+        /// Makes a text fit its box: TextMeshPro sizes it down (from its current size to <paramref name="minScale"/>
+        /// of it) until every word is inside, wrapped or not, so nothing runs off a card, tag or slip or ends in an
+        /// ellipsis while it can still fit. Call after the size and wrapping are set.
+        /// </summary>
+        public static TextMeshPro FitInside(this TextMeshPro t, float minScale = 0.7f)
+        {
+            if (t == null) return null;
+            var size = t.enableAutoSizing ? t.fontSizeMax : t.fontSize;
+            t.fontSizeMax = size;
+            t.fontSizeMin = size * Mathf.Clamp(minScale, 0.3f, 1f);
+            t.enableAutoSizing = true;
+            return t;
+        }
+
         /// <summary>The glyphs every page uses: printable ASCII and the typographer's punctuation.</summary>
         public static readonly string PrewarmCharacters = BuildPrewarm();
 

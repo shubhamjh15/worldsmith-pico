@@ -71,6 +71,7 @@ namespace Worldsmith.Book
             _text.textWrappingMode = TextWrappingModes.Normal;
             _text.overflowMode = TextOverflowModes.Ellipsis;
             _text.Voice();
+            _text.FitInside(0.7f); // a long hint shrinks to fit the slip before it would be cut
             Apply(0f);
         }
 

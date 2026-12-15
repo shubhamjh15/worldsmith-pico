@@ -48,7 +48,48 @@ namespace Worldsmith.Tests
                 foreach (var h in p.Headings) Assert.Less(h, p.Lines.Count - 1, "heading never ends a page");
             }
             var all = pages.SelectMany(p => p.Lines).ToList();
-            Assert.AreEqual(6, all.Count(l => l.StartsWith("Day ")));
+            Assert.AreEqual(6, all.Where(l => l.StartsWith("Day ")).Distinct().Count());
+        }
+
+        [Test]
+        public void EveryPageOpensWithItsDayAndEntriesStayWhole()
+        {
+            var b = new ChronicleBook(charsPerLine: 20, linesPerPage: 9);
+            for (int day = 1; day <= 5; day++)
+            {
+                b.Add(day, $"On day {day} the mountain coughed and the village swept ash over the terraces.");
+                b.Add(day, "A giant made it rain over the farm.", byPlayer: true);
+                b.Add(day, "They sang.");
+            }
+            var pages = b.Paginate();
+            var entries = b.Entries.Select(e => ChronicleBook.Wrap(e.Text, 20)).ToList();
+            foreach (var p in pages)
+            {
+                Assert.LessOrEqual(p.Lines.Count, 9);
+                Assert.AreEqual(0, p.Headings.FirstOrDefault(), "a page opens with its day");
+                Assert.IsTrue(p.Lines[0].StartsWith("Day "));
+            }
+            // Every entry's lines sit together, in order, on one page.
+            foreach (var lines in entries)
+            {
+                var joined = string.Join("\n", lines);
+                Assert.IsTrue(pages.Any(p => string.Join("\n", p.Lines).Contains(joined)), "split entry: " + lines[0]);
+            }
+        }
+
+        [Test]
+        public void AnEntryLongerThanAPageNeverLeavesOneLineAlone()
+        {
+            var b = new ChronicleBook(charsPerLine: 10, linesPerPage: 5);
+            b.Add(1, "one two three four five six seven eight nine ten eleven twelve thirteen fourteen");
+            var pages = b.Paginate();
+            Assert.Greater(pages.Count, 1);
+            foreach (var p in pages)
+            {
+                Assert.LessOrEqual(p.Lines.Count, 5);
+                Assert.IsTrue(p.Lines[0].StartsWith("Day "));
+                Assert.Greater(p.Lines.Count, 2, "no page holds a heading and a single line");
+            }
         }
 
         [Test]

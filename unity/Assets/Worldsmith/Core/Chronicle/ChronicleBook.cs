@@ -66,44 +66,59 @@ namespace Worldsmith.Core.Chronicle
             return true;
         }
 
-        /// <summary>Lays every entry out into pages. A day heading never sits alone at the bottom of a page.</summary>
+        /// <summary>
+        /// Lays every entry out into pages. Each page opens with a dated heading ("Day 3"), repeated when a day
+        /// runs over onto a new page, so a page never starts with a stranger's sentence. An entry stays whole on
+        /// one page: if it doesn't fit under what is already there, it starts the next page. Only an entry longer
+        /// than a whole page is split, and then never so that one line is left alone on a page.
+        /// </summary>
         public List<ChroniclePage> Paginate()
         {
             var pages = new List<ChroniclePage>();
             var page = new ChroniclePage();
             pages.Add(page);
             int? day = null;
+            var room = Math.Max(2, LinesPerPage);
 
             foreach (var e in _entries)
             {
-                var block = new List<(string text, bool heading)>();
-                if (day != e.Day)
-                {
-                    block.Add(($"Day {e.Day}", true));
-                    day = e.Day;
-                }
-                foreach (var line in Wrap(e.Text, CharsPerLine)) block.Add((line, false));
-
-                // Keep a heading with at least its first line.
-                var needed = block[0].heading ? Math.Min(2, block.Count) : 1;
-                if (page.Lines.Count > 0 && page.Lines.Count + needed > LinesPerPage)
+                var lines = Wrap(e.Text, CharsPerLine);
+                if (lines.Count == 0) continue;
+                var heading = day != e.Day || page.Lines.Count == 0;
+                var needed = lines.Count + (heading ? 1 : 0);
+                if (page.Lines.Count > 0 && page.Lines.Count + needed > room)
                 {
                     page = new ChroniclePage();
                     pages.Add(page);
+                    heading = true;
                 }
-                foreach (var (text, heading) in block)
+                if (heading) AddHeading(page, e.Day);
+                day = e.Day;
+
+                for (var i = 0; i < lines.Count; i++)
                 {
-                    if (page.Lines.Count >= LinesPerPage)
+                    var left = lines.Count - i;
+                    // A page is full; or it would take just one more line and leave the entry's last line alone
+                    // overleaf: turn the page early, so at least two lines go over together.
+                    var full = page.Lines.Count >= room;
+                    var orphan = left == 2 && page.Lines.Count == room - 1 && page.Lines.Count > 2;
+                    if (full || orphan)
                     {
                         page = new ChroniclePage();
                         pages.Add(page);
+                        AddHeading(page, e.Day);
                     }
-                    if (heading) page.Headings.Add(page.Lines.Count);
-                    else if (e.ByPlayer) page.AccentLines.Add(page.Lines.Count);
-                    page.Lines.Add(text);
+                    if (e.ByPlayer) page.AccentLines.Add(page.Lines.Count);
+                    page.Lines.Add(lines[i]);
                 }
             }
             return pages;
+        }
+
+        private static void AddHeading(ChroniclePage page, int day)
+        {
+            page.Headings.Add(page.Lines.Count);
+            page.Lines.Add($"Day {day}");
         }
 
         /// <summary>Greedy word wrap. Words longer than a line are hard-split.</summary>

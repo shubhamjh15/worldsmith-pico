@@ -335,12 +335,16 @@ namespace Worldsmith.Book
 
             var yaw = Quaternion.Euler(0f, yawDegrees, 0f);
             var tagAt = new Vector3(0.004f, 0.0014f, -0.068f);
-            Piece("Tag", root, PaperMeshes.Box, tagAt, yaw, new Vector3(0.085f, 0.0016f, 0.036f), FolioPalette.Paper, shadows: false);
-            var label = MakeText("Tag label", root, tagAt + new Vector3(0f, 0.0011f, 0f), new Vector2(0.08f, 0.032f), 0.13f);
+            Piece("Tag", root, PaperMeshes.Box, tagAt, yaw, new Vector3(TagSize.x, 0.0016f, TagSize.y), FolioPalette.Paper, shadows: false);
+            // The words sit inside the tag with a margin all round, on one line that shrinks until it fits
+            // ("Comfort: off" used to run past the tag's edge onto the table and read "Comfort: of").
+            var label = MakeText("Tag label", root, tagAt + new Vector3(0f, 0.0011f, 0f), TagSize - new Vector2(2f * TagMargin, 2f * TagMargin), 0.13f);
             label.transform.localRotation = yaw * Quaternion.Euler(90f, 0f, 0f);
             label.alignment = TextAlignmentOptions.Center;
             label.fontStyle = FontStyles.Italic;
             label.textWrappingMode = TextWrappingModes.NoWrap;
+            label.overflowMode = TextOverflowModes.Overflow;
+            label.FitInside(0.5f);
             label.text = tag;
 
             // The tail shows past the tag: cut square, forked like a swallow's tail, or to a point.
@@ -365,6 +369,10 @@ namespace Worldsmith.Book
             }
             return label;
         }
+
+        // A ribbon's paper tag, and the margin its label keeps inside it, metres.
+        private static readonly Vector2 TagSize = new Vector2(0.085f, 0.036f);
+        private const float TagMargin = 0.004f;
 
         private static string ComfortTag(bool on) => on ? "Comfort: on" : "Comfort: off";
 
@@ -579,11 +587,11 @@ namespace Worldsmith.Book
             _left.color = FolioPalette.Ink;
             _left.maxVisibleCharacters = 99999;
 
-            // The page wraps at book size, so it can hold fewer lines than the chronicle wrote: keep the
-            // newest lines that fit, and mark the cut with an ellipsis at the top.
+            // The chronicle keeps each entry whole on its page and the text shrinks (FitInside) to fit it. Only if
+            // even the smallest size can't hold the page are its oldest lines dropped, marked with an ellipsis.
             var first = 0;
             var text = Join(lines, first);
-            while (first < lines.Count - 1 && _left.GetPreferredValues(text, _leftSize.x, 100f).y > _leftSize.y)
+            while (first < lines.Count - 1 && !FitsLeft(text))
             {
                 first++;
                 text = Join(lines, first);
@@ -591,6 +599,19 @@ namespace Worldsmith.Book
             _left.text = text;
             _leftFooter.text = $"Page {_page + 1} of {_pages.Count}";
             _help.text = _page > 0 ? "Swipe to turn back  ·  pinch the page to close" : "Pinch the page to close";
+        }
+
+        /// <summary>True if <paramref name="text"/> fits the left page at the smallest size its auto-size may use.</summary>
+        private bool FitsLeft(string text)
+        {
+            var auto = _left.enableAutoSizing;
+            var size = _left.fontSize;
+            _left.enableAutoSizing = false;
+            _left.fontSize = auto ? _left.fontSizeMin : size;
+            var fits = _left.GetPreferredValues(text, _leftSize.x, 100f).y <= _leftSize.y;
+            _left.fontSize = size;
+            _left.enableAutoSizing = auto;
+            return fits;
         }
 
         private static string Join(List<string> lines, int first)
@@ -1100,6 +1121,8 @@ namespace Worldsmith.Book
             t.textWrappingMode = TextWrappingModes.Normal;
             t.overflowMode = TextOverflowModes.Ellipsis;
             t.Voice();
+            // Every page text shrinks (down to 70%) before it would run past its box or end in an ellipsis.
+            t.FitInside();
             return t;
         }
 

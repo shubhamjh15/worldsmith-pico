@@ -38,11 +38,11 @@ namespace Worldsmith.Book
             public float Roll;
 
             /// <summary>A seed card on the blank page.</summary>
-            public static Style Seed => new Style { Size = CardView.Size, MinFont = MinFontSize, MaxFont = MaxFontSize, Intent = -1 };
+            public static Style Seed => new Style { Size = CardView.Size, MinFont = SeedMinFontSize, MaxFont = MaxFontSize, Intent = -1 };
 
             /// <summary>A small card: a whisper (with its intent) or a note about a building (intent -1).</summary>
             public static Style Small(int intent = -1, float roll = 0f) =>
-                new Style { Size = SmallSize, MinFont = 0.07f, MaxFont = 0.095f, Intent = intent, Roll = roll };
+                new Style { Size = SmallSize, MinFont = 0.06f, MaxFont = 0.095f, Intent = intent, Roll = roll };
         }
 
         /// <summary>How long a picked card takes to fly into its villager.</summary>
@@ -57,6 +57,8 @@ namespace Worldsmith.Book
         // TextMeshPro world units: 0.15 is a 15 mm em, a cap height of about 10.5 mm in Fraunces.
         private const float MinFontSize = 0.15f;
         private const float MaxFontSize = 0.18f;
+        // A long seed sentence may shrink this far before it would be cut short with an ellipsis.
+        private const float SeedMinFontSize = 0.11f;
         private const float Thickness = 0.002f;
 
         public string Text { get; private set; }

@@ -254,7 +254,9 @@ namespace Worldsmith.World
             label.alignment = TextAlignmentOptions.Center;
             label.color = FolioPalette.Ink;
             label.rectTransform.sizeDelta = new Vector2(0.3f, 0.04f);
+            label.textWrappingMode = TextWrappingModes.NoWrap;
             label.Voice();
+            label.FitInside(0.5f); // one line that shrinks to fit, never cut
             label.gameObject.AddComponent<FaceCamera>();
             return root;
         }
