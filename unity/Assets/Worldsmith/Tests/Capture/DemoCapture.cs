@@ -256,6 +256,8 @@ namespace Worldsmith.Tests
             // 8. Close in on the villagers on the island top, a little above their eye level, while the rain
             //    passes. Aimed at where the villagers are, not at the page, which framed the island's underside.
             var crowd = Crowd(director);
+            var weather = UnityEngine.Object.FindAnyObjectByType<WeatherView>();
+            if (weather != null) weather.ClearRain(); // the shower has had its shot; no streaks left hanging in the close-up
             yield return Shot(4f, t => OrbitAt(crowd, 2f - 14f * t, 0.24f, 0.07f), at: 2f, still: "09-villagers-close", mark: "close");
             while (Time.time - rainedAt < GestureRouter.WeatherCooldown + 0.1f)
                 yield return Shot(0.5f, t => OrbitAt(crowd, -12f, 0.24f, 0.07f));
