@@ -647,53 +647,148 @@ namespace Worldsmith.Book
 
         // ---- whisper fan ----------------------------------------------------------------------------
 
-        private const float FanGap = 0.005f;       // between the fan's cards
-        private const float FanAside = 0.02f;      // from the villager's axis to the fan's near edge
-        private const float FanSpread = 0.007f;    // each card a little further out than the one below: a fan, not a tower
+        private const float FanGap = 0.008f;       // between neighbouring cards along the arc
+        private const float FanRoll = 7f;          // each outer card turned this far out, like cards held in a hand
+        private const float FanDrop = 0.006f;      // the outer cards sit this much lower than the middle one
+        private const float FanClear = 0.012f;     // the fan's edge stays this far clear of the village's outline
+        private const float FanMaxLift = 0.32f;    // never further than this above the head, whatever the outline
         private Transform _fanThread;
         private VillagerView _fanFor;
         private CardView _fanTie;                  // the card the thread is tied to
-        private float _fanSide;
+        private Vector3 _fanTieAt;                 // where on that card, in its face units
 
         /// <summary>True while whisper cards hang beside a villager.</summary>
         public bool HasWhisperFan => _fanFor != null && _fanTie != null;
 
         /// <summary>
-        /// Whisper cards as a small fan beside the villager, tied to their head by a thread: the first card
-        /// (help) lowest and nearest, each one above a little further out and tipped a little more. Each card
-        /// carries its intent's colour stripe and icon. The fan hangs on the island, not on the villager, so a
-        /// villager who shuffles doesn't carry the cards out from under a pinch. It goes on the side toward the
-        /// island's middle, or away from a speech slip already on show, so the head stays clear.
+        /// Whisper cards as a compact fan beside the villager, tied to their head by a thread: three small cards
+        /// side by side in a shallow arc (help, mischief, wonder from the viewer's left), the outer two turned a
+        /// little outward, each carrying its intent's colour stripe and icon and always turned to the viewer, so
+        /// they read from where the player stands. The fan never covers the village: it is laid out in the view
+        /// at the villager's depth, and placed just above the village's outline as the viewer sees it, or just
+        /// beside it, whichever is nearer the villager's head. The fan hangs on the island, not on the villager,
+        /// so a villager who shuffles doesn't carry the cards out from under a pinch.
         /// </summary>
         public void ShowWhisperFan(IList<string> texts, Transform island, VillagerView villager)
         {
             ClearCards();
             if (texts == null || island == null || villager == null || texts.Count == 0) return;
             var cam = Camera.main;
-            var viewer = cam != null ? cam.transform : null;
-            var up = island.up;
-            var right = viewer != null ? Vector3.ProjectOnPlane(viewer.right, up) : island.right;
-            if (right.sqrMagnitude < 1e-8f) right = island.right;
-            right.Normalize();
-            var side = VillagerView.SideToward(villager.transform.position, island.position, viewer);
-            if (villager.Speaking) side = Vector3.Dot(villager.SpeechCentre - villager.HeadTop, right) >= 0f ? -1f : 1f;
-
-            var head = villager.HeadTop;
             var size = CardView.SmallSize;
             var n = Mathf.Min(texts.Count, 3);
+            var head = villager.HeadTop;
+
+            // The fan's frame: the viewer's right and up, at the villager's head. Without a camera, the island's.
+            Vector3 right, up, centre;
+            var spacing = size.x + FanGap + size.y * Mathf.Sin(FanRoll * Mathf.Deg2Rad); // rolled corners never touch
+            var fanSize = new Vector2(spacing * (n - 1) + size.x + size.y * Mathf.Sin(FanRoll * Mathf.Deg2Rad), size.y + FanDrop);
+            if (cam != null)
+            {
+                var view = cam.transform;
+                right = view.right;
+                up = view.up;
+                // A speech slip already on show stays clear too: the fan goes above it.
+                var floor = villager.Speaking ? villager.SpeechCentre + up * 0.022f : head;
+                centre = FanCentre(view, island, head, floor, fanSize, out var tieX);
+                _fanTieAt = new Vector3(tieX, -0.45f, 0f);
+            }
+            else
+            {
+                right = island.right;
+                up = island.up;
+                centre = head + up * (0.02f + fanSize.y * 0.5f);
+                _fanTieAt = new Vector3(0f, -0.45f, 0f);
+            }
+
+            var tie = 0;
+            var nearest = float.MaxValue;
             for (int i = 0; i < n; i++)
             {
-                var lift = 0.01f + i * (size.y + FanGap);
-                var aside = FanAside + size.x * 0.5f + i * FanSpread;
-                var world = head + up * lift + right * (side * aside);
-                var style = CardView.Style.Small((int)WhisperCards.IntentAt(i), side * (2f + 3f * i));
+                var u = i - (n - 1) * 0.5f;
+                var world = centre + right * (u * spacing) - up * (Mathf.Abs(u) * FanDrop);
+                var style = CardView.Style.Small((int)WhisperCards.IntentAt(i), -u * FanRoll);
                 _cards.Add(CardView.Create(island, texts[i], island.InverseTransformPoint(world),
                                            Motion.StaggerDelay(i, Motion.BuildingStagger), Paper, null, style));
+                // The thread goes to the card nearest the villager, as the viewer sees it.
+                var d = Mathf.Abs(Vector3.Dot(world - head, right));
+                if (d < nearest) { nearest = d; tie = i; }
             }
             _fanFor = villager;
-            _fanSide = side;
-            _fanTie = _cards.Count > 0 ? _cards[0] : null;
+            _fanTie = _cards.Count > tie ? _cards[tie] : null;
             _cardsUntil = -1f;
+        }
+
+        /// <summary>
+        /// Where the fan's middle goes. Works in the viewer's space at the depth of the villager's head: the
+        /// village's outline there is the island's bounds (its land, buildings and villagers) seen from the eye.
+        /// Three places clear it: just above the outline over the head, or just past its left or right edge at
+        /// head height. The one nearest a spot a little above the head wins. <paramref name="tieX"/> is where the
+        /// thread ties on along the card's lower edge (its middle, or the edge toward the villager).
+        /// </summary>
+        private static Vector3 FanCentre(Transform view, Transform island, Vector3 head, Vector3 floor, Vector2 fanSize, out float tieX)
+        {
+            tieX = 0f;
+            var h = view.InverseTransformPoint(head);
+            var depth = Mathf.Max(0.05f, h.z);
+            var f = view.InverseTransformPoint(floor);
+            var floorY = f.z > 0.02f ? f.y * depth / f.z : h.y;
+            var want = new Vector2(h.x, Mathf.Max(h.y + 0.03f, floorY + 0.006f) + fanSize.y * 0.5f);
+            if (!VillageBounds(island, out var bounds))
+                return view.TransformPoint(new Vector3(want.x, want.y, depth));
+
+            // The outline at the head's depth: each bounds corner projected through the eye onto that plane.
+            float left = float.MaxValue, rightEdge = float.MinValue, top = float.MinValue;
+            var c = bounds.center;
+            var e = bounds.extents;
+            var seen = 0;
+            for (var i = 0; i < 8; i++)
+            {
+                var corner = c + new Vector3((i & 1) == 0 ? -e.x : e.x, (i & 2) == 0 ? -e.y : e.y, (i & 4) == 0 ? -e.z : e.z);
+                var p = view.InverseTransformPoint(corner);
+                if (p.z < 0.02f) continue; // beside or behind the eye: it can't be covered from here
+                var k = depth / p.z;
+                left = Mathf.Min(left, p.x * k);
+                rightEdge = Mathf.Max(rightEdge, p.x * k);
+                top = Mathf.Max(top, p.y * k);
+                seen++;
+            }
+            if (seen == 0) return view.TransformPoint(new Vector3(want.x, want.y, depth));
+
+            var above = new Vector2(want.x, Mathf.Max(want.y, top + FanClear + fanSize.y * 0.5f));
+            above.y = Mathf.Min(above.y, h.y + FanMaxLift);
+            var toLeft = new Vector2(left - FanClear - fanSize.x * 0.5f, want.y);
+            var toRight = new Vector2(rightEdge + FanClear + fanSize.x * 0.5f, want.y);
+            var best = above;
+            var bestCost = (above - want).sqrMagnitude;
+            if ((toLeft - want).sqrMagnitude < bestCost) { best = toLeft; bestCost = (toLeft - want).sqrMagnitude; tieX = 0.42f; }
+            if ((toRight - want).sqrMagnitude < bestCost) { best = toRight; tieX = -0.42f; }
+            return view.TransformPoint(new Vector3(best.x, best.y, depth));
+        }
+
+        private static readonly List<Renderer> FanRenderers = new List<Renderer>();
+
+        /// <summary>
+        /// The world bounds of what the player sees of the village: every mesh on the island that is on show,
+        /// leaving out text, particles (smoke, rain, fireflies) and the cards themselves, and anything too big to be
+        /// part of the diorama.
+        /// </summary>
+        private static bool VillageBounds(Transform island, out Bounds bounds)
+        {
+            bounds = default;
+            var any = false;
+            island.GetComponentsInChildren(false, FanRenderers);
+            for (var i = 0; i < FanRenderers.Count; i++)
+            {
+                var r = FanRenderers[i];
+                if (r == null || !r.enabled || r is ParticleSystemRenderer) continue;
+                if (r.GetComponentInParent<TMP_Text>() != null || r.GetComponentInParent<CardView>() != null) continue;
+                var b = r.bounds;
+                if (b.size.sqrMagnitude > 1f) continue; // a page, a table, a sky: not the village
+                if (!any) { bounds = b; any = true; }
+                else bounds.Encapsulate(b);
+            }
+            FanRenderers.Clear();
+            return any;
         }
 
         /// <summary>
@@ -750,7 +845,7 @@ namespace Worldsmith.Book
             if (!_fanThread.gameObject.activeSelf) _fanThread.gameObject.SetActive(true);
             var from = _fanFor.HeadTop;
             // The card's local space is its face in units: its near lower corner, toward the villager.
-            var to = _fanTie.Flying ? _fanTie.transform.position : _fanTie.transform.TransformPoint(new Vector3(-_fanSide * 0.42f, -0.4f, 0f));
+            var to = _fanTie.Flying ? _fanTie.transform.position : _fanTie.transform.TransformPoint(_fanTieAt);
             var d = to - from;
             var length = d.magnitude;
             if (length < 1e-4f) { _fanThread.localScale = Vector3.zero; return; }
