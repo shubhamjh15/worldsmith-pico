@@ -21,6 +21,9 @@ namespace Worldsmith.World
     /// while watched it stops where it stands and looks up (SetWatched), and neighbours glance up too (Glance).
     /// Villagers are children of the IslandBuilder's transform (not of the lifted island), so they stand on
     /// IslandBuilder.TopY, which follows the island as it rises off the page.
+    /// A villager never stands inside a building: the simulation sends walks to a building's door cell, and every
+    /// frame the figure is also pushed out of any building's footprint (walls, roof overhang and its own width),
+    /// so a slip in the simulation can never show as a head poking through a roof.
     /// Transforms are written only when they change, so a village standing still costs almost nothing.
     /// </summary>
     public sealed class VillagerView : MonoBehaviour
@@ -44,6 +47,10 @@ namespace Worldsmith.World
         private const float HopAir = 0.3f, HopLand = 0.12f;
         // The "!" slip: a short paper tab with an ink mark, held up for a moment.
         private const float ExclaimSeconds = 1.2f;
+        // A building's footprint in cells from its centre: half its 0.8-cell walls plus the gable's overhang.
+        private const float BuildingHalfCells = 0.5f;
+        // The body's half width in figure units (PaperMeshes.Figure is 0.9 wide at the feet).
+        private const float BodyHalfWidth = 0.45f;
 
         /// <summary>The villager whose words are showing; a new speaker hides the one before.</summary>
         private static VillagerView _speaker;
@@ -52,6 +59,7 @@ namespace Worldsmith.World
         /// <summary>The paper silhouette this villager wears for its role.</summary>
         public Costume Costume { get; private set; }
         private IslandBuilder _island;
+        private System.Collections.Generic.IList<StructurePlan> _structures; // the world's buildings, kept clear of
         private Transform _body;
         private TextMeshPro _caption;
         private Transform _slip;
@@ -84,13 +92,17 @@ namespace Worldsmith.World
         private float _alphaSet = -1f;
         private float _slipRollSet = -1f;
 
-        public static VillagerView Create(VillagerState state, IslandBuilder island, Color colour)
+        /// <param name="structures">The world's buildings (the list itself, so ones added later count too); the
+        /// figure is kept out of their footprints. Null leaves it wherever its cell puts it.</param>
+        public static VillagerView Create(VillagerState state, IslandBuilder island, Color colour,
+                                          System.Collections.Generic.IList<StructurePlan> structures = null)
         {
             var root = new GameObject($"Villager {state.Plan.name}");
             root.transform.SetParent(island.transform, false);
             var view = root.AddComponent<VillagerView>();
             view.State = state;
             view._island = island;
+            view._structures = structures;
 
             var target = root.AddComponent<HandTargetable>();
             target.kind = TargetKind.Villager;
@@ -186,6 +198,9 @@ namespace Worldsmith.World
 
         /// <summary>The top of the head (hat included) in world space: where threads are tied.</summary>
         public Vector3 HeadTop => transform.position + transform.up * (_top * Mathf.Max(0.001f, _stand));
+
+        /// <summary>Half the figure's width at its feet, metres: what a ring on the ground around it should clear.</summary>
+        public float FootRadius => _figure * BodyHalfWidth;
 
         /// <summary>True while a caption is on show.</summary>
         public bool Speaking => _captionShown && _caption != null;
@@ -353,6 +368,7 @@ namespace Worldsmith.World
             // back; once let go they walk on to wherever their day has taken them in the meantime.
             if (_watched || _listening) target = new Vector3(p.x, target.y, p.z);
             var next = new Vector3(CoreMotion.Damp(p.x, target.x, 8f, dt), target.y, CoreMotion.Damp(p.z, target.z, 8f, dt));
+            next = OutsideBuildings(next);
             if ((next - p).sqrMagnitude > 1e-12f) transform.localPosition = next;
 
             var flat = new Vector3(target.x - next.x, 0f, target.z - next.z);
@@ -455,6 +471,32 @@ namespace Worldsmith.World
             var at = HeadTop + up * (0.006f + 0.008f * k) - right * (side * 0.004f);
             var away = at - cam.transform.position;
             _exclaim.SetPositionAndRotation(at, away.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(away, up) : _exclaim.rotation);
+        }
+
+        /// <summary>
+        /// Pushes a position (island-local) out of every building's footprint, plus the figure's own half width,
+        /// along the shorter way out. A door cell is a whole cell from the building's middle, so a villager at a
+        /// door or walking past is never moved; only one that would stand in the walls is.
+        /// </summary>
+        private Vector3 OutsideBuildings(Vector3 at)
+        {
+            if (_structures == null || _island == null) return at;
+            var half = _island.CellSize * BuildingHalfCells + FootRadius;
+            for (var i = 0; i < _structures.Count; i++)
+            {
+                var s = _structures[i];
+                if (s == null) continue;
+                var c = _island.CellToLocal(s.cell);
+                var dx = at.x - c.x;
+                var dz = at.z - c.z;
+                var ox = half - Mathf.Abs(dx);
+                var oz = half - Mathf.Abs(dz);
+                if (ox <= 0f || oz <= 0f) continue;
+                // Out the nearer side; standing dead centre, out the door side (-z, toward the player).
+                if (ox < oz) at.x = c.x + (dx >= 0f ? half : -half);
+                else at.z = c.z + (dz > 0f ? half : -half);
+            }
+            return at;
         }
 
         private void Turn(Quaternion to, float rate, float dt)

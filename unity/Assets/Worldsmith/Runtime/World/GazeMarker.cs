@@ -8,11 +8,15 @@ namespace Worldsmith.World
     /// filling dash by dash from the moment they notice the giant to the stare the village remembers
     /// (GazeAttention.StareProgress). It grows in on Follow, gives one small pulse on Stared and shrinks away
     /// on Release. One marker serves the whole island; transforms are written only while it is on show.
+    /// The ring is sized from the villager's own feet (VillagerView.FootRadius plus a small margin), so it rings
+    /// the person, never the house beside them.
     /// </summary>
     public sealed class GazeMarker : MonoBehaviour
     {
-        [Tooltip("Ring diameter in metres: a little wider than a villager's feet.")]
-        public float diameter = 0.034f;
+        [Tooltip("Ring diameter in metres for a target that isn't a villager; a villager's ring is sized from its feet.")]
+        public float diameter = 0.024f;
+        [Tooltip("How far the ring stands off a villager's feet on each side, metres.")]
+        public float margin = 0.0035f;
         [Tooltip("How far above the ground the ring lies, so it never fights the paper for depth.")]
         public float lift = 0.0007f;
 
@@ -22,6 +26,7 @@ namespace Worldsmith.World
         private float _shownTarget;
         private float _pulse;
         private float _scaleSet = -1f;
+        private float _size;
 
         public Transform Target => _target;
 
@@ -37,6 +42,8 @@ namespace Worldsmith.World
             if (villager == null) { Release(); return; }
             if (_target != villager) _ring?.SetFill(0f);
             _target = villager;
+            var view = villager.GetComponent<VillagerView>();
+            _size = view != null && view.FootRadius > 0f ? 2f * (view.FootRadius + margin) : diameter;
             _shownTarget = 1f;
         }
 
@@ -71,7 +78,7 @@ namespace Worldsmith.World
             }
             var up = _target.up;
             _ring.transform.SetPositionAndRotation(_target.position + up * lift, Quaternion.FromToRotation(Vector3.up, up));
-            var k = diameter * _shown * (1f + 0.25f * Mathf.Sin(Mathf.PI * _pulse));
+            var k = (_size > 0f ? _size : diameter) * _shown * (1f + 0.25f * Mathf.Sin(Mathf.PI * _pulse));
             if (Mathf.Abs(k - _scaleSet) > 1e-6f)
             {
                 _ring.transform.localScale = new Vector3(k, 0.0004f, k);

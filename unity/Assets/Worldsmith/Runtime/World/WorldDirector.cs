@@ -317,7 +317,7 @@ namespace Worldsmith.World
         {
             // A wash from the world's palette, never the ink entry: dark villagers vanish on the island.
             var colour = FolioPalette.VillagerTint(world.palette, i);
-            var view = VillagerView.Create(sim.Villagers[i], island, colour);
+            var view = VillagerView.Create(sim.Villagers[i], island, colour, world.structures);
             view.SetStandUp(0f);
             _villagers.Add(view);
         }

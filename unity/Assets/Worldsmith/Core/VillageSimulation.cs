@@ -743,13 +743,22 @@ namespace Worldsmith.Core
             return copy;
         }
 
+        /// <summary>
+        /// Where a walk to <paramref name="target"/> ends: a free cell. A structure's own cell is inside its walls,
+        /// so a walk to a building ends at its door (the cell in front, toward the player, or the first free side);
+        /// a named cell that a building stands on does the same. Another villager means the cell beside them.
+        /// </summary>
         public bool TryResolveTarget(string target, out Cell cell)
         {
             cell = default;
             if (string.IsNullOrEmpty(target)) return false;
-            if (Cell.TryParseTarget(target, out cell)) return true;
+            if (Cell.TryParseTarget(target, out cell))
+            {
+                if (_paths.IsBlocked(cell) && cell.InBounds) cell = DoorCell(cell);
+                return true;
+            }
             var s = World.FindStructure(target);
-            if (s != null) { cell = s.cell; return true; }
+            if (s != null) { cell = DoorCell(s.cell); return true; }
             var other = Find(target);
             if (other != null) { cell = FreeNeighbour(other.Cell); return true; }
             return false;
@@ -854,6 +863,24 @@ namespace Worldsmith.Core
             foreach (var w in words) if (text.IndexOf(w, StringComparison.Ordinal) >= 0) return true;
             return false;
         }
+
+        /// <summary>
+        /// The cell a villager stands in to visit the building at <paramref name="c"/>: the door side first (the
+        /// side facing the player, -y, where IslandBuilder cuts the door), then the other three sides, then the
+        /// diagonals. Falls back to the cell itself only if the building is walled in on every side.
+        /// </summary>
+        public Cell DoorCell(Cell c)
+        {
+            var door = FreeNeighbour(c);
+            if (!door.Equals(c)) return door;
+            var diagonals = new[] { new Cell(c.x - 1, c.y - 1), new Cell(c.x + 1, c.y - 1), new Cell(c.x + 1, c.y + 1), new Cell(c.x - 1, c.y + 1) };
+            foreach (var o in diagonals)
+                if (!_paths.IsBlocked(o)) return o;
+            return c;
+        }
+
+        /// <summary>True if a structure stands on the cell (or it is off the grid): no villager should end up there.</summary>
+        public bool IsBuilt(Cell c) => _paths.IsBlocked(c);
 
         private Cell FreeNeighbour(Cell c)
         {
