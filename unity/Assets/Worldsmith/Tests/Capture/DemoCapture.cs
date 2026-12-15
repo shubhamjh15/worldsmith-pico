@@ -36,6 +36,8 @@ namespace Worldsmith.Tests
         private const int Fps = 30;
         private const int FrameW = 2560, FrameH = 1440;   // downscaled to 1080p by ffmpeg, which smooths every edge
         private const int StillW = 3840, StillH = 2160;
+        private const float TableSize = 40f;
+        private static readonly Color TableColour = new Color(0.23f, 0.19f, 0.17f);
         private const string Seed = "A fishing village built on the slopes of a sleeping volcano";
 
         private Camera _cam;
@@ -46,6 +48,7 @@ namespace Worldsmith.Tests
         private Transform _anchor;
         private WorldsmithApp _app;
         private DayCycleView _day;
+        private Transform _table;
         private Camera _viewer;        // stands in for the player's head: Camera.main for gaze, cards and labels
         private Transform _lookAt;     // what the viewer looks at; null looks up into empty air
 
@@ -188,11 +191,14 @@ namespace Worldsmith.Tests
 
                 // 6. A whisper: a pinch on the villager brings three cards; a pinch on one, and they act on it.
                 //    The ghost hand reaches in and pinches first, showing the gesture.
+                //    Filmed from the reader's side of the book (the gaze shot's clear side can be behind it,
+                //    where every word on the page reads upside down), higher up, so roofs don't hide the cards.
+                var readerYaw = Mathf.Clamp(Mathf.DeltaAngle(0f, heroYaw), -40f, 40f);
                 ghost.Show(GhostGesture.Pinch, hero.transform, hero.transform.up * 0.02f);
-                yield return Shot(0.9f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, heroYaw + 2f * t, 0.42f, 0.16f));
+                yield return Shot(0.9f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, readerYaw + 2f * t, 0.42f, 0.2f));
                 ghost.Hide();
                 Tap(hero.transform);
-                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, heroYaw + 2f + 4f * t, 0.42f, 0.16f), at: 2f, still: "06-whisper-cards", mark: "whisper");
+                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, readerYaw + 2f + 4f * t, 0.42f, 0.2f), at: 2f, still: "06-whisper-cards", mark: "whisper");
                 var card = LowestWhisperCard(island.transform);
                 if (card != null) Tap(card.transform);
                 else Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
@@ -216,10 +222,12 @@ namespace Worldsmith.Tests
             var rainedAt = Time.time;
             yield return Shot(5f, t => { if (t > 0.15f) rainGhost.Hide(); Orbit(64f - 12f * t, 0.6f, 0.3f, 0.05f); }, at: 2f, still: "08-rain", mark: "rain");
 
-            // 8. Close in on the villagers, low, at their eye level, while the rain passes.
-            yield return Shot(4f, t => Orbit(2f - 14f * t, 0.42f, 0.14f, 0.03f), at: 2f, still: "09-villagers-close", mark: "close");
+            // 8. Close in on the villagers on the island top, a little above their eye level, while the rain
+            //    passes. Aimed at where the villagers are, not at the page, which framed the island's underside.
+            var crowd = Crowd(director);
+            yield return Shot(4f, t => OrbitAt(crowd, 2f - 14f * t, 0.24f, 0.07f), at: 2f, still: "09-villagers-close", mark: "close");
             while (Time.time - rainedAt < GestureRouter.WeatherCooldown + 0.1f)
-                yield return Shot(0.5f, t => Orbit(-12f, 0.42f, 0.14f, 0.03f));
+                yield return Shot(0.5f, t => OrbitAt(crowd, -12f, 0.24f, 0.07f));
             Palm(palmAt, palmUp: true);
             yield return Shot(3f, t => Orbit(40f - 12f * t, 0.6f - 0.04f * t, 0.3f, 0.05f), mark: "sun");
 
@@ -299,26 +307,31 @@ namespace Worldsmith.Tests
         {
             var table = GameObject.CreatePrimitive(PrimitiveType.Cube);
             table.name = "Capture table";
+            _table = table.transform;
             UnityEngine.Object.Destroy(table.GetComponent<Collider>());
             // The table rides with the atlas, its top just under the open cover (1.3 cm below the pages' base),
             // so it can never slice through the pages or the island.
             table.transform.SetParent(_app.book.transform, false);
             table.transform.localPosition = new Vector3(0f, -0.0145f - 0.02f, 0f);
             table.transform.localRotation = Quaternion.identity;
-            table.transform.localScale = new Vector3(4f, 0.04f, 4f);
+            // Wide enough that no shot, however low, sees past its edge into the clear colour (a black band
+            // along the top of low shots, a black corner in the wide ones).
+            table.transform.localScale = new Vector3(TableSize, 0.04f, TableSize);
             var r = table.GetComponent<Renderer>();
             r.sharedMaterial = FolioMaterials.Paper;
             var block = new MaterialPropertyBlock();
-            block.SetColor("_BaseColor", new Color(0.23f, 0.19f, 0.17f)); // walnut, a shade warmer than the ink
+            block.SetColor("_BaseColor", TableColour); // walnut, a shade warmer than the ink
             r.SetPropertyBlock(block);
 
             var go = new GameObject("Capture camera");
             _cam = go.AddComponent<Camera>();
             _cam.clearFlags = CameraClearFlags.SolidColor;
-            _cam.backgroundColor = new Color(0.07f, 0.065f, 0.075f);
+            // Should anything still show past the table, it is the table's own shaded colour, not black.
+            _cam.backgroundColor = new Color(0.24f, 0.185f, 0.165f);
             _cam.fieldOfView = 32f;
+            _cam.aspect = FrameW / (float)FrameH; // frames and stills are both 16:9
             _cam.nearClipPlane = 0.01f;
-            _cam.farClipPlane = 20f;
+            _cam.farClipPlane = TableSize * 1.5f;
             _cam.allowMSAA = true;
             _cam.enabled = false; // rendered by hand, once per captured frame
 
@@ -329,7 +342,7 @@ namespace Worldsmith.Tests
             _viewer.cullingMask = 0;
             _viewer.clearFlags = CameraClearFlags.SolidColor;
             _viewer.nearClipPlane = 0.01f;
-            _viewer.farClipPlane = 20f;
+            _viewer.farClipPlane = TableSize * 1.5f;
             _viewer.targetTexture = new RenderTexture(32, 32, 16);
 
             _frameRt = new RenderTexture(FrameW, FrameH, 24, RenderTextureFormat.ARGB32) { antiAliasing = 8 };
@@ -348,6 +361,7 @@ namespace Worldsmith.Tests
             for (var i = 0; i < frames; i++)
             {
                 move(frames > 1 ? i / (float)(frames - 1) : 1f);
+                KeepSlipsInFrame(snap: i == 0);
                 Follow();
                 // Let the app run its frame first (WaitForEndOfFrame never fires in a batch-mode editor).
                 yield return null;
@@ -355,6 +369,44 @@ namespace Worldsmith.Tests
                 if (i == stillFrame && still != null) Still(still);
             }
         }
+
+        private Vector2 _nudge; // degrees of yaw and pitch added to the shot's aim to keep speech in frame
+
+        /// <summary>
+        /// Turns the camera a little (at most 10 degrees, eased) when a speech slip that is partly in frame
+        /// would be cut by an edge, so the words stay inside the safe area. Measured from the shot's own aim
+        /// every frame, so it settles instead of chasing itself; slips well out of frame are left alone.
+        /// </summary>
+        private void KeepSlipsInFrame(bool snap)
+        {
+            var goal = Vector2.zero;
+            var villagers = _app != null && _app.director != null ? _app.director.Villagers : null;
+            if (villagers != null)
+            {
+                var hFov = Camera.VerticalToHorizontalFieldOfView(_cam.fieldOfView, _cam.aspect);
+                foreach (var v in villagers)
+                {
+                    if (v == null || !v.Speaking) continue;
+                    var p = _cam.WorldToViewportPoint(v.SpeechCentre);
+                    if (p.z <= 0f || p.x < -0.3f || p.x > 1.3f || p.y < -0.3f || p.y > 1.3f) continue;
+                    var dx = p.x < SafeX ? p.x - SafeX : p.x > 1f - SafeX ? p.x - (1f - SafeX) : 0f;
+                    var dy = p.y < SafeY ? p.y - SafeY : p.y > 1f - SafeY ? p.y - (1f - SafeY) : 0f;
+                    var yaw = dx * hFov;
+                    var pitch = -dy * _cam.fieldOfView;
+                    if (Mathf.Abs(yaw) > Mathf.Abs(goal.x)) goal.x = yaw;
+                    if (Mathf.Abs(pitch) > Mathf.Abs(goal.y)) goal.y = pitch;
+                }
+            }
+            goal = Vector2.ClampMagnitude(goal, 10f);
+            _nudge = snap ? goal : Vector2.Lerp(_nudge, goal, 0.15f);
+            if (_nudge.sqrMagnitude < 1e-6f) return;
+            var t = _cam.transform;
+            t.rotation = Quaternion.AngleAxis(_nudge.x, _anchor.up) * Quaternion.AngleAxis(_nudge.y, t.right) * t.rotation;
+        }
+
+        // A slip's centre is kept this far in from the edges (as a fraction of the frame), which leaves room
+        // for the slip itself on either side.
+        private const float SafeX = 0.2f, SafeY = 0.16f;
 
         private void Still(string name) => Write(_stillRt, _stillTex, Path.Combine(_stills, name + ".png"), jpg: false);
 
@@ -535,6 +587,28 @@ namespace Worldsmith.Tests
             _viewer.transform.position = from;
             var to = _lookAt != null ? Centre(_lookAt) - from : _anchor.up;
             if (to.sqrMagnitude > 1e-6f) _viewer.transform.rotation = Quaternion.LookRotation(to.normalized, _lookAt != null ? _anchor.up : _anchor.forward);
+        }
+
+        /// <summary>
+        /// Where the close shot aims: the villager nearest the middle of the village (so the shot holds a
+        /// person, not a gap between groups), pulled a third of the way toward that middle. Fixed for the shot.
+        /// </summary>
+        private Vector3 Crowd(WorldDirector director)
+        {
+            var sum = Vector3.zero;
+            var n = 0;
+            foreach (var v in director.Villagers) if (v != null) { sum += Head(v.transform); n++; }
+            if (n == 0) return director.island != null ? director.island.transform.position : _anchor.position;
+            var mean = sum / n;
+            var best = mean;
+            var bestD = float.MaxValue;
+            foreach (var v in director.Villagers)
+            {
+                if (v == null) continue;
+                var d = (Head(v.transform) - mean).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = Head(v.transform); }
+            }
+            return Vector3.Lerp(best, mean, 0.33f);
         }
 
         /// <summary>Just above a villager's feet, where the camera looks when it frames them.</summary>
