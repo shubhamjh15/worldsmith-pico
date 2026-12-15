@@ -18,9 +18,12 @@ namespace Worldsmith.World
     /// Hand-made kit prefabs are used when assigned; otherwise a clean folded-paper placeholder is built,
     /// so the island always appears even before art or generated models arrive.
     /// The island sits on the right page of the atlas, so it is sized to fit inside that page. As its sheets
-    /// fold up, the whole island rises a few centimetres off the page on four folded paper V-struts, so it
-    /// truly stands up out of the book; everything standing on it (buildings, dressing) rides with it, and
-    /// villagers (children of this transform, not of the lifted island) add Lift to their height (TopY).
+    /// fold up, the whole island rises a couple of centimetres off the page on four folded card V-struts glued to
+    /// the page with tabs, over a soft contact shadow, so it stands up out of the book like a pop-up rather than
+    /// hovering; everything standing on it (buildings, dressing) rides with it, and villagers (children of this
+    /// transform, not of the lifted island) add Lift to their height (TopY). Every sheet shows plain paper on its
+    /// back (Paper.shader's _Backing), so a sheet standing up mid-fold, or the island's underside seen from low,
+    /// reads as lit card and never as a dark slab.
     /// </summary>
     public sealed class IslandBuilder : MonoBehaviour
     {
@@ -36,7 +39,7 @@ namespace Worldsmith.World
         /// <summary>Height of the island's top sheet above the page, in metres: where buildings, dressing and villagers stand.</summary>
         public const float SurfaceY = 0.0146f;
         /// <summary>How far the finished island stands above the page, in metres.</summary>
-        public const float LiftHeight = 0.06f;
+        public const float LiftHeight = 0.026f;
         /// <summary>Height of the sea (or sand, or ice) sheet's top above the island's base: boats float here.</summary>
         public const float SeaY = PlinthBottom + PlinthThickness;
 
@@ -54,11 +57,17 @@ namespace Worldsmith.World
         private const float FrameBudget = 0.0025f;
         // The rise off the page: a gentler ease-out-back than the buildings', peaking about 10% high.
         private const float LiftOvershoot = 1.70158f;
-        // The V-struts: each leg is a strip of card this wide and thick; the feet meet on the page and the
-        // two tops spread this far apart (each side) under the plinth.
-        private const float StrutWidth = 0.012f;
-        private const float StrutThickness = 0.0008f;
-        private const float StrutSpread = 0.011f;
+        // The V-struts: each leg is a strip of opaque card this wide and thick; the feet meet on the page (on a
+        // glued tab) and the two tops spread this far apart (each side) under the plinth.
+        private const float StrutWidth = 0.02f;
+        private const float StrutThickness = 0.0025f;
+        private const float StrutSpread = 0.012f;
+        // A sheet stands up this far (degrees) on the hinge along its back edge before it flops down onto the stack;
+        // the dark rock sheet stands lower. Never upright: a sheet at 90 degrees is a wall in the reader's face.
+        private const float StandAngle = 55f;
+        private const float RockStandAngle = 38f;
+        // The contact shadow on the page under the island: its darkness once the island has fully risen.
+        private const float ShadowAlpha = 0.2f;
 
         private sealed class Folded
         {
@@ -66,6 +75,7 @@ namespace Worldsmith.World
             public Transform Hinge;
             public Transform Roof;
             public Vector3 RoofScale;
+            public float Height; // above the top sheet, to about halfway up the roof: where rain lands on it
         }
 
         private readonly Dictionary<string, Transform> _structures = new Dictionary<string, Transform>();
@@ -82,12 +92,16 @@ namespace Worldsmith.World
         private Transform _root;
         private Transform _struts;
         private readonly List<Transform> _legs = new List<Transform>();
+        private readonly List<Renderer> _shadows = new List<Renderer>();
+        private float _shadowApplied = -1f;
         private int _buildId;
         private float _liftApplied = -1f;
 
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int GlowId = Shader.PropertyToID("_Glow");
+        private static readonly int BackingId = Shader.PropertyToID("_Backing");
+        private static readonly int EmissionId = Shader.PropertyToID("_Emission");
 
         public float CellSize => islandSize / WorldLimits.Grid;
 
@@ -123,6 +137,41 @@ namespace Worldsmith.World
             return new Vector3(-half + (c.x + 0.5f) * CellSize, 0f, -half + (c.y + 0.5f) * CellSize);
         }
 
+        /// <summary>
+        /// The height (in this transform's space, lift included) of whatever rain falling at a local x, z lands on: a
+        /// building's roof, the landmark's slopes, the top sheet, a terrace ledge along the coast, or the sea (or sand,
+        /// or ice) sheet. False beyond the sea sheet, where nothing of the island's is below.
+        /// </summary>
+        public bool SurfaceAt(Vector3 local, out float y)
+        {
+            y = 0f;
+            if (Shape == null || islandSize <= 1e-5f) return false;
+            var x = local.x / islandSize;
+            var z = local.z / islandSize;
+            var d = Mathf.Sqrt(x * x + z * z);
+            var a = Mathf.Atan2(z, x);
+            var top = IslandShape.RadiusAt(Shape.Top, a);
+            float h;
+            if (d <= top)
+            {
+                h = SurfaceY + BiomeDressing.LandmarkHeightAt(Shape, islandSize, local.x, local.z);
+                var half = CellSize * 0.42f;
+                foreach (var pair in _folds)
+                {
+                    var f = pair.Value;
+                    if (f.Holder == null || !f.Holder.gameObject.activeSelf) continue;
+                    var p = f.Holder.localPosition;
+                    if (Mathf.Abs(local.x - p.x) < half && Mathf.Abs(local.z - p.z) < half) h = Mathf.Max(h, SurfaceY + f.Height);
+                }
+            }
+            else if (d <= top + IslandShape.TerraceStep) h = SurfaceY - LayerThickness;
+            else if (d <= top + 2f * IslandShape.TerraceStep) h = SurfaceY - 2f * LayerThickness;
+            else if (d <= IslandShape.RadiusAt(Shape.Sea, a)) h = SeaY;
+            else return false;
+            y = h + Lift;
+            return true;
+        }
+
         public Transform FindStructure(string id) => id != null && _structures.TryGetValue(id, out var t) ? t : null;
 
         public void Clear()
@@ -142,6 +191,8 @@ namespace Worldsmith.World
             if (_root != null) Destroy(_root.gameObject);
             _root = null;
             _legs.Clear();
+            _shadows.Clear();
+            _shadowApplied = -1f;
             if (_struts != null) Destroy(_struts.gameObject);
             _struts = null;
             Lift = 0f;
@@ -187,25 +238,29 @@ namespace Worldsmith.World
                               new Vector3(0f, PlinthBottom + PlinthThickness * 0.5f, 0f),
                               ShoreColour(shape), castShadows: true);
             _plinth = plinth;
+            Backing(plinth.gameObject);
             if (hidden) plinth.gameObject.SetActive(false);
+            BuildContactShadow(plinth.GetComponent<MeshFilter>().sharedMesh);
 
             // Three paper layers fold up in turn: rock, grass, paths. Each steps in from the one below along
             // the same hand-cut coast, like a topographic model, in the colours of the world's land.
-            // Each turns on a hinge along its own front edge, so it can stand up and flop down onto the stack.
+            // Each turns on a hinge along its own back edge (the one away from the reader), so it rises behind the
+            // island showing its plain paper back, leans toward the reader and flops down onto the stack.
             var layerColours = LayerColours(shape, wash);
             for (int i = 0; i < CreationSequence.LayerCount; i++)
             {
                 var ring = shape.LayerRing(i);
-                var front = 0f;
-                for (var k = 0; k < ring.Length; k++) front = Mathf.Min(front, ring[k] * Mathf.Sin(IslandShape.AngleOf(k)));
-                front *= islandSize;
+                var back = 0f;
+                for (var k = 0; k < ring.Length; k++) back = Mathf.Max(back, ring[k] * Mathf.Sin(IslandShape.AngleOf(k)));
+                back *= islandSize;
                 var hinge = new GameObject(LayerNames[i] + " hinge").transform;
                 hinge.SetParent(_root, false);
-                hinge.localPosition = new Vector3(0f, LayerCentre(i) - LayerThickness * 0.5f, front);
+                hinge.localPosition = new Vector3(0f, LayerCentre(i) - LayerThickness * 0.5f, back);
                 // The rock sheet shares its key with the ink on the page, so the ink bleeds into this very coast.
                 var layer = Part(LayerNames[i], hinge, PaperMeshes.Contour(coast + i * 7919, ring),
                                  new Vector3(islandSize, LayerThickness, islandSize),
-                                 new Vector3(0f, LayerThickness * 0.5f, -front), layerColours[i], castShadows: true);
+                                 new Vector3(0f, LayerThickness * 0.5f, -back), layerColours[i], castShadows: true);
+                Backing(layer.gameObject);
                 if (i == 0)
                 {
                     // The ground target spans the whole island's height, so a pinch on any sheet lands on it.
@@ -362,6 +417,7 @@ namespace Worldsmith.World
             _liftApplied = Lift;
             if (_root != null) _root.localPosition = new Vector3(0f, Lift, 0f);
             UpdateStruts();
+            UpdateContactShadow();
         }
 
         /// <summary>Four V-struts under the plinth, a quarter of the way in from each corner.</summary>
@@ -371,10 +427,64 @@ namespace Worldsmith.World
             if (_struts != null) Destroy(_struts.gameObject);
             _struts = new GameObject("Struts").transform;
             _struts.SetParent(transform, false);
-            var colour = Color.Lerp(FolioPalette.Paper, FolioPalette.PaperShade, 0.6f);
+            var colour = Color.Lerp(FolioPalette.Paper, FolioPalette.PaperShade, 0.45f);
             for (var i = 0; i < 4; i++)
                 for (var side = 0; side < 2; side++)
                     _legs.Add(Part("Strut leg", _struts, PaperMeshes.Box, Vector3.one * 0.0001f, Vector3.zero, colour, castShadows: true));
+            // A glued tab under each V on the page: the struts stand on the book, they don't end in a point in the air.
+            var tab = Color.Lerp(FolioPalette.PaperShade, FolioPalette.InkDim, 0.2f);
+            var corner = islandSize * StrutCorner;
+            for (var i = 0; i < 4; i++)
+            {
+                var cx = (i & 1) == 0 ? -corner : corner;
+                var cz = (i & 2) == 0 ? -corner : corner;
+                Part("Strut tab", _struts, PaperMeshes.Box, new Vector3(StrutSpread * 2.4f, 0.0005f, StrutWidth * 1.25f),
+                     new Vector3(cx, 0.00035f, cz), tab, castShadows: false);
+            }
+        }
+
+        private const float StrutCorner = 0.24f;
+
+        /// <summary>
+        /// A soft ink shadow on the page under the island, cut to its sea's coast: two see-through sheets, the inner one
+        /// adding a darker core, so the island visibly sits over its own patch of page. It darkens as the island rises.
+        /// </summary>
+        private void BuildContactShadow(Mesh coast)
+        {
+            var material = FolioMaterials.SeeThrough;
+            if (material == null || coast == null || _struts == null) return;
+            var scales = new[] { 0.98f, 0.8f };
+            foreach (var k in scales)
+            {
+                var go = new GameObject("Contact shadow");
+                go.transform.SetParent(_struts, false);
+                go.transform.localPosition = new Vector3(0f, 0.00025f + 0.00005f * _shadows.Count, 0f);
+                go.transform.localScale = new Vector3(islandSize * k, 0.0001f, islandSize * k);
+                go.AddComponent<MeshFilter>().sharedMesh = coast;
+                var r = go.AddComponent<MeshRenderer>();
+                r.sharedMaterial = material;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+                _shadows.Add(r);
+            }
+            _shadowApplied = -1f;
+        }
+
+        private void UpdateContactShadow()
+        {
+            if (_shadows.Count == 0) return;
+            var k = Mathf.Clamp01(Lift / LiftHeight);
+            if (Mathf.Abs(k - _shadowApplied) < 1e-3f) return;
+            _shadowApplied = k;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            var ink = FolioPalette.Ink;
+            foreach (var r in _shadows)
+            {
+                if (r == null) continue;
+                r.GetPropertyBlock(_block);
+                _block.SetColor(BaseColorId, new Color(ink.r, ink.g, ink.b, ShadowAlpha * 0.6f * k));
+                r.SetPropertyBlock(_block);
+            }
         }
 
         private void UpdateStruts()
@@ -384,7 +494,7 @@ namespace Worldsmith.World
             var show = Lift > 0.002f;
             if (_struts.gameObject.activeSelf != show) _struts.gameObject.SetActive(show);
             if (!show) return;
-            var corner = islandSize * 0.28f;
+            var corner = islandSize * StrutCorner;
             for (var i = 0; i < _legs.Count; i++)
             {
                 var leg = _legs[i];
@@ -394,7 +504,7 @@ namespace Worldsmith.World
                 var cx = (strut & 1) == 0 ? -corner : corner;
                 var cz = (strut & 2) == 0 ? -corner : corner;
                 // Each leg runs from the fold on the page up to one edge of the V under the plinth.
-                var foot = new Vector3(cx, 0.0003f, cz);
+                var foot = new Vector3(cx, 0.0006f, cz);
                 var head = new Vector3(cx + side * StrutSpread, top, cz);
                 var along = head - foot;
                 var length = along.magnitude;
@@ -408,20 +518,22 @@ namespace Worldsmith.World
         private const float FlopFall = 0.62f;
 
         /// <summary>
-        /// The hinge angle of a layer at linear progress x: it rises out of its front edge standing up toward the
-        /// player, falls back faster and faster like a dropped card, lands, and bounces once a few degrees.
+        /// The hinge angle of a layer at linear progress x: it grows out of its back edge already leaning toward the
+        /// reader at <paramref name="stand"/> degrees (never upright, so it is never a wall across the view), falls
+        /// faster and faster like a dropped card, lands, and bounces once a few degrees. Positive angles lift the
+        /// sheet's front edge off the stack.
         /// </summary>
-        private static float Flop(float x)
+        private static float Flop(float x, float stand)
         {
-            if (x <= 0f) return -88f;
+            if (x <= 0f) return stand;
             if (x >= 1f) return 0f;
             if (x < FlopFall)
             {
                 var u = x / FlopFall;
-                return -88f * (1f - u * u);
+                return stand * (1f - u * u);
             }
             var v = (x - FlopFall) / (1f - FlopFall);
-            return -8f * Mathf.Sin(v * Mathf.PI) * (1f - v);
+            return 6f * Mathf.Sin(v * Mathf.PI) * (1f - v);
         }
 
         /// <summary>x is the layer's linear fold progress, 0 (not there yet) to 1 (lying on the stack).</summary>
@@ -435,7 +547,7 @@ namespace Worldsmith.World
             // It grows up out of the hinge line first, then falls.
             var grow = Clamp01(x / 0.2f);
             grow = 1f - (1f - grow) * (1f - grow) * (1f - grow);
-            hinge.localRotation = Quaternion.Euler(Flop(x), 0f, 0f);
+            hinge.localRotation = Quaternion.Euler(Flop(x, i == 0 ? RockStandAngle : StandAngle), 0f, 0f);
             hinge.localScale = new Vector3(1f, 1f, Mathf.Max(0.02f, grow));
         }
 
@@ -452,7 +564,8 @@ namespace Worldsmith.World
             switch (shape.Biome)
             {
                 case "volcanic":
-                    rock = Color.Lerp(FolioPalette.Ink, FolioPalette.Accent, 0.14f);
+                    // Dark basalt, but not black: its edge is a band round the island in every low shot.
+                    rock = Color.Lerp(Color.Lerp(FolioPalette.Ink, FolioPalette.InkDim, 0.45f), FolioPalette.Accent, 0.16f);
                     grass = Color.Lerp(Color.Lerp(FolioPalette.Ok, FolioPalette.PaperShade, 0.4f), w0, 0.1f);
                     paths = Color.Lerp(FolioPalette.Paper, FolioPalette.PaperShade, 0.3f);
                     break;
@@ -673,7 +786,7 @@ namespace Worldsmith.World
                         box.size = new Vector3(depth, CellSize * HeightFor(s.kind), depth);
                         box.center = new Vector3(0f, box.size.y * 0.5f, 0f);
                     }
-                    return new Folded { Holder = holder, Hinge = hinge };
+                    return new Folded { Holder = holder, Hinge = hinge, Height = CellSize * HeightFor(s.kind) };
                 }
             }
             return MakePlaceholder(s, wash, index);
@@ -696,6 +809,7 @@ namespace Worldsmith.World
 
         private Folded MakePlaceholder(StructurePlan s, IList<Color> wash, int index)
         {
+            if (s.kind == "tower") return MakeTower(s, wash, index);
             var holder = new GameObject(s.id).transform;
             float w = CellSize * 0.8f;
             float h = HeightFor(s.kind) * CellSize;
@@ -717,7 +831,67 @@ namespace Worldsmith.World
             var roof = Part("Roof", content, PaperMeshes.GableRoof, new Vector3(w * 1.25f, w * 0.9f, w * 1.12f), new Vector3(0f, h, 0f), roofColour, castShadows: true);
             roof.localRotation = Quaternion.Euler(0f, (index % 2) * 90f, 0f); // ridges vary, like a real village
 
-            return new Folded { Holder = holder, Hinge = hinge, Roof = roof, RoofScale = roof.localScale };
+            return new Folded { Holder = holder, Hinge = hinge, Roof = roof, RoofScale = roof.localScale, Height = h + w * 0.27f };
+        }
+
+        /// <summary>
+        /// A tower that stays a village tower: a slim paper shaft about twice a house's height (never taller than the
+        /// landmark), a door and two tall windows on each face, and a pyramid roof over a lookout band. On an island with
+        /// a harbour it is a lighthouse instead: red bands, a gallery and a lamp room that shines day and night.
+        /// </summary>
+        private Folded MakeTower(StructurePlan s, IList<Color> wash, int index)
+        {
+            var holder = new GameObject(s.id).transform;
+            float w = CellSize * 0.72f;
+            float h = HeightFor(s.kind) * CellSize;
+            var content = MakeHinge(holder, w, out var hinge);
+            var lighthouse = Shape != null && Shape.Shore == Shore.Sea && Shape.Boats > 0;
+
+            var body = Part("Body", content, PaperMeshes.Box, new Vector3(w, h, w), new Vector3(0f, h * 0.5f, 0f), FolioPalette.Paper, castShadows: true);
+            var hit = body.gameObject.AddComponent<BoxCollider>();
+            hit.center = new Vector3(0f, 0.05f, 0f);
+            hit.size = new Vector3(1.4f, 1.1f, 1.4f);
+            Lantern(body.gameObject, LanternFor(s.kind) * 0.2f);
+
+            // A door, then two tall recessed windows up each face (front and both flanks).
+            var inset = 0.0006f;
+            var doorH = Mathf.Min(h * 0.24f, w * 0.7f);
+            Slit(content, new Vector3(w * 0.3f, doorH, 0.0012f), new Vector3(0f, doorH * 0.5f, -w * 0.5f - inset), FolioPalette.Ink, 0f);
+            var paneW = w * 0.2f;
+            var paneH = w * 0.42f;
+            foreach (var y in new[] { h * 0.5f, h * 0.8f })
+            {
+                Slit(content, new Vector3(paneW, paneH, 0.0012f), new Vector3(0f, y, -w * 0.5f - inset), FolioPalette.InkDim, WindowGlow);
+                Slit(content, new Vector3(0.0012f, paneH, paneW), new Vector3(-w * 0.5f - inset, y, 0f), FolioPalette.InkDim, WindowGlow);
+                Slit(content, new Vector3(0.0012f, paneH, paneW), new Vector3(w * 0.5f + inset, y, 0f), FolioPalette.InkDim, WindowGlow);
+            }
+
+            var roofColour = Color.Lerp(wash[(2 + index) % wash.Count], FolioPalette.Ink, 0.12f);
+            var top = new GameObject("Roof").transform;
+            top.SetParent(content, false);
+            top.localPosition = new Vector3(0f, h, 0f);
+            if (lighthouse)
+            {
+                // Red bands between the windows, a gallery, a glowing lamp room and a red cap.
+                var band = Color.Lerp(FolioPalette.Accent, FolioPalette.Ink, 0.08f);
+                foreach (var y in new[] { h * 0.34f, h * 0.65f, h * 0.95f })
+                    Slit(content, new Vector3(w * 1.03f, h * 0.08f, w * 1.03f), new Vector3(0f, y, 0f), band, 0f);
+                Part("Gallery", top, PaperMeshes.Box, new Vector3(w * 1.35f, 0.0016f, w * 1.35f), new Vector3(0f, 0.0008f, 0f),
+                     Color.Lerp(FolioPalette.InkDim, FolioPalette.Ink, 0.3f), castShadows: true);
+                var lamp = Part("Lamp", top, PaperMeshes.Box, new Vector3(w * 0.62f, w * 0.55f, w * 0.62f), new Vector3(0f, 0.0016f + w * 0.275f, 0f),
+                                FolioPalette.Glow, castShadows: false);
+                Lantern(lamp.gameObject, 2f);
+                Emit(lamp.gameObject, 0.45f);
+                Part("Cap", top, PaperMeshes.PyramidRoof, new Vector3(w * 0.85f, w * 0.5f, w * 0.85f), new Vector3(0f, 0.0016f + w * 0.55f, 0f), band, castShadows: true);
+            }
+            else
+            {
+                // A lookout band under the eaves and a steep paper pyramid roof.
+                Part("Lookout", top, PaperMeshes.Box, new Vector3(w * 1.14f, w * 0.14f, w * 1.14f), new Vector3(0f, -w * 0.07f, 0f),
+                     Color.Lerp(roofColour, FolioPalette.Paper, 0.35f), castShadows: false);
+                Part("Pyramid", top, PaperMeshes.PyramidRoof, new Vector3(w * 1.3f, w * 1.05f, w * 1.3f), Vector3.zero, roofColour, castShadows: true);
+            }
+            return new Folded { Holder = holder, Hinge = hinge, Roof = top, RoofScale = Vector3.one, Height = h + w * 0.5f };
         }
 
         /// <summary>
@@ -781,7 +955,8 @@ namespace Worldsmith.World
             const float scale = 1.5f;
             switch (kind)
             {
-                case "tower": return 3.2f * scale;
+                // About twice a house, and always below the landmark (a volcano's crater lip stands 4 cells up).
+                case "tower": return 1.6f * scale;
                 case "temple": return 2.2f * scale;
                 case "monument": return 2.6f * scale;
                 case "well": return 0.5f * scale;
@@ -814,6 +989,28 @@ namespace Worldsmith.World
             if (_block == null) _block = new MaterialPropertyBlock();
             r.GetPropertyBlock(_block);
             _block.SetFloat(GlowId, glow);
+            r.SetPropertyBlock(_block);
+        }
+
+        /// <summary>Down-facing faces of this sheet show plain paper (Paper.shader's _Backing), lit and light.</summary>
+        private static void Backing(GameObject go)
+        {
+            var r = go.GetComponent<Renderer>();
+            if (r == null) return;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(_block);
+            _block.SetFloat(BackingId, 1f);
+            r.SetPropertyBlock(_block);
+        }
+
+        /// <summary>Light a piece gives off by day and night alike (a lighthouse lamp).</summary>
+        private static void Emit(GameObject go, float emission)
+        {
+            var r = go.GetComponent<Renderer>();
+            if (r == null) return;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(_block);
+            _block.SetFloat(EmissionId, emission);
             r.SetPropertyBlock(_block);
         }
 

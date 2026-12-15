@@ -4,11 +4,14 @@ namespace Worldsmith.World
 {
     /// <summary>
     /// Rain and sunlight called down by the player's hand. Rain comes from a small cut-paper cloud that
-    /// swells in over the hand's point: thin ink-blue streaks that stop on the island's top sheet (a
-    /// collision plane that rides with the island as it lifts) and leave a small ink ring where each lands.
+    /// swells in over the hand's point: thin ink-blue streaks, each emitted only where it has something of the
+    /// island's to land on (a roof, the landmark's slopes, the top sheet, a coast ledge, the sea sheet), living just
+    /// long enough to reach it, and leaving a small ink ring exactly where it lands. Nothing falls through the
+    /// floating island onto the page below, and nothing falls past the sea's edge.
     /// Procedural, so it works with no art; without an assigned particle material it uses the Folio particle
     /// material (or, failing that, URP's unlit particles, or the paper in its see-through mode).
-    /// Mobile-minded: two small particle systems, plane collision only, a handful of shared cloud discs.
+    /// Mobile-minded: two small particle systems, no collision queries (the landing height is known when a drop is
+    /// made), a fixed ring buffer of pending splashes, a handful of shared cloud discs, no allocation per frame.
     /// </summary>
     public sealed class WeatherView : MonoBehaviour
     {
@@ -20,13 +23,22 @@ namespace Worldsmith.World
         public float rainHeight = 0.2f;
 
         private const float FallSpeed = 0.55f;
+        private const float DropsPerSecond = 220f;
+        private const int MaxPending = 256;
         private const float CloudSeconds = 0.6f;
         private static readonly Color Streak = new Color(0.17f, 0.25f, 0.46f, 0.75f);
         private static readonly Color Splash = new Color(0.17f, 0.25f, 0.46f, 0.55f);
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
         private ParticleSystem _rain, _splash;
-        private Transform _floor;
+        private Vector3 _rainAt;
+        private float _rainUntil = -1f;
+        private float _dropDebt;
+        // Splashes waiting for their drop to land: when, and where (world space); unordered.
+        private readonly float[] _landAt = new float[MaxPending];
+        private readonly Vector3[] _landPos = new Vector3[MaxPending];
+        private int _pendingCount;
+        private ParticleSystem.EmitParams _dropParams, _ringParams;
         private Transform _cloud;
         private float _cloudShown, _cloudApplied = -1f;
         private float _sunUntil;
@@ -43,14 +55,15 @@ namespace Worldsmith.World
         public void Rain(Vector3 worldPoint)
         {
             if (_rain == null) return;
-            _rain.transform.position = worldPoint + Vector3.up * rainHeight;
+            _rainAt = worldPoint + Vector3.up * rainHeight;
+            _rain.transform.position = _rainAt;
             if (_cloud != null) _cloud.position = worldPoint + Vector3.up * (rainHeight + 0.012f);
-            // The duration can only change while the system is stopped; drops already falling keep falling.
-            _rain.Stop(true, ParticleSystemStopBehavior.StopEmitting);
-            var main = _rain.main;
-            if (Mathf.Abs(main.duration - seconds) > 1e-3f) main.duration = Mathf.Max(0.1f, seconds);
-            _rain.Play();
+            _rainUntil = Time.time + Mathf.Max(0.1f, seconds);
+            if (!_rain.isPlaying) _rain.Play();
         }
+
+        /// <summary>True while the cloud is raining.</summary>
+        public bool Raining => Time.time < _rainUntil;
 
         public void Sun() => _sunUntil = Time.time + seconds;
 
@@ -66,16 +79,12 @@ namespace Worldsmith.World
                 sun.intensity = Mathf.Lerp(sun.intensity, target, 1f - Mathf.Exp(-3f * dt));
             }
 
-            // The drops stop on the island's top sheet, wherever the island has risen to.
-            if (_floor != null && island != null)
-            {
-                var y = island.TopY + 0.0004f;
-                if (Mathf.Abs(_floor.localPosition.y - y) > 1e-5f) _floor.localPosition = new Vector3(0f, y, 0f);
-            }
+            var raining = Raining;
+            if (raining) EmitDrops(dt);
+            Splashes();
 
             // The cloud swells in while it rains and folds away after.
             if (_cloud == null) return;
-            var raining = _rain != null && _rain.isEmitting;
             _cloudShown = Mathf.MoveTowards(_cloudShown, raining ? 1f : 0f, dt / CloudSeconds);
             if (Mathf.Abs(_cloudShown - _cloudApplied) < 1e-4f && _cloudShown <= 0f) return;
             _cloudApplied = _cloudShown;
@@ -103,13 +112,12 @@ namespace Worldsmith.World
             var ps = go.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = ps.main;
-            main.loop = false;
+            main.loop = true;
             main.playOnAwake = false;
-            main.duration = Mathf.Max(0.1f, seconds);
             main.startSpeed = FallSpeed;
             main.gravityModifier = 0f;
-            // Long enough to reach the page; the collision plane ends them on the island first.
-            main.startLifetime = Mathf.Clamp((rainHeight + 0.06f) / FallSpeed, 0.2f, 1.2f);
+            // Each drop is given its own lifetime when it is made: exactly long enough to reach what it lands on.
+            main.startLifetime = Mathf.Clamp(rainHeight / FallSpeed, 0.2f, 1.2f);
             main.startSize = new ParticleSystem.MinMaxCurve(0.0014f, 0.0022f);
             var material = particleMaterial != null ? particleMaterial : FolioMaterials.ParticleDots;
             main.startColor = particleMaterial != null ? FolioPalette.Rain : Streak;
@@ -120,38 +128,14 @@ namespace Worldsmith.World
             }
             main.maxParticles = 400;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
+            // Drops are emitted by hand (EmitDrops), only over the island.
             var emission = ps.emission;
-            emission.rateOverTime = 220f;
+            emission.enabled = false;
             var shape = ps.shape;
-            shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = 1.5f;
-            shape.radius = island != null ? island.islandSize * 0.2f : 0.065f;
-            shape.rotation = new Vector3(90f, 0f, 0f); // cone points down
-
-            // Streaks end on the island's top sheet, and each one leaves a ring.
-            if (island != null)
-            {
-                _floor = new GameObject("Rain floor").transform;
-                _floor.SetParent(island.transform, false);
-                _floor.localPosition = new Vector3(0f, island.TopY, 0f);
-                var collision = ps.collision;
-                collision.enabled = true;
-                collision.type = ParticleSystemCollisionType.Planes;
-                collision.mode = ParticleSystemCollisionMode.Collision3D;
-                collision.SetPlane(0, _floor);
-                collision.bounce = 0f;
-                collision.dampen = 1f;
-                collision.lifetimeLoss = 1f;
-                collision.radiusScale = 0.01f;
-                collision.sendCollisionMessages = false;
-                _splash = MakeSplash(go.transform);
-                if (_splash != null)
-                {
-                    var sub = ps.subEmitters;
-                    sub.enabled = true;
-                    sub.AddSubEmitter(_splash, ParticleSystemSubEmitterType.Collision, ParticleSystemSubEmitterProperties.InheritNothing);
-                }
-            }
+            shape.enabled = false;
+            _splash = MakeSplash(go.transform);
+            _dropParams = new ParticleSystem.EmitParams { velocity = Vector3.down * FallSpeed };
+            _ringParams = new ParticleSystem.EmitParams();
 
             var r = go.GetComponent<ParticleSystemRenderer>();
             r.renderMode = ParticleSystemRenderMode.Stretch;
@@ -173,9 +157,8 @@ namespace Worldsmith.World
             var ps = go.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = ps.main;
-            main.loop = false;
+            main.loop = true;
             main.playOnAwake = false;
-            main.duration = 0.1f;
             main.startLifetime = 0.3f;
             main.startSpeed = 0f;
             main.gravityModifier = 0f;
@@ -187,8 +170,7 @@ namespace Worldsmith.World
             main.maxParticles = 160;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             var emission = ps.emission;
-            emission.rateOverTime = 0f;
-            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, 1) });
+            emission.enabled = false; // rings are emitted where each drop lands (Splashes)
             var shape = ps.shape;
             shape.enabled = false;
             var size = ps.sizeOverLifetime;
@@ -211,7 +193,72 @@ namespace Worldsmith.World
             r.sharedMaterial = material;
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.receiveShadows = false;
+            ps.Play();
             return ps;
+        }
+
+        /// <summary>
+        /// Makes this frame's drops: each starts at a random point under the cloud, but only where the island has
+        /// something to land on, and lives exactly as long as its fall, a hair into the paper it hits; its splash
+        /// ring is queued for the moment it lands. Without an island, drops just fall a cloud's height and fade.
+        /// </summary>
+        private void EmitDrops(float dt)
+        {
+            _dropDebt = Mathf.Min(_dropDebt + DropsPerSecond * dt, 24f);
+            var radius = island != null ? island.islandSize * 0.2f : 0.065f;
+            var space = island != null ? island.transform : null;
+            while (_dropDebt >= 1f)
+            {
+                _dropDebt -= 1f;
+                // A few tries for a spot over the island; a drop that finds none is simply not made.
+                for (var attempt = 0; attempt < 3; attempt++)
+                {
+                    var disc = Random.insideUnitCircle * radius;
+                    var start = _rainAt + new Vector3(disc.x, Random.Range(-0.004f, 0.004f), disc.y);
+                    float fall;
+                    var land = start;
+                    if (space != null)
+                    {
+                        var local = space.InverseTransformPoint(start);
+                        if (!island.SurfaceAt(local, out var surface)) continue;
+                        var landLocal = new Vector3(local.x, surface, local.z);
+                        land = space.TransformPoint(landLocal);
+                        fall = start.y - land.y;
+                        if (fall <= 0.002f) break; // the cloud is lower than the roof: no drop
+                    }
+                    else fall = rainHeight;
+                    _dropParams.position = start;
+                    // Ends 1 mm into the paper: the opaque sheet hides that last millimetre, never the page below.
+                    _dropParams.startLifetime = (fall + 0.001f) / FallSpeed;
+                    _rain.Emit(_dropParams, 1);
+                    if (space != null) QueueSplash(Time.time + fall / FallSpeed, land);
+                    break;
+                }
+            }
+        }
+
+        private void QueueSplash(float when, Vector3 where)
+        {
+            if (_splash == null || _pendingCount == MaxPending) return; // a full queue only skips a ring
+            _landAt[_pendingCount] = when;
+            _landPos[_pendingCount] = where;
+            _pendingCount++;
+        }
+
+        /// <summary>Rings for every drop that has landed since the last frame, lying flat just above what it hit.</summary>
+        private void Splashes()
+        {
+            var now = Time.time;
+            for (var i = _pendingCount - 1; i >= 0; i--)
+            {
+                if (_landAt[i] > now) continue;
+                _ringParams.position = _landPos[i] + Vector3.up * 0.0004f;
+                _splash.Emit(_ringParams, 1);
+                // Unordered: the last pending splash takes this one's place.
+                _pendingCount--;
+                _landAt[i] = _landAt[_pendingCount];
+                _landPos[i] = _landPos[_pendingCount];
+            }
         }
 
         /// <summary>A cut-paper rain cloud: a few overlapping paper discs standing up, blue-grey, on a flat base.</summary>

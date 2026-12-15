@@ -62,6 +62,7 @@ namespace Worldsmith.World
         private readonly List<Transform> _seaPieces = new List<Transform>();
         private readonly Transform[] _ripple = new Transform[3];
         private readonly Renderer[] _rippleRenderer = new Renderer[3];
+        private float _rippleReach = 0.085f;
         private readonly List<Transform> _boats = new List<Transform>();
         private readonly List<float> _boatAngle = new List<float>();
         private float _seaShown = -1f;
@@ -170,8 +171,13 @@ namespace Worldsmith.World
             var material = FolioMaterials.SeeThrough;
             if (shape.Shore == Shore.Sea && material != null)
             {
-                // Foam lines that leave the coast and fade, one after another.
+                // Foam lines that leave the coast and fade, one after another. They never spread past the sea's own
+                // edge, where they would hang in the air beside the island as loose white loops.
                 var mesh = Own(PaperMeshes.SheetOutline(rock, 0.972f, -0.5f, 0.5f));
+                var room = float.MaxValue;
+                for (var i = 0; i < rock.Length && i < shape.Sea.Length; i++)
+                    if (rock[i] > 1e-4f) room = Mathf.Min(room, shape.Sea[i] / rock[i]);
+                _rippleReach = Mathf.Clamp(room - 1f - 0.012f, 0f, 0.085f);
                 for (var i = 0; i < _ripple.Length; i++)
                 {
                     var t = Piece("Ripple", mesh, transform, material, new Color(1f, 1f, 1f, 0f), false);
@@ -236,7 +242,7 @@ namespace Worldsmith.World
                 for (var i = 0; i < _ripple.Length; i++)
                 {
                     var phase = Mathf.Repeat(time / RippleSeconds + i / (float)_ripple.Length, 1f);
-                    var k = 1f + 0.085f * (1f - (1f - phase) * (1f - phase));
+                    var k = 1f + _rippleReach * (1f - (1f - phase) * (1f - phase));
                     _ripple[i].localScale = new Vector3(_size * k, 0.0002f, _size * k);
                     var alpha = 0.6f * (1f - phase) * Mathf.Clamp01(phase / 0.12f);
                     Tint(_rippleRenderer[i], new Color(1f, 1f, 1f, alpha));
@@ -259,32 +265,65 @@ namespace Worldsmith.World
 
         private void BuildVolcano(Vector3 centre, float radius, System.Random rng)
         {
-            // A contour-model cone: green foot, dark basalt, pale ash at the lip.
+            // A tapered paper cone of ragged contour terraces, green at the foot, through ochre scree, to ash grey and a
+            // dark notched crater lip with lava glowing inside. Its silhouette reads as a volcano from every side.
             var colours = new[]
             {
-                Color.Lerp(FolioPalette.Ok, FolioPalette.PaperShade, 0.35f),
-                Color.Lerp(FolioPalette.Ok, FolioPalette.Ink, 0.45f),
-                Color.Lerp(FolioPalette.Ink, FolioPalette.Accent, 0.16f),
-                Color.Lerp(FolioPalette.Ink, FolioPalette.InkDim, 0.55f),
-                Color.Lerp(FolioPalette.InkDim, FolioPalette.PaperShade, 0.45f),
+                Color.Lerp(FolioPalette.Ok, FolioPalette.PaperShade, 0.3f),
+                Color.Lerp(Color.Lerp(FolioPalette.Ok, FolioPalette.Glow, 0.3f), FolioPalette.Ink, 0.12f),
+                Color.Lerp(FolioPalette.Glow, FolioPalette.Ink, 0.32f),
+                Color.Lerp(FolioPalette.PaperShade, FolioPalette.InkDim, 0.45f),
+                Color.Lerp(FolioPalette.InkDim, FolioPalette.PaperShade, 0.25f),
+                Color.Lerp(FolioPalette.InkDim, FolioPalette.Ink, 0.3f),
             };
-            var fractions = new[] { 1f, 0.8f, 0.61f, 0.44f, 0.29f };
-            var top = Terraces("Volcano", centre, radius, fractions, 0.0125f, colours, rng, out var lip);
+            var rimColour = Color.Lerp(FolioPalette.Ink, FolioPalette.InkDim, 0.35f);
+            TaperedCone("Volcano", centre, radius, VolcanoHeight, colours, VolcanoCurve, VolcanoTop, rng, out var floorY, out var crown, out var mouth);
 
-            var craterSize = radius * 0.29f * 1.3f;
-            var crater = Piece("Crater", PaperMeshes.Blot, transform, _paper, FolioPalette.Ink, false);
-            crater.localPosition = lip + Vector3.up * (top + 0.0004f);
-            crater.localScale = new Vector3(craterSize, 0.0008f, craterSize);
-            Rise(crater);
-            var lava = Piece("Lava", PaperMeshes.Blot, transform, _paper, FolioPalette.Accent, false);
-            lava.localPosition = lip + Vector3.up * (top + 0.0009f);
-            lava.localScale = new Vector3(craterSize * 0.45f, 0.0006f, craterSize * 0.45f);
+            // The rim: a ring of card round the crater, notched in three places where lava has spilled over.
+            var segments = mouth.Length;
+            var outerBottom = new Vector2[segments];
+            var outerTop = new Vector2[segments];
+            var innerTop = new Vector2[segments];
+            var innerBottom = new Vector2[segments];
+            var height = new float[segments];
+            var rimHeight = VolcanoHeight / 7f;
+            float n1 = (float)rng.NextDouble() * Mathf.PI * 2f;
+            for (var i = 0; i < segments; i++)
+            {
+                var a = i * Mathf.PI * 2f / segments;
+                var m = mouth[i];
+                outerBottom[i] = m * 0.97f;
+                outerTop[i] = m * 0.86f;
+                innerTop[i] = m * 0.58f;
+                innerBottom[i] = m * 0.42f;
+                // Three soft notches and a little ragged cut along the whole lip.
+                var notch = 0f;
+                for (var k = 0; k < 3; k++)
+                {
+                    var d = Mathf.DeltaAngle(a * Mathf.Rad2Deg, (n1 + k * 2.2f) * Mathf.Rad2Deg) / 24f;
+                    notch = Mathf.Max(notch, Mathf.Exp(-d * d));
+                }
+                height[i] = rimHeight * (1f - 0.45f * notch + 0.12f * ((float)rng.NextDouble() - 0.5f));
+            }
+            var rim = Piece("Crater rim", Own(PaperMeshes.CraterRim(outerBottom, outerTop, innerTop, innerBottom, height, 0f, Vector2.zero)),
+                            transform, _paper, rimColour, true);
+            rim.localPosition = crown + Vector3.up * floorY;
+            Rise(rim);
+
+            // Lava on the crater floor: it lights itself, day and night, and throbs with the eruption.
+            var lavaSize = 0f;
+            for (var i = 0; i < segments; i++) lavaSize += innerBottom[i].magnitude;
+            lavaSize = 2f * lavaSize / segments * 0.96f;
+            var lava = Piece("Lava", PaperMeshes.Blot, transform, _paper, Color.Lerp(FolioPalette.Accent, FolioPalette.Glow, 0.3f), false);
+            lava.localPosition = crown + Vector3.up * (floorY + 0.0004f);
+            lava.localScale = new Vector3(lavaSize, 0.0006f, lavaSize);
             _lava = lava.GetComponent<Renderer>();
             SetGlow(_lava, 1.6f);
+            SetEmission(_lava, 0.7f);
             Rise(lava);
 
             _volcano = true;
-            _crater = lip + Vector3.up * (top + 0.004f);
+            _crater = crown + Vector3.up * (floorY + rimHeight + 0.003f);
             for (var i = 0; i < PuffCount; i++)
             {
                 var p = Piece("Smoke", PaperMeshes.Blot, transform, _paper, FolioPalette.Paper, false);
@@ -296,14 +335,46 @@ namespace Worldsmith.World
             _ash = MakeAsh();
         }
 
+        /// <summary>The volcano's height above the island's top sheet, to the crater floor (the lip stands a seventh higher).</summary>
+        public const float VolcanoHeight = 0.07f;
+        // The cone's profile: how concave it is, and the crater mouth as a fraction of the foot's radius.
+        private const float VolcanoCurve = 1.6f, VolcanoTop = 0.27f;
+        private const float PeakHeight = 0.075f, PeakCurve = 1.25f, PeakTop = 0.07f;
+
+        /// <summary>
+        /// About how high the landmark's slopes stand above the island's top sheet at a point (island-local metres), for
+        /// rain to land on: the volcano's and the peak's cones (to the crater floor), 0 elsewhere. Ignores the small
+        /// lean of the crown and the ragged cut.
+        /// </summary>
+        public static float LandmarkHeightAt(IslandShape shape, float islandSize, float x, float z)
+        {
+            if (shape == null) return 0f;
+            float h, curve, top;
+            switch (shape.Landmark)
+            {
+                case Landmark.Volcano: h = VolcanoHeight; curve = VolcanoCurve; top = VolcanoTop; break;
+                case Landmark.Peak: h = PeakHeight; curve = PeakCurve; top = PeakTop; break;
+                default: return 0f;
+            }
+            var radius = shape.LandmarkRadius * islandSize;
+            if (radius <= 1e-5f) return 0f;
+            var dx = x - shape.LandmarkX * islandSize;
+            var dz = z - shape.LandmarkZ * islandSize;
+            var r = Mathf.Sqrt(dx * dx + dz * dz) / radius;
+            if (r >= 1f) return 0f;
+            if (r <= top) return h;
+            // Invert the profile r = top + (1 - top) * (1 - u)^curve for u, the height fraction.
+            var u = 1f - Mathf.Pow((r - top) / (1f - top), 1f / curve);
+            return h * Mathf.Clamp01(u);
+        }
+
         private void BuildPeak(Vector3 centre, float radius, System.Random rng)
         {
             var rockA = Color.Lerp(FolioPalette.InkDim, FolioPalette.Night, 0.35f);
             var rockB = Color.Lerp(FolioPalette.InkDim, FolioPalette.PaperShade, 0.3f);
             var snow = Color.Lerp(FolioPalette.Paper, Color.white, 0.6f);
             var colours = new[] { Color.Lerp(FolioPalette.Ok, FolioPalette.InkDim, 0.5f), rockA, rockB, rockA, snow, snow };
-            var fractions = new[] { 1f, 0.82f, 0.65f, 0.5f, 0.36f, 0.22f };
-            Terraces("Peak", centre, radius, fractions, 0.013f, colours, rng, out _);
+            TaperedCone("Peak", centre, radius, PeakHeight, colours, PeakCurve, PeakTop, rng, out _, out _, out _);
         }
 
         private void BuildHill(Vector3 centre, float radius, System.Random rng)
@@ -434,6 +505,67 @@ namespace Worldsmith.World
             return fractions.Length * tierHeight;
         }
 
+        /// <summary>
+        /// A cone of tapered, ragged contour terraces (one per colour): each tier's walls slope inward, its top is a little
+        /// wider than the next tier's foot so a narrow ledge shows, and every tier has its own hand-cut outline, so the
+        /// cone never reads as stacked drums. The profile is concave (gentle at the foot, steep near the top), like a real
+        /// strato-volcano. Gives back the cone's height (<paramref name="topY"/>), the crown's centre at the cone's foot
+        /// height (the top drifts a little to one side) and the top ring relative to the crown (<paramref name="mouth"/>).
+        /// </summary>
+        private void TaperedCone(string name, Vector3 centre, float radius, float height, Color[] colours, float curve, float topFraction,
+                                      System.Random rng, out float topY, out Vector3 crown, out Vector2[] mouth)
+        {
+            const int segments = 40;
+            var tiers = colours.Length;
+            float p1 = (float)rng.NextDouble() * 6.28f, p2 = (float)rng.NextDouble() * 6.28f;
+            var shapeRing = new float[segments];
+            for (var i = 0; i < segments; i++)
+            {
+                var a = i * Mathf.PI * 2f / segments;
+                // Nearly round overall, with a gentle lobe or two: never the rounded square of a soft box.
+                shapeRing[i] = 1f + 0.05f * Mathf.Sin(2f * a + p1) + 0.04f * Mathf.Sin(3f * a + p2);
+            }
+            var leanAngle = (float)rng.NextDouble() * Mathf.PI * 2f;
+            var lean = new Vector2(Mathf.Cos(leanAngle), Mathf.Sin(leanAngle)) * radius * 0.08f;
+            var tierHeight = height / tiers;
+            float ProfileAt(float u) => radius * (topFraction + (1f - topFraction) * Mathf.Pow(Mathf.Clamp01(1f - u), curve));
+
+            var bottom = new Vector2[segments];
+            var top = new Vector2[segments];
+            mouth = new Vector2[segments];
+            crown = centre;
+            for (var k = 0; k < tiers; k++)
+            {
+                float u0 = k / (float)tiers, u1 = (k + 1) / (float)tiers;
+                var rb = ProfileAt(u0) * (k == 0 ? 1f : 0.93f);
+                var rt = ProfileAt(u1);
+                // The drift of each tier's foot and top, relative to the tier's own origin (its foot's drift).
+                var footDrift = lean * u0;
+                var topDrift = lean * u1 - footDrift;
+                // A ragged cut of its own for every tier: a few quick waves and a nick here and there.
+                float q1 = (float)rng.NextDouble() * 6.28f, q2 = (float)rng.NextDouble() * 6.28f;
+                for (var i = 0; i < segments; i++)
+                {
+                    var a = i * Mathf.PI * 2f / segments;
+                    var dir = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                    var ragged = shapeRing[i] * (1f + 0.035f * Mathf.Sin(7f * a + q1) + 0.025f * Mathf.Sin(11f * a + q2)
+                                                 + 0.03f * ((float)rng.NextDouble() - 0.5f));
+                    bottom[i] = dir * (rb * ragged);
+                    top[i] = topDrift + dir * (rt * ragged);
+                }
+                var mesh = Own(PaperMeshes.Frustum(bottom, top, 0f, tierHeight, Vector2.zero, topDrift));
+                var tier = Piece(name, mesh, transform, _paper, colours[k], true);
+                tier.localPosition = centre + new Vector3(footDrift.x, k * tierHeight, footDrift.y);
+                Rise(tier);
+                if (k == tiers - 1)
+                {
+                    crown = centre + new Vector3(lean.x, 0f, lean.y);
+                    for (var i = 0; i < segments; i++) mouth[i] = top[i] - topDrift;
+                }
+            }
+            topY = height;
+        }
+
         // ---- smoke and ash ------------------------------------------------------------------------
 
         private float Eruption()
@@ -506,8 +638,9 @@ namespace Worldsmith.World
             if (_lava != null)
             {
                 // The lava brightens with the eruption, a slow throb.
-                var glow = 1.2f + 1.3f * e + 0.25f * Mathf.Sin(time * (2f + 4f * e));
-                SetGlow(_lava, glow);
+                var throb = Mathf.Sin(time * (2f + 4f * e));
+                SetGlow(_lava, 1.2f + 1.3f * e + 0.25f * throb);
+                SetEmission(_lava, 0.55f + 0.9f * e + 0.15f * throb);
             }
         }
 
@@ -684,6 +817,17 @@ namespace Worldsmith.World
             if (_block == null) _block = new MaterialPropertyBlock();
             r.GetPropertyBlock(_block);
             _block.SetColor(BaseColorId, c);
+            r.SetPropertyBlock(_block);
+        }
+
+        private static readonly int EmissionId = Shader.PropertyToID("_Emission");
+
+        private static void SetEmission(Renderer r, float emission)
+        {
+            if (r == null) return;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(_block);
+            _block.SetFloat(EmissionId, emission);
             r.SetPropertyBlock(_block);
         }
 
