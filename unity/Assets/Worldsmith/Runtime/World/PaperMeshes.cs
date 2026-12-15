@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Worldsmith.Core.Design;
 
 namespace Worldsmith.World
 {
@@ -96,31 +97,43 @@ namespace Worldsmith.World
 
         private static Mesh _pine, _stone, _plinth, _ring;
         private static readonly Dictionary<int, Mesh> _contours = new Dictionary<int, Mesh>();
+        private static readonly Dictionary<int, float[]> _rings = new Dictionary<int, float[]>();
         private static readonly Dictionary<string, Mesh> _outlines = new Dictionary<string, Mesh>();
         // Each world cuts a few coastlines; past this many cached meshes the cache starts over, so a long
         // session of new worlds never piles meshes up. IslandBuilder.Clear also empties it.
-        private const int MaxCachedContours = 24;
+        private const int MaxCachedContours = 48;
 
         /// <summary>
-        /// A layer of the island as a cut sheet of paper: a rounded square (a superellipse, so the corner
-        /// cells of the village grid still sit on land) with a hand-cut wobble along its coast.
-        /// Unit footprint (x and z from about -0.53 to 0.53) and unit height (y from -0.5 to 0.5), so it
-        /// scales exactly like the cube it replaces. The same key always returns the same coastline.
+        /// A layer of the island as a cut sheet of paper: the raw coastline of IslandShape.RawCoast(key, wobble), a
+        /// soft superellipse with hand-cut waves, two bays and a headland. Unit footprint (the village grid spans
+        /// -0.5..0.5 in x and z) and unit height (y from -0.5 to 0.5). The same key always returns the same coast,
+        /// and once a world has cut its own coast for a key (Contour(key, radii)) that is the one returned.
         /// Cached until ClearContours: a mesh from here may be destroyed when the island is cleared, so
         /// callers that keep one should check it for null and ask again.
         /// </summary>
         public static Mesh Contour(int key, float wobble)
         {
             if (_contours.TryGetValue(key, out var cached) && cached != null) return cached;
+            return Contour(key, IslandShape.RawCoast(key, wobble));
+        }
+
+        /// <summary>
+        /// The sheet for a coastline given as IslandShape radii (one per angle), cached under <paramref name="key"/>
+        /// so the ink on the page and the island share one coast. Replaces whatever the key held.
+        /// </summary>
+        public static Mesh Contour(int key, float[] radii)
+        {
+            if (_contours.TryGetValue(key, out var old) && old != null) Object.Destroy(old);
             if (_contours.Count >= MaxCachedContours) ClearContours();
-            var mesh = Slab(Coast(key, wobble), -0.5f, 0.5f);
+            var mesh = Slab(Polar(radii, 0f, 0f, 1f), -0.5f, 0.5f, Vector2.zero);
             mesh.name = "Paper contour " + key;
             _contours[key] = mesh;
+            _rings[key] = radii;
             return mesh;
         }
 
         /// <summary>
-        /// The coastline of Contour(key, wobble) as a flat band of ink: the area between the coast and the
+        /// The coastline of Contour(key, ...) as a flat band of ink: the area between the coast and the
         /// same coast scaled by <paramref name="inner"/> (0..1) about its centre. Same unit footprint and
         /// height as Contour, so the two line up at the same scale. Cached and cleared with the contours.
         /// </summary>
@@ -130,7 +143,8 @@ namespace Worldsmith.World
             var id = key + ":" + Mathf.RoundToInt(wobble * 10000f) + ":" + Mathf.RoundToInt(inner * 10000f);
             if (_outlines.TryGetValue(id, out var cached) && cached != null) return cached;
             if (_outlines.Count >= MaxCachedContours) ClearContours();
-            var mesh = Annulus(Coast(key, wobble), inner, -0.5f, 0.5f);
+            if (!_rings.TryGetValue(key, out var radii) || radii == null) radii = IslandShape.RawCoast(key, wobble);
+            var mesh = Annulus(Polar(radii, 0f, 0f, 1f), inner, -0.5f, 0.5f, Vector2.zero);
             mesh.name = "Paper coast outline " + key;
             _outlines[id] = mesh;
             return mesh;
@@ -143,6 +157,26 @@ namespace Worldsmith.World
             foreach (var m in _outlines.Values) if (m != null) Object.Destroy(m);
             _contours.Clear();
             _outlines.Clear();
+            _rings.Clear();
+        }
+
+        /// <summary>
+        /// An uncached sheet cut along a polar coastline (IslandShape radii, scaled by <paramref name="scale"/>, centred
+        /// on x, z), between two heights. The caller owns the mesh and destroys it.
+        /// </summary>
+        public static Mesh Sheet(float[] radii, float x, float z, float scale, float y0, float y1)
+        {
+            var mesh = Slab(Polar(radii, x, z, scale), y0, y1, new Vector2(x, z));
+            mesh.name = "Paper sheet";
+            return mesh;
+        }
+
+        /// <summary>An uncached flat band along a polar coastline, from the coast to <paramref name="inner"/> of it. The caller owns the mesh.</summary>
+        public static Mesh SheetOutline(float[] radii, float inner, float y0, float y1)
+        {
+            var mesh = Annulus(Polar(radii, 0f, 0f, 1f), Mathf.Clamp(inner, 0f, 0.995f), y0, y1, Vector2.zero);
+            mesh.name = "Paper sheet outline";
+            return mesh;
         }
 
         /// <summary>
@@ -160,20 +194,31 @@ namespace Worldsmith.World
             }
         }
 
-        /// <summary>The ring of a coastline: a superellipse with a few low-frequency waves cut into it.</summary>
+        /// <summary>Points of a polar coastline (radii at evenly spaced angles from +x toward +z), counter-clockwise from above.</summary>
+        private static Vector2[] Polar(float[] radii, float x, float z, float scale)
+        {
+            var n = radii.Length;
+            var ring = new Vector2[n];
+            for (var i = 0; i < n; i++)
+            {
+                var a = i * Mathf.PI * 2f / n;
+                ring[i] = new Vector2(x + Mathf.Cos(a) * radii[i] * scale, z + Mathf.Sin(a) * radii[i] * scale);
+            }
+            return ring;
+        }
+
+        /// <summary>The old rounded-square ring, kept only for the plinth's soft slab.</summary>
         private static Vector2[] Coast(int key, float wobble)
         {
             const int segments = 72;
             const float half = 0.53f, power = 6f;
             var rng = new System.Random(key);
-            // A few low-frequency waves read as scissors, not noise.
             float p1 = (float)rng.NextDouble() * 6.283f, p2 = (float)rng.NextDouble() * 6.283f, p3 = (float)rng.NextDouble() * 6.283f;
             var ring = new Vector2[segments];
             for (var i = 0; i < segments; i++)
             {
                 var a = i * Mathf.PI * 2f / segments;
                 float c = Mathf.Cos(a), sn = Mathf.Sin(a);
-                // Radius of the superellipse |x|^p + |z|^p = half^p along this direction.
                 var r = half / Mathf.Pow(Mathf.Pow(Mathf.Abs(c), power) + Mathf.Pow(Mathf.Abs(sn), power), 1f / power);
                 r *= 1f + wobble * (0.55f * Mathf.Sin(3f * a + p1) + 0.3f * Mathf.Sin(5f * a + p2) + 0.15f * Mathf.Sin(9f * a + p3));
                 ring[i] = new Vector2(c * r, sn * r);
@@ -305,19 +350,88 @@ namespace Worldsmith.World
             }
         }
 
+        private static Mesh _boat, _confetti, _spire, _cactus;
+
+        /// <summary>
+        /// A folded paper boat, 1 unit long (x from -0.5 to 0.5), 0.34 across and about 0.9 tall with its sail,
+        /// resting its keel on y = 0: a trapezoid hull, a thin mast and a triangular sail.
+        /// </summary>
+        public static Mesh Boat
+        {
+            get
+            {
+                if (_boat != null) return _boat;
+                var hull = Extrude(new[] { new Vector2(-0.32f, 0f), new Vector2(0.32f, 0f), new Vector2(0.5f, 0.22f), new Vector2(-0.5f, 0.22f) }, 0.34f);
+                var sail = Extrude(new[] { new Vector2(-0.04f, 0.24f), new Vector2(0.3f, 0.24f), new Vector2(-0.04f, 0.88f) }, 0.02f);
+                var mast = Slab(Circle(new Vector2(-0.06f, 0f), 0.022f, 4), 0.2f, 0.9f);
+                _boat = Combine("Paper boat", hull, sail, mast);
+                return _boat;
+            }
+        }
+
+        /// <summary>A scrap of cut paper: a thin triangle about 1 unit across, centred. Confetti and ash.</summary>
+        public static Mesh Confetti
+        {
+            get
+            {
+                if (_confetti != null) return _confetti;
+                _confetti = Extrude(new[] { new Vector2(0f, 0.5f), new Vector2(-0.43f, -0.25f), new Vector2(0.43f, -0.25f) }, 0.06f);
+                _confetti.name = "Paper scrap";
+                return _confetti;
+            }
+        }
+
+        /// <summary>
+        /// A crystal spire folded from card: a six-sided prism 1 unit across, rising from y = 0 to 0.72 and closing
+        /// to a point at y = 1, every face flat so each one catches the light on its own.
+        /// </summary>
+        public static Mesh Spire
+        {
+            get
+            {
+                if (_spire != null) return _spire;
+                var shaft = Slab(Circle(Vector2.zero, 0.5f, 6), 0f, 0.72f);
+                var tip = Cone(6, 0.5f, 0.72f, 1f, 0f);
+                _spire = Combine("Paper spire", shaft, tip);
+                return _spire;
+            }
+        }
+
+        /// <summary>A paper saguaro about 1 unit tall and 0.7 across, resting on y = 0: a faceted trunk and two raised arms.</summary>
+        public static Mesh Cactus
+        {
+            get
+            {
+                if (_cactus != null) return _cactus;
+                var trunk = Slab(Circle(Vector2.zero, 0.13f, 6), 0f, 0.92f);
+                var cap = Cone(6, 0.13f, 0.92f, 1f, 0f);
+                var elbowL = Slab(Circle(new Vector2(-0.18f, 0f), 0.09f, 6), 0.34f, 0.46f);
+                var armL = Slab(Circle(new Vector2(-0.27f, 0f), 0.085f, 6), 0.34f, 0.72f);
+                var elbowR = Slab(Circle(new Vector2(0.18f, 0f), 0.08f, 6), 0.48f, 0.58f);
+                var armR = Slab(Circle(new Vector2(0.26f, 0f), 0.075f, 6), 0.48f, 0.8f);
+                _cactus = Combine("Paper cactus", trunk, cap, elbowL, armL, elbowR, armR);
+                return _cactus;
+            }
+        }
+
         /// <summary>
         /// A prism from a star-shaped ring (XZ) between two heights. Caps fan from the ring's centre, so the
         /// ring may be concave as long as every point can see the centre; side faces are split per edge.
         /// </summary>
         public static Mesh Slab(IList<Vector2> ring, float y0, float y1)
         {
+            var centre = Vector2.zero;
+            for (var i = 0; i < ring.Count; i++) centre += ring[i];
+            return Slab(ring, y0, y1, centre / ring.Count);
+        }
+
+        /// <summary>Slab with its caps fanned from <paramref name="centre"/>, which every point of the ring must see (a polar coast's own centre).</summary>
+        public static Mesh Slab(IList<Vector2> ring, float y0, float y1, Vector2 centre)
+        {
             var v = new List<Vector3>();
             var n = new List<Vector3>();
             var t = new List<int>();
             int count = ring.Count;
-            var centre = Vector2.zero;
-            for (var i = 0; i < count; i++) centre += ring[i];
-            centre /= count;
 
             for (var side = 0; side < 2; side++)
             {
@@ -364,13 +478,17 @@ namespace Worldsmith.World
         /// </summary>
         private static Mesh Annulus(IList<Vector2> ring, float inner, float y0, float y1)
         {
+            var centre = Vector2.zero;
+            for (var i = 0; i < ring.Count; i++) centre += ring[i];
+            return Annulus(ring, inner, y0, y1, centre / ring.Count);
+        }
+
+        private static Mesh Annulus(IList<Vector2> ring, float inner, float y0, float y1, Vector2 centre)
+        {
             var v = new List<Vector3>();
             var n = new List<Vector3>();
             var t = new List<int>();
             int count = ring.Count;
-            var centre = Vector2.zero;
-            for (var i = 0; i < count; i++) centre += ring[i];
-            centre /= count;
 
             for (var side = 0; side < 2; side++)
             {

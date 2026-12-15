@@ -10,7 +10,7 @@ namespace Worldsmith.World
     /// </summary>
     public static class FolioMaterials
     {
-        private static Material _paper, _seeThrough, _backFaces;
+        private static Material _paper, _seeThrough, _backFaces, _scraps, _dots, _lights;
 
         public static Material Paper
         {
@@ -70,6 +70,41 @@ namespace Worldsmith.World
                 _backFaces = m;
                 return _backFaces;
             }
+        }
+
+        /// <summary>
+        /// Particles drawn as meshes (paper scraps, ink rings, ash): unlit, coloured per particle, alpha-blended,
+        /// cooling to ink-blue at night. Null if no particle shader is in the build.
+        /// </summary>
+        public static Material ParticleScraps => _scraps != null ? _scraps : (_scraps = MakeParticle("Folio Scraps", round: false, nightTint: true));
+
+        /// <summary>Billboard particles as soft round dots or, stretched, ink streaks (rain).</summary>
+        public static Material ParticleDots => _dots != null ? _dots : (_dots = MakeParticle("Folio Dots", round: true, nightTint: true));
+
+        /// <summary>Soft dots that keep their own colour at night: fireflies and sparks.</summary>
+        public static Material ParticleLights => _lights != null ? _lights : (_lights = MakeParticle("Folio Lights", round: true, nightTint: false));
+
+        private static Material MakeParticle(string name, bool round, bool nightTint)
+        {
+            var shader = Shader.Find("Worldsmith/PaperParticle");
+            if (shader != null)
+            {
+                var m = new Material(shader) { name = name };
+                m.SetFloat("_Round", round ? 1f : 0f);
+                m.SetFloat("_NightTint", nightTint ? 1f : 0f);
+                m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+                return m;
+            }
+            // Our particle shader was stripped: URP's unlit particles take the vertex colour too.
+            shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            if (shader == null) return null;
+            var u = new Material(shader) { name = name };
+            if (u.HasProperty("_Surface")) u.SetFloat("_Surface", 1f);
+            if (u.HasProperty("_Blend")) u.SetFloat("_Blend", 0f);
+            if (u.HasProperty("_BaseColor")) u.SetColor("_BaseColor", Color.white);
+            MakeSeeThrough(u);
+            u.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            return u;
         }
 
         /// <summary>Switches a paper material to its see-through mode (alpha blend, no depth write, Transparent queue).</summary>
