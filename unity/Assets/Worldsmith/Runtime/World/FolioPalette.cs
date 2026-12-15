@@ -18,6 +18,20 @@ namespace Worldsmith.World
         /// <summary>Rain on paper: a soft grey-blue wash, mostly see-through.</summary>
         public static readonly Color Rain = new Color(0x6F / 255f, 0x86 / 255f, 0xA6 / 255f, 0.55f);
 
+        // Colours that carry meaning are colour-blind safe (see Core SafeColours) and never carry it alone:
+        // each whisper intent also has an icon, each ribbon a label and a tail shape of its own.
+        public static readonly Color Help = Hex(Worldsmith.Core.Design.SafeColours.Help);
+        public static readonly Color Mischief = Hex(Worldsmith.Core.Design.SafeColours.Mischief);
+        public static readonly Color Wonder = Hex(Worldsmith.Core.Design.SafeColours.Wonder);
+        public static readonly Color RibbonNewPage = Hex(Worldsmith.Core.Design.SafeColours.RibbonNewPage);
+        public static readonly Color RibbonChronicle = Hex(Worldsmith.Core.Design.SafeColours.RibbonChronicle);
+        public static readonly Color RibbonComfort = Hex(Worldsmith.Core.Design.SafeColours.RibbonComfort);
+
+        /// <summary>The colour of a whisper intent's stripe.</summary>
+        public static Color Whisper(Worldsmith.Core.Interaction.WhisperIntent intent) =>
+            intent == Worldsmith.Core.Interaction.WhisperIntent.Help ? Help
+            : intent == Worldsmith.Core.Interaction.WhisperIntent.Mischief ? Mischief : Wonder;
+
         /// <summary>Washes are the mid-light entries of a palette: no ink, no bare paper.</summary>
         public const float WashMinLuma = 0.35f;
         public const float WashMaxLuma = 0.9f;
