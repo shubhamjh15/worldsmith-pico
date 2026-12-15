@@ -100,6 +100,7 @@ namespace Worldsmith.World
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int GlowId = Shader.PropertyToID("_Glow");
         private static readonly int BackingId = Shader.PropertyToID("_Backing");
+        private static readonly int EmissionId = Shader.PropertyToID("_Emission");
 
         public float CellSize => islandSize / WorldLimits.Grid;
 
@@ -772,6 +773,7 @@ namespace Worldsmith.World
 
         private Folded MakePlaceholder(StructurePlan s, IList<Color> wash, int index)
         {
+            if (s.kind == "tower") return MakeTower(s, wash, index);
             var holder = new GameObject(s.id).transform;
             float w = CellSize * 0.8f;
             float h = HeightFor(s.kind) * CellSize;
@@ -794,6 +796,66 @@ namespace Worldsmith.World
             roof.localRotation = Quaternion.Euler(0f, (index % 2) * 90f, 0f); // ridges vary, like a real village
 
             return new Folded { Holder = holder, Hinge = hinge, Roof = roof, RoofScale = roof.localScale };
+        }
+
+        /// <summary>
+        /// A tower that stays a village tower: a slim paper shaft about twice a house's height (never taller than the
+        /// landmark), a door and two tall windows on each face, and a pyramid roof over a lookout band. On an island with
+        /// a harbour it is a lighthouse instead: red bands, a gallery and a lamp room that shines day and night.
+        /// </summary>
+        private Folded MakeTower(StructurePlan s, IList<Color> wash, int index)
+        {
+            var holder = new GameObject(s.id).transform;
+            float w = CellSize * 0.72f;
+            float h = HeightFor(s.kind) * CellSize;
+            var content = MakeHinge(holder, w, out var hinge);
+            var lighthouse = Shape != null && Shape.Shore == Shore.Sea && Shape.Boats > 0;
+
+            var body = Part("Body", content, PaperMeshes.Box, new Vector3(w, h, w), new Vector3(0f, h * 0.5f, 0f), FolioPalette.Paper, castShadows: true);
+            var hit = body.gameObject.AddComponent<BoxCollider>();
+            hit.center = new Vector3(0f, 0.05f, 0f);
+            hit.size = new Vector3(1.4f, 1.1f, 1.4f);
+            Lantern(body.gameObject, LanternFor(s.kind) * 0.2f);
+
+            // A door, then two tall recessed windows up each face (front and both flanks).
+            var inset = 0.0006f;
+            var doorH = Mathf.Min(h * 0.24f, w * 0.7f);
+            Slit(content, new Vector3(w * 0.3f, doorH, 0.0012f), new Vector3(0f, doorH * 0.5f, -w * 0.5f - inset), FolioPalette.Ink, 0f);
+            var paneW = w * 0.2f;
+            var paneH = w * 0.42f;
+            foreach (var y in new[] { h * 0.5f, h * 0.8f })
+            {
+                Slit(content, new Vector3(paneW, paneH, 0.0012f), new Vector3(0f, y, -w * 0.5f - inset), FolioPalette.InkDim, WindowGlow);
+                Slit(content, new Vector3(0.0012f, paneH, paneW), new Vector3(-w * 0.5f - inset, y, 0f), FolioPalette.InkDim, WindowGlow);
+                Slit(content, new Vector3(0.0012f, paneH, paneW), new Vector3(w * 0.5f + inset, y, 0f), FolioPalette.InkDim, WindowGlow);
+            }
+
+            var roofColour = Color.Lerp(wash[(2 + index) % wash.Count], FolioPalette.Ink, 0.12f);
+            var top = new GameObject("Roof").transform;
+            top.SetParent(content, false);
+            top.localPosition = new Vector3(0f, h, 0f);
+            if (lighthouse)
+            {
+                // Red bands between the windows, a gallery, a glowing lamp room and a red cap.
+                var band = Color.Lerp(FolioPalette.Accent, FolioPalette.Ink, 0.08f);
+                foreach (var y in new[] { h * 0.34f, h * 0.65f, h * 0.95f })
+                    Slit(content, new Vector3(w * 1.03f, h * 0.08f, w * 1.03f), new Vector3(0f, y, 0f), band, 0f);
+                Part("Gallery", top, PaperMeshes.Box, new Vector3(w * 1.35f, 0.0016f, w * 1.35f), new Vector3(0f, 0.0008f, 0f),
+                     Color.Lerp(FolioPalette.InkDim, FolioPalette.Ink, 0.3f), castShadows: true);
+                var lamp = Part("Lamp", top, PaperMeshes.Box, new Vector3(w * 0.62f, w * 0.55f, w * 0.62f), new Vector3(0f, 0.0016f + w * 0.275f, 0f),
+                                FolioPalette.Glow, castShadows: false);
+                Lantern(lamp.gameObject, 2f);
+                Emit(lamp.gameObject, 0.45f);
+                Part("Cap", top, PaperMeshes.PyramidRoof, new Vector3(w * 0.85f, w * 0.5f, w * 0.85f), new Vector3(0f, 0.0016f + w * 0.55f, 0f), band, castShadows: true);
+            }
+            else
+            {
+                // A lookout band under the eaves and a steep paper pyramid roof.
+                Part("Lookout", top, PaperMeshes.Box, new Vector3(w * 1.14f, w * 0.14f, w * 1.14f), new Vector3(0f, -w * 0.07f, 0f),
+                     Color.Lerp(roofColour, FolioPalette.Paper, 0.35f), castShadows: false);
+                Part("Pyramid", top, PaperMeshes.PyramidRoof, new Vector3(w * 1.3f, w * 1.05f, w * 1.3f), Vector3.zero, roofColour, castShadows: true);
+            }
+            return new Folded { Holder = holder, Hinge = hinge, Roof = top, RoofScale = Vector3.one };
         }
 
         /// <summary>
@@ -857,7 +919,8 @@ namespace Worldsmith.World
             const float scale = 1.5f;
             switch (kind)
             {
-                case "tower": return 3.2f * scale;
+                // About twice a house, and always below the landmark (a volcano's crater lip stands 4 cells up).
+                case "tower": return 1.6f * scale;
                 case "temple": return 2.2f * scale;
                 case "monument": return 2.6f * scale;
                 case "well": return 0.5f * scale;
@@ -901,6 +964,17 @@ namespace Worldsmith.World
             if (_block == null) _block = new MaterialPropertyBlock();
             r.GetPropertyBlock(_block);
             _block.SetFloat(BackingId, 1f);
+            r.SetPropertyBlock(_block);
+        }
+
+        /// <summary>Light a piece gives off by day and night alike (a lighthouse lamp).</summary>
+        private static void Emit(GameObject go, float emission)
+        {
+            var r = go.GetComponent<Renderer>();
+            if (r == null) return;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(_block);
+            _block.SetFloat(EmissionId, emission);
             r.SetPropertyBlock(_block);
         }
 
