@@ -132,7 +132,7 @@ In the app, Claude Sonnet (worlds) and Claude Haiku (village turns) run through 
 ## Accomplishments that we're proud of
 - The ink-to-island moment: a sentence becomes a place in about nine seconds, picture and sound on one timeline.
 - A village that acts on your whispers, leaves the book and turns what you do into scripture.
-- No art pipeline: every mesh, the shader and every sound come from code, and 231 tests cover the logic.
+- No art pipeline: every mesh, the shader and every sound come from code, and 233 tests cover the logic.
 
 ## What we learned
 - Give a frontier model a strict schema and a simulation the last word, and it can drive something live safely.
