@@ -102,6 +102,7 @@ jobs:
           path: |
             capture/*.mp4
             capture/stills/
+            capture/shots.txt
             capture/results.xml
             capture/editor.log
           if-no-files-found: warn

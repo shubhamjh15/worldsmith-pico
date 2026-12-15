@@ -58,6 +58,7 @@ namespace Worldsmith.Tests
             _stills = Path.Combine(root, "stills");
             Directory.CreateDirectory(_frames);
             Directory.CreateDirectory(_stills);
+            File.WriteAllText(Path.Combine(root, "shots.txt"), "");
 
             Time.captureFramerate = Fps;
             SceneManager.LoadScene("Worldsmith");
@@ -85,7 +86,7 @@ namespace Worldsmith.Tests
             LogSet("set built");
 
             // 1. The open atlas with its seed cards, the camera drifting in.
-            yield return Shot(4f, t => Orbit(-28f + 6f * t, 0.86f - 0.08f * t, 0.42f, 0.06f));
+            yield return Shot(4f, t => Orbit(-28f + 6f * t, 0.86f - 0.08f * t, 0.42f, 0.06f), mark: "atlas");
             Still("01-atlas-open");
 
             // 2. A seed is chosen, exactly as a pinch on its card would choose it.
@@ -94,11 +95,11 @@ namespace Worldsmith.Tests
             submit.Invoke(app, new object[] { Seed });
 
             // 3. The island folds up out of the page.
-            yield return Shot(7f, t => Orbit(-22f + 16f * t, 0.78f - 0.1f * t, 0.36f, 0.05f), at: 4.5f, still: "02-island-unfolding");
+            yield return Shot(7f, t => Orbit(-22f + 16f * t, 0.78f - 0.1f * t, 0.36f, 0.05f), at: 4.5f, still: "02-island-unfolding", mark: "creation");
             Still("03-island-risen");
 
             // 4. Living: a slow half orbit while the villagers go about their day.
-            yield return Shot(7f, t => Orbit(-6f + 56f * Ease(t), 0.68f, 0.34f + 0.04f * Mathf.Sin(t * Mathf.PI), 0.05f), at: 4f, still: "04-village-living");
+            yield return Shot(7f, t => Orbit(-6f + 56f * Ease(t), 0.68f, 0.34f + 0.04f * Mathf.Sin(t * Mathf.PI), 0.05f), at: 4f, still: "04-village-living", mark: "living");
             LogSet("village living");
             Assert.AreEqual(ExperienceState.Living, app.Flow.State, "The world closed before the village could be filmed.");
 
@@ -113,16 +114,16 @@ namespace Worldsmith.Tests
                 // 5. The gaze: the viewer looks at one villager; they stop, turn and look up at the giant.
                 //    Four seconds of looking is a stare, which the village writes down.
                 _lookAt = hero.transform;
-                yield return Shot(5f, t => OrbitAt(Head(hero.transform), -8f + 10f * t, 0.3f - 0.04f * t, 0.16f), at: 4.5f, still: "05-gaze");
+                yield return Shot(5f, t => OrbitAt(Head(hero.transform), -8f + 10f * t, 0.3f - 0.04f * t, 0.16f), at: 4.5f, still: "05-gaze", mark: "gaze");
 
                 // 6. A whisper: a pinch on the villager brings three cards; a pinch on one, and they act on it.
                 Tap(hero.transform);
-                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.2f, 2f + 4f * t, 0.7f, 0.1f), at: 2f, still: "06-whisper-cards");
+                yield return Shot(2.5f, t => OrbitAt(Head(hero.transform) + _anchor.up * 0.2f, 2f + 4f * t, 0.7f, 0.1f), at: 2f, still: "06-whisper-cards", mark: "whisper");
                 var card = LowestWhisperCard(island.transform);
                 if (card != null) Tap(card.transform);
                 else Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
                 _lookAt = null; // look away, so the villager goes back to work
-                yield return Shot(5f, t => OrbitAt(Head(hero.transform), 6f + 18f * t, 0.34f, 0.17f), at: 2.5f, still: "07-whisper-reply");
+                yield return Shot(5f, t => OrbitAt(Head(hero.transform), 6f + 18f * t, 0.34f, 0.17f), at: 2.5f, still: "07-whisper-reply", mark: "reply");
             }
 
             // 7. Rain over a named building, as a palm held over it brings it; then the sun once the weather
@@ -134,14 +135,14 @@ namespace Worldsmith.Tests
             if (director.Simulation?.Drought != null) Debug.Log("[DemoCapture] The rain falls into a drought.");
             Palm(palmAt, palmUp: false);
             var rainedAt = Time.time;
-            yield return Shot(5f, t => Orbit(64f - 12f * t, 0.6f, 0.3f, 0.05f), at: 2f, still: "08-rain");
+            yield return Shot(5f, t => Orbit(64f - 12f * t, 0.6f, 0.3f, 0.05f), at: 2f, still: "08-rain", mark: "rain");
 
             // 8. Close in on the villagers, low, at their eye level, while the rain passes.
-            yield return Shot(4f, t => Orbit(2f - 14f * t, 0.42f, 0.14f, 0.03f), at: 2f, still: "09-villagers-close");
+            yield return Shot(4f, t => Orbit(2f - 14f * t, 0.42f, 0.14f, 0.03f), at: 2f, still: "09-villagers-close", mark: "close");
             while (Time.time - rainedAt < GestureRouter.WeatherCooldown + 0.1f)
                 yield return Shot(0.5f, t => Orbit(-12f, 0.42f, 0.14f, 0.03f));
             Palm(palmAt, palmUp: true);
-            yield return Shot(3f, t => Orbit(40f - 12f * t, 0.6f - 0.04f * t, 0.3f, 0.05f));
+            yield return Shot(3f, t => Orbit(40f - 12f * t, 0.6f - 0.04f * t, 0.3f, 0.05f), mark: "sun");
 
             // 9. Time runs forward to night: lanterns and windows light up from inside the paper.
             if (director.Simulation != null)
@@ -149,22 +150,22 @@ namespace Worldsmith.Tests
                 var hours = Mathf.Repeat(21f - director.Simulation.Hour, 24f);
                 director.FastForward(hours);
             }
-            yield return Shot(5f, t => Orbit(28f - 30f * Ease(t), 0.58f, 0.26f + 0.06f * t, 0.05f), at: 3f, still: "10-night-lanterns");
+            yield return Shot(5f, t => Orbit(28f - 30f * Ease(t), 0.58f, 0.26f + 0.06f * t, 0.05f), at: 3f, still: "10-night-lanterns", mark: "night");
 
             // 10. Day 2: the village leaves the book. A paper bridge grows to a plateau beside it (with no room
             //     scan the room is the paper fallback), then on day 3 the outpost unfolds with its pennant.
             if (director.Simulation != null)
                 director.FastForward(Mathf.Repeat(8f - director.Simulation.Hour, 24f) + 0.25f);
-            yield return Shot(7f, t => Wide(-10f + 20f * t, 0.12f), at: 5.5f, still: "11-bridge");
+            yield return Shot(7f, t => Wide(-10f + 20f * t, 0.12f), at: 5.5f, still: "11-bridge", mark: "bridge");
             director.FastForward(24f);
-            yield return Shot(5f, t => Wide(10f + 10f * t, 0.1f), at: 4f, still: "12-outpost");
+            yield return Shot(5f, t => Wide(10f + 10f * t, 0.1f), at: 4f, still: "12-outpost", mark: "outpost");
 
             // 11. The chronicle: a pinch on the Chronicle ribbon opens the village's history.
             var ribbon = Ribbon(BookView.ChronicleId);
             if (ribbon != null) Tap(ribbon.transform, fromAbove: false);
             // A ribbon hidden from this angle is opened the way the ribbon would open it.
             if (app.Flow.State != ExperienceState.Reading) app.Flow.OpenChronicle();
-            yield return Shot(5f, t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f), at: 3.5f, still: "13-chronicle");
+            yield return Shot(5f, t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f), at: 3.5f, still: "13-chronicle", mark: "chronicle");
 
             Time.captureFramerate = 0;
             Debug.Log($"[DemoCapture] Wrote {_frame} frames to {_frames} and stills to {_stills}.");
@@ -234,8 +235,10 @@ namespace Worldsmith.Tests
         }
 
         /// <summary>Runs for the given seconds of game time, moving the camera and writing a frame each step.</summary>
-        private IEnumerator Shot(float seconds, Action<float> move, float at = -1f, string still = null)
+        private IEnumerator Shot(float seconds, Action<float> move, float at = -1f, string still = null, string mark = null)
         {
+            // Where each shot starts, by frame, so the trailer can be cut from the film without guessing.
+            if (mark != null) File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "shots.txt"), $"{mark} {_frame}\n");
             var frames = Mathf.RoundToInt(seconds * Fps);
             var stillFrame = at >= 0f ? Mathf.RoundToInt(at * Fps) : -1;
             for (var i = 0; i < frames; i++)
