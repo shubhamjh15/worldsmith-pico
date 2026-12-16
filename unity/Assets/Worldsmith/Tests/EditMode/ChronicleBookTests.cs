@@ -235,5 +235,23 @@ namespace Worldsmith.Tests
             Assert.IsTrue(ChronicleBook.IsTenet("It is written: x"));
             Assert.IsFalse(ChronicleBook.IsTenet(null));
         }
+
+        [Test]
+        public void TheGiantsDeedAFewEntriesBackIsBroughtOntoTheLastPage()
+        {
+            var b = new ChronicleBook(charsPerLine: 30, linesPerPage: 9);
+            b.Add(1, "The village woke.");
+            b.Add(1, "Rain fell on the farm.", byPlayer: true);
+            b.Add(1, "Ada ran out with a pot.");
+            b.Add(1, "Bo laughed at the rain.");
+            b.Add(1, "Cy counted the drops.");
+            b.Add(1, "The well filled up.");
+            var last = b.Paginate(3)[b.Paginate(3).Count - 1];
+            var text = string.Join(" ", last.Lines);
+            StringAssert.Contains("Rain fell", text);
+            StringAssert.Contains("well filled", text);
+            Assert.IsTrue(last.AccentLines.Count > 0);
+            StringAssert.DoesNotContain("village woke", text);
+        }
     }
 }

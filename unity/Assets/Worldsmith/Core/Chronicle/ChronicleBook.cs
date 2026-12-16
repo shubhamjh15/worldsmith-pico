@@ -95,10 +95,11 @@ namespace Worldsmith.Core.Chronicle
 
         /// <summary>
         /// As <see cref="Paginate()"/>, but the last page (where the chronicle opens) holds at least the newest
-        /// <paramref name="newestOnLastPage"/> entries, and the giant's own newest deed too when it is the one just
-        /// before them, so the reader sees the latest of the story with their part in it. To make room that page may run
-        /// over the line budget by up to <see cref="LastPageStretch"/> (the book shrinks its text to fit); entries that
-        /// still don't fit go to the page before. 0 lays the book out as Paginate().
+        /// <paramref name="newestOnLastPage"/> entries, and the giant's own newest deed too when it is one of the
+        /// PlayerDeedReach entries just before them, so the reader sees the latest of the story with their part in it.
+        /// To make room that page may run over the line budget by up to <see cref="LastPageStretch"/> (the book shrinks
+        /// its text to fit); entries that still don't fit go to the page before, newest kept first. 0 lays the book out
+        /// as Paginate().
         /// </summary>
         public List<ChroniclePage> Paginate(int newestOnLastPage)
         {
@@ -144,7 +145,13 @@ namespace Worldsmith.Core.Chronicle
         /// <summary>The smallest the book's text may shrink to on a stretched last page (1 / LastPageStretch).</summary>
         public const float LastPageScale = 1f / LastPageStretch;
 
-        /// <summary>The newest <paramref name="want"/> entries, plus one if the entry just before them is the giant's own deed.</summary>
+        /// <summary>How far before the newest entries the giant's own latest deed is still brought onto the last page.</summary>
+        public const int PlayerDeedReach = 2;
+
+        /// <summary>
+        /// The newest <paramref name="want"/> entries, reaching back up to PlayerDeedReach more for the giant's own
+        /// latest deed (if the page can hold them all; otherwise the newest win).
+        /// </summary>
         private int WantedOnLastPage(int want)
         {
             if (want <= 0) return 0;
@@ -153,8 +160,8 @@ namespace Worldsmith.Core.Chronicle
             {
                 if (Wrap(_entries[i].Text, CharsPerLine).Count == 0) continue;
                 seen++;
-                if (_entries[i].ByPlayer) return seen == want + 1 ? want + 1 : want;
-                if (seen > want) break;
+                if (_entries[i].ByPlayer) return Math.Max(want, seen);
+                if (seen >= want + PlayerDeedReach) break;
             }
             return want;
         }
