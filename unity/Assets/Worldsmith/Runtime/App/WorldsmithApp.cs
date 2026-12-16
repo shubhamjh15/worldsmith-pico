@@ -357,7 +357,8 @@ namespace Worldsmith.App
             PageSound();
             director.Clear();
             Chronicle.Add(day, "The page turned.", byPlayer: true);
-            Flow.NewWorld();
+            // The leaf lifts off the old world's page and folds over, onto the new one.
+            if (Flow.NewWorld()) book.TurnToNewPage();
             _coach?.Observe(CoachStep.NewPage);
             SaveLearned();
         }

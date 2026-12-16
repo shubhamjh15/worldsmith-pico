@@ -37,6 +37,8 @@ namespace Worldsmith.Book
         public const string AtlasId = "atlas";
         /// <summary>How long a chronicle page takes to turn, in seconds.</summary>
         public const float PageTurnSeconds = 0.55f;
+        /// <summary>How long the leaf takes to lift off the right page and fold over to the left when a new page opens.</summary>
+        public const float NewPageTurnSeconds = 0.4f;
 
         /// <summary>A chronicle page has started to turn (the leaf lifts). Hook a page sound here if the caller doesn't play one.</summary>
         public event System.Action PageTurned;
@@ -106,6 +108,7 @@ namespace Worldsmith.Book
         private bool _turnBack;
         private bool _turnSwapped;
         private int _turnTo;
+        private float _newLeaf = -1f;    // seconds into a new page's turn (TurnToNewPage), or < 0 when none is turning
         private Transform _cover;
         private Transform _feather;
         private TextMeshPro _comfortLabel, _newPageLabel, _chronicleLabel;
@@ -442,6 +445,7 @@ namespace Worldsmith.Book
             SetReading(false);
             SetDay(0);
             ClearCards();
+            _newLeaf = -1f;
             StopTurn();
             SetLiving(false);
             _inkKeyed = false;
@@ -560,6 +564,7 @@ namespace Worldsmith.Book
         {
             if (_pages == null || _pages.Count == 0) return;
             if (_turn >= 0f) FinishTurn(); // a second swipe mid-turn lands the first page at once
+            _newLeaf = -1f;
             var to = Mathf.Clamp(_page + delta, 0, _pages.Count - 1);
             if (to == _page) return;
             _turnTo = to;
@@ -587,12 +592,30 @@ namespace Worldsmith.Book
             if (_leafPivot != null) _leafPivot.gameObject.SetActive(false);
         }
 
-        /// <summary>Drops a turn in progress without changing the page (the chronicle closed or the book changed state).</summary>
+        /// <summary>Drops a turn in progress without changing the page (the chronicle closed or the book changed state).
+        /// A new page's turn (TurnToNewPage) plays on: the seed given on the new page doesn't stop the page turning to it.</summary>
         private void StopTurn()
         {
             _turn = -1f;
-            if (_leafPivot != null) _leafPivot.gameObject.SetActive(false);
+            if (_leafPivot != null && _newLeaf < 0f) _leafPivot.gameObject.SetActive(false);
         }
+
+        /// <summary>
+        /// The page turns to a new one: the paper leaf lifts off the right page, where the last world stood, and folds over
+        /// the spine onto the left over NewPageTurnSeconds, easing in and out. Only the leaf moves: the pages beneath already
+        /// show the new page. Call it after the page has cleared (the blank page's own state drops a chronicle turn).
+        /// </summary>
+        public void TurnToNewPage()
+        {
+            if (_leafPivot == null) return;
+            _turn = -1f;
+            _newLeaf = 0f;
+            _leafPivot.localRotation = Quaternion.Euler(0f, 0f, -180f);
+            _leafPivot.gameObject.SetActive(true);
+        }
+
+        /// <summary>Whether a new page's leaf is still turning (TurnToNewPage).</summary>
+        public bool NewPageTurning => _newLeaf >= 0f;
 
         public void CloseChronicle(string title)
         {
@@ -1013,6 +1036,19 @@ namespace Worldsmith.Book
                 if (_leafPivot != null) _leafPivot.localRotation = Quaternion.Euler(0f, 0f, LeafAngle(e));
                 // It slips out of sight just before it would lie down on the far page (and the island on it).
                 if (_turn >= PageTurnSeconds || e > 0.93f) FinishTurn();
+            }
+            else if (_newLeaf >= 0f)
+            {
+                // A new page: the right page's leaf lifts and folds over to the left, as a forward chronicle turn does.
+                _newLeaf += dt;
+                var e = CubicBezier.EaseInOut.Evaluate(Mathf.Clamp01(_newLeaf / NewPageTurnSeconds));
+                if (_leafPivot != null) _leafPivot.localRotation = Quaternion.Euler(0f, 0f, -180f * (1f - e));
+                // Out of sight just before it would lie down over the new sentence on the left page.
+                if (_newLeaf >= NewPageTurnSeconds || e > 0.93f)
+                {
+                    _newLeaf = -1f;
+                    if (_leafPivot != null) _leafPivot.gameObject.SetActive(false);
+                }
             }
 
             // The quill stirs a little in its pot, as if the room had a breeze. While its small copy draws a new island's
