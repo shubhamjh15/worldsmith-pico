@@ -390,6 +390,33 @@ namespace Worldsmith.World
             return spot;
         }
 
+        /// <summary>
+        /// A camera that stands in for the eyes the speech slips are read with, when that is not the player's head
+        /// (Camera.main): a recording made from the head's position but framed its own way. Null in the app. The slips'
+        /// spots are measured as angles across and up this view (SpotFor), so a stand-in that looks elsewhere than the
+        /// frame would place them against a rainbow and a landmark nobody sees.
+        /// </summary>
+        public static Camera SlipCamera;
+
+        private static Camera SlipView => SlipCamera != null ? SlipCamera : Camera.main;
+
+        /// <summary>
+        /// The view the slips are read in has jumped (a cut, in a recording): every slip on show picks its spot afresh on
+        /// its next frame, as if it had just gone up, rather than holding the spot it had for the old view a while longer.
+        /// </summary>
+        public static void PlaceSlipsAgain()
+        {
+            for (var i = 0; i < All.Count; i++)
+            {
+                var v = All[i];
+                if (v == null) continue;
+                v._spotCheckAt = 0f;
+                v._spotAfresh = true;
+            }
+        }
+
+        private bool _spotAfresh;
+
         private static readonly System.Collections.Generic.List<SlipSide.Box> KeepClear = new System.Collections.Generic.List<SlipSide.Box>();
         private static readonly Vector3[] Corners = new Vector3[8];
 
@@ -524,7 +551,7 @@ namespace Worldsmith.World
             _slipClear = RoofsAround();
             // The slip hangs away from the middle of the island, above the head, unless that covers the rainbow or a
             // landmark the line names (SpotFor); it checks again while it shows.
-            var cam = Camera.main;
+            var cam = SlipView;
             _spot = SpotFor(cam, null);
             _spotCheckAt = Time.time + SpotEvery;
             _slipRollSet = -1f;
@@ -764,7 +791,9 @@ namespace Worldsmith.World
             ApplyStand();
             if (_bodyShown) PoseLimbs(_bob, moving ? 1f : 0f, Time.time < _waveUntil ? 1f : 0f);
 
-            UpdateExclaim(cam, dt);
+            // The slip and the "!" are placed for the eyes that read them (SlipView); the figure turns to the head.
+            var slipCam = SlipView;
+            UpdateExclaim(slipCam, dt);
 
             if (_caption != null)
             {
@@ -790,12 +819,13 @@ namespace Worldsmith.World
                         _slip.localScale = new Vector3(_slipSize.x * Mathf.Max(0.001f, pinch), _slipSize.y * Mathf.Max(0.001f, roll), _slipSize.z);
                         _slipRollSet = roll;
                     }
-                    if (cam != null && Time.time >= _spotCheckAt && roll >= 1f)
+                    if (slipCam != null && Time.time >= _spotCheckAt && roll >= 1f)
                     {
                         _spotCheckAt = Time.time + SpotEvery;
-                        _spot = SpotFor(cam, _spot);
+                        _spot = SpotFor(slipCam, _spotAfresh ? (SlipSide.Spot?)null : _spot);
+                        _spotAfresh = false;
                     }
-                    if (cam != null) PlaceSpeech(cam);
+                    if (slipCam != null) PlaceSpeech(slipCam);
                 }
             }
         }
