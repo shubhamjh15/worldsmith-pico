@@ -94,6 +94,19 @@ jobs:
           key: library-${{ matrix.app }}-${{ hashFiles(format('{0}/Packages/packages-lock.json', matrix.project), format('{0}/ProjectSettings/ProjectVersion.txt', matrix.project)) }}
           restore-keys: library-${{ matrix.app }}-
 
+      - name: Pull the Unity image
+        if: steps.secrets.outputs.ok == 'true'
+        # Docker Hub now and then refuses an anonymous pull ("authentication required"); try a few times first.
+        run: |
+          docker logout >/dev/null 2>&1 || true
+          for i in 1 2 3 4 5; do
+            if docker pull -q "unityci/editor:ubuntu-6000.6.12f1-android-4"; then exit 0; fi
+            echo "::warning::Pull $i of 5 of unityci/editor:ubuntu-6000.6.12f1-android-4 failed; trying again in $((i * 30)) s."
+            sleep $((i * 30))
+          done
+          echo "::error::Could not pull unityci/editor:ubuntu-6000.6.12f1-android-4."
+          exit 1
+
       - name: Build ${{ matrix.app }}.apk
         if: steps.secrets.outputs.ok == 'true'
         uses: game-ci/unity-builder@v4

@@ -85,6 +85,18 @@ jobs:
             library-check-
             library-capture-
 
+      - name: Pull the Unity image
+        # Docker Hub now and then refuses an anonymous pull ("authentication required"); try a few times first.
+        run: |
+          docker logout >/dev/null 2>&1 || true
+          for i in 1 2 3 4 5; do
+            if docker pull -q "$IMAGE"; then exit 0; fi
+            echo "::warning::Pull $i of 5 of $IMAGE failed; trying again in $((i * 30)) s."
+            sleep $((i * 30))
+          done
+          echo "::error::Could not pull $IMAGE."
+          exit 1
+
       - name: Compile the project and run the EditMode tests in Unity
         if: ${{ steps.secrets.outputs.ok == 'true' }}
         env:
@@ -156,6 +168,18 @@ jobs:
           path: unity/Library
           key: library-capture-${{ hashFiles('unity/Packages/packages-lock.json', 'unity/ProjectSettings/ProjectVersion.txt') }}
           restore-keys: library-capture-
+
+      - name: Pull the Unity image
+        # Docker Hub now and then refuses an anonymous pull ("authentication required"); try a few times first.
+        run: |
+          docker logout >/dev/null 2>&1 || true
+          for i in 1 2 3 4 5; do
+            if docker pull -q "$IMAGE"; then exit 0; fi
+            echo "::warning::Pull $i of 5 of $IMAGE failed; trying again in $((i * 30)) s."
+            sleep $((i * 30))
+          done
+          echo "::error::Could not pull $IMAGE."
+          exit 1
 
       - name: Run the capture test in Unity
         id: capture
