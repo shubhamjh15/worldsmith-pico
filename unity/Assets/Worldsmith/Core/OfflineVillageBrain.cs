@@ -788,7 +788,8 @@ namespace Worldsmith.Core
 
         private static VillagerIntent Celebrate(Who w)
         {
-            var say = CelebrateCall(w.Temper, w.State.CompletedGoal);
+            var sun = w.Sim.SunTurn;
+            var say = CelebrateCall(w.Temper, w.State.CompletedGoal, sun >= 0 && w.Sim.Turn >= sun && w.Sim.Turn - sun <= 1);
             return Intent(w, V.Celebrate, w.State.GoalPlace, w.Pick(V.Joyful, V.Proud), Choose(w, CelebrateLines(w)), say);
         }
 
@@ -796,8 +797,11 @@ namespace Worldsmith.Core
         /// What a villager says on finishing a goal. A goal to make something ("Forge a bell loud enough...") gets a line
         /// that names the thing made ("Look what I made! My bell!"), so the words always have something to point at;
         /// "Look what I made!" is never said bare, and never for a goal that made nothing (reading the mountain's moods).
+        /// A goal that made nothing, reached just as the giant parted the clouds (<paramref name="skyJustParted"/>), is
+        /// cheered with the giant's deed by the dreamy: round 11's rainbow line "It happened! It really happened!" left the
+        /// film asking what had.
         /// </summary>
-        public static string CelebrateCall(Temper temper, string goal)
+        public static string CelebrateCall(Temper temper, string goal, bool skyJustParted = false)
         {
             var thing = MadeThing(goal);
             if (thing != null)
@@ -816,7 +820,7 @@ namespace Worldsmith.Core
                 case Temper.Bold: return "I did it! I really did it!";
                 case Temper.Gentle: return "I did it... I really did.";
                 case Temper.Wry: return "Told you. Well, I told me.";
-                case Temper.Dreamy: return "It happened! It really happened!";
+                case Temper.Dreamy: return skyJustParted ? "It happened! The giant parted the clouds!" : "It happened! It really happened!";
                 default: return "It's done. At last.";
             }
         }
