@@ -525,12 +525,28 @@ namespace Worldsmith.Tests
             var shrineHold = Mathf.RoundToInt(ShrineHoldSeconds * Fps);
             var sunMin = Mathf.RoundToInt(1.9f * Fps);
             var sunMax = Mathf.RoundToInt(4f * Fps);
-            while (sunFrames < sunMax && (sunFrames < sunMin || speaker == null || (shrine != null && shrineFrames < shrineHold)))
+            //    The rainbow's line is read in the wide: round 9 cut 0.9 s after it went up, and the close then cut it with its
+            //    frame. The shot runs on (held where its move ended, at most RainbowMoreSeconds) until the line has been seen
+            //    whole for RainbowLineSeconds.
+            var sunMost = sunMax + Mathf.RoundToInt(RainbowMoreSeconds * Fps);
+            var rainbowLineFrames = Mathf.RoundToInt(RainbowLineSeconds * Fps);
+            int rainbowLineSeen = 0, rainbowLineWide = 0;
+            Action<float> sunCamera = u => OrbitAt(sunAim, 34f - 10f * u, 0.56f - 0.04f * u, 0.17f);
+            while (sunFrames < sunMost
+                   && (sunFrames < sunMin
+                       || (speaker != null && speaker.Speaking && rainbowLineSeen < rainbowLineFrames)
+                       || (sunFrames < sunMax && (speaker == null || (shrine != null && shrineFrames < shrineHold)))))
             {
-                var k = sunFrames / (float)sunMax;
-                yield return Shot(1f / Fps, _ => OrbitAt(sunAim, 34f - 10f * k, 0.56f - 0.04f * k, 0.17f), mark: sunFrames == 0 ? "sun" : null,
-                                  plan: sunFrames == 0 ? new ShotPath().Then(sunMax / (float)Fps, u => OrbitAt(sunAim, 34f - 10f * u, 0.56f - 0.04f * u, 0.17f)) : null,
-                                  continues: sunFrames > 0, afterFrame: _ => NoteRainbowCover());
+                var k = Mathf.Min(1f, sunFrames / (float)sunMax);
+                yield return Shot(1f / Fps, _ => sunCamera(k), mark: sunFrames == 0 ? "sun" : null,
+                                  plan: sunFrames == 0
+                                      ? new ShotPath().Then(sunMax / (float)Fps, sunCamera).Then((sunMost - sunMax) / (float)Fps, _ => sunCamera(1f))
+                                      : null,
+                                  continues: sunFrames > 0, afterFrame: _ =>
+                                  {
+                                      NoteRainbowCover();
+                                      if (speaker != null && SlipWhole(speaker)) rainbowLineSeen++;
+                                  });
                 if (sunFrames == Mathf.RoundToInt(1.6f * Fps)) Still("09b-rainbow");
                 if (shrine != null && ShrineClear(shrine)) shrineFrames++;
                 sunFrames++;
@@ -546,13 +562,17 @@ namespace Worldsmith.Tests
                 else Debug.LogWarning(held + $", under the {ShrineHoldSeconds:F1} s it should have{(_shrineWhy != null ? $" (last: {_shrineWhy})" : "")}.");
             }
             else Debug.Log("[DemoCapture] Shrine: none rose with the sun.");
+            rainbowLineWide = rainbowLineSeen;
             var arc = app.weather != null ? app.weather.Rainbow : null;
             Debug.Log($"[DemoCapture] {(arc != null ? $"A rainbow stands over the island (radius {arc.OuterRadius:F3} m)" : "No rainbow after the sun")}; " +
                       $"{(speaker != null ? speaker.name + " speaks up" : "nobody spoke up")} after {sunFrames / (float)Fps:F1} s" +
                       $"{(_rainbowWords != null ? $"; the line \"{_rainbowWords}\" was held {(_rainbowSaidAgain ? "and said once the arc was whole" : "and never said again")}" : "")}.");
 
             //    Close on whoever spoke, from the side away from the rainbow, so the arc stands behind them with their
-            //    words; low and a little back, so the arc's crown and feet both stay in the frame.
+            //    words; low and a little back, so the arc's crown and feet both stay in the frame. The line is kept up
+            //    (_keepSlip) and the camera draws back along its line of sight as far as the slip and the arc need
+            //    (RainbowPull), never back in while the line is up: round 9's close cut the slip with its frame, so it was
+            //    taken down and the close played with no line.
             var said = speaker != null ? speaker.transform : null;
             var sayAt = said != null ? Head(said) : crowd;
             var sayYaw = 6f;
@@ -562,14 +582,43 @@ namespace Worldsmith.Tests
                 if (away.sqrMagnitude > 1e-4f) sayYaw = Vector3.SignedAngle(-_anchor.forward, away.normalized, _anchor.up);
             }
             _framed = sayAt;
-            yield return Shot(4f, t =>
+            Func<Vector3> sayAim = () =>
             {
                 var head = said != null ? Head(said) : crowd;
-                var aim = (speaker != null ? Framed(speaker, head) : head) + _anchor.up * 0.025f;
-                OrbitAt(aim, sayYaw - 5f + 10f * t, 0.36f, 0.06f);
-            }, at: 1.5f, still: "09c-rainbow-said", mark: "rainbow", afterFrame: _ => NoteRainbowCover());
+                return (speaker != null ? Framed(speaker, head) : head) + _anchor.up * 0.025f;
+            };
+            Action<float> rainbowClose = t => OrbitAt(sayAim(), sayYaw - 5f + 10f * t, RainbowCloseDistance, RainbowCloseHeight);
+            _keepSlip = speaker;
+            _rainbowPull = _rainbowPullVel = _rainbowPullMost = 0f;
+            var closeFrame = 0;
+            yield return Shot(4f, t =>
+            {
+                var aim = sayAim();
+                var yaw = sayYaw - 5f + 10f * t;
+                OrbitAt(aim, yaw, RainbowCloseDistance, RainbowCloseHeight);
+                RainbowPull(speaker, arc, snap: closeFrame++ == 0);
+                // Back along the line from the aim, as PullNeeded measures it.
+                var back = 1f + _rainbowPull / RainbowCloseDistance;
+                OrbitAt(aim, yaw, RainbowCloseDistance * back, RainbowCloseHeight * back);
+            }, at: 1.5f, still: "09c-rainbow-said", mark: "rainbow", plan: new ShotPath().Then(4f, rainbowClose), afterFrame: _ =>
+            {
+                NoteRainbowCover();
+                if (speaker != null && SlipWhole(speaker)) rainbowLineSeen++;
+            });
+            _keepSlip = null;
             _eachFrame = null;
             LogRainbowCover();
+            if (speaker != null)
+            {
+                var rainbowNote = $"{speaker.name}'s line seen whole for {rainbowLineWide / (float)Fps:F1} s in the wide and " +
+                                  $"{(rainbowLineSeen - rainbowLineWide) / (float)Fps:F1} s in the close (drawn back at most {_rainbowPullMost:F2} m)";
+                if (rainbowLineWide < rainbowLineFrames)
+                {
+                    Debug.LogWarning($"[DemoCapture] Rainbow: {rainbowNote}; under {RainbowLineSeconds:F1} s in the wide.");
+                    _subjectFailures.Add($"rainbow: {rainbowNote}; under {RainbowLineSeconds:F1} s in the wide");
+                }
+                else Debug.Log($"[DemoCapture] Rainbow: {rainbowNote}.");
+            }
 
             //    The shrine, seen: after the rainbow line, a 1.6 s push-in on the shrine the tenet raised, from a side where
             //    nothing stands between it and the camera (ShrineSide), held still. Round 7 logged a shrine "in frame and
@@ -1176,6 +1225,68 @@ namespace Worldsmith.Tests
             _gazePull = Mathf.SmoothDamp(_gazePull, goal, ref _gazePullVel, goal > _gazePull ? GazePullOutSeconds : GazePullInSeconds,
                                          Mathf.Infinity, 1f / Fps);
             _gazePullMost = Mathf.Max(_gazePullMost, _gazePull);
+            _keptPull = _gazePull;
+            _keptPullMost = GazePullMax;
+        }
+
+        // How far the shot keeping a slip up (_keepSlip) has drawn back for it, and the most it may.
+        private float _keptPull, _keptPullMost;
+
+        // The rainbow's line: how long it must be seen whole in the sun wide, and how much longer the wide may run for it;
+        // the rainbow close's place before it draws back, and the most it may draw back for the line and the arc.
+        private const float RainbowLineSeconds = 2f, RainbowMoreSeconds = 2.5f;
+        private const float RainbowCloseDistance = 0.36f, RainbowCloseHeight = 0.06f, RainbowPullMax = 0.4f;
+        private float _rainbowPull, _rainbowPullVel, _rainbowPullMost;
+        private readonly List<Vector3> _arcPoints = new List<Vector3>();
+
+        /// <summary>
+        /// Eases the rainbow close's draw-back (_rainbowPull) toward what the speaker's slip (5% to spare) and the arc (2%)
+        /// need to sit inside the frame, measured from the shot's own place; settled at once on the cut (snap), a spring
+        /// after it, and never back in while the line is up.
+        /// </summary>
+        private void RainbowPull(VillagerView speaker, RainbowView arc, bool snap)
+        {
+            var goal = 0f;
+            if (speaker != null && speaker.Speaking && speaker.TrySlipCorners(_slipCorners))
+            {
+                _pullPoints.Clear();
+                _pullPoints.AddRange(_slipCorners);
+                _pullPoints.Add(speaker.HeadTop);
+                goal = PullNeeded(_pullPoints, 0.05f) * 1.15f;
+            }
+            if (ArcPoints(arc, _arcPoints)) goal = Mathf.Max(goal, PullNeeded(_arcPoints, 0.02f) * 1.15f);
+            if (speaker != null && speaker.Speaking) goal = Mathf.Max(goal, _rainbowPull);
+            goal = Mathf.Min(RainbowPullMax, goal);
+            if (snap)
+            {
+                _rainbowPull = goal;
+                _rainbowPullVel = 0f;
+            }
+            else
+                _rainbowPull = Mathf.SmoothDamp(_rainbowPull, goal, ref _rainbowPullVel, goal > _rainbowPull ? GazePullOutSeconds : GazePullInSeconds,
+                                                Mathf.Infinity, 1f / Fps);
+            _rainbowPullMost = Mathf.Max(_rainbowPullMost, _rainbowPull);
+            _keptPull = _rainbowPull;
+            _keptPullMost = RainbowPullMax;
+        }
+
+        /// <summary>A few dozen points along the arc's strips (their own vertices), in the world; false with no arc showing.</summary>
+        private bool ArcPoints(RainbowView arc, List<Vector3> into)
+        {
+            into.Clear();
+            if (arc == null || !arc.Showing) return false;
+            var vertices = _arcVertices;
+            foreach (var mf in arc.GetComponentsInChildren<MeshFilter>())
+            {
+                var r = mf.GetComponent<Renderer>();
+                if (mf.sharedMesh == null || r == null || !r.enabled) continue;
+                vertices.Clear();
+                mf.sharedMesh.GetVertices(vertices);
+                var step = Mathf.Max(1, vertices.Count / 16);
+                var toWorld = mf.transform.localToWorldMatrix;
+                for (var i = 0; i < vertices.Count; i += step) into.Add(toWorld.MultiplyPoint3x4(vertices[i]));
+            }
+            return into.Count > 0;
         }
 
         private float _gazePullGoal;
@@ -1260,10 +1371,11 @@ namespace Worldsmith.Tests
                 // Shots that turn to keep speech in frame (KeepSlipsInFrame) only lose a slip that is mostly cut off;
                 // steady shots, which don't turn, lose any slip the edge cuts.
                 if (inside == 0 || outside == 0 || (!_steady && inside > outside)) continue;
-                // The gaze shot's hero keeps their line while the shot draws back for it (GazePull); taken down once the
+                // The gaze shot's hero (and the rainbow close's speaker) keeps their line while the shot draws back for it
+                // (GazePull, RainbowPull: _keptPull of _keptPullMost); taken down once the
                 // shot has drawn back as far as it may and the slip is still cut, or it has been cut KeepSlipCutFrames in a
                 // row (well under the text check's LastingFrames).
-                if (v == _keepSlip && _keepSlipCut < KeepSlipCutFrames && (v.SpeakingFor < 0.5f || _gazePull < GazePullMax - 0.01f))
+                if (v == _keepSlip && _keepSlipCut < KeepSlipCutFrames && (v.SpeakingFor < 0.5f || _keptPull < _keptPullMost - 0.01f))
                 {
                     keptCut = true;
                     continue;
