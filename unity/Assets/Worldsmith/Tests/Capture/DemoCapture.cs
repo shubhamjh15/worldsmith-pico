@@ -720,6 +720,9 @@ namespace Worldsmith.Tests
             r.sharedMaterial = FolioMaterials.Paper;
             var block = new MaterialPropertyBlock();
             block.SetColor("_BaseColor", TableColour); // walnut, a shade warmer than the ink
+            // The paper shader darkens toward grazing angles; across a 40 m table that reads as a black band
+            // behind low shots (the outpost), so the table gets none.
+            if (r.sharedMaterial != null && r.sharedMaterial.HasProperty("_EdgeDarken")) block.SetFloat("_EdgeDarken", 0f);
             r.SetPropertyBlock(block);
 
             var go = new GameObject("Capture camera");
