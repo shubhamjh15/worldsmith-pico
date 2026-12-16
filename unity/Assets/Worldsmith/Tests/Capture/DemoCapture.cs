@@ -109,6 +109,8 @@ namespace Worldsmith.Tests
             // accident; the speech slips are placed for the frame the film shows instead. Round 11 placed them for the
             // viewer's empty sky, so the rainbow's arc was never in their view and a slip hung across it for 123 frames.
             VillagerView.SlipCamera = _cam;
+            // The ghost hand judges what it covers (words, a card's neighbours) from the frame the film shows too.
+            GhostHand.ViewCamera = _cam;
             HideComfortTag();
             LogSet("set built");
             // The ear: one AudioListener that rides with the film camera; every frame written keeps its frame of sound.
@@ -131,7 +133,7 @@ namespace Worldsmith.Tests
             Still("01-atlas-open");
 
             // 2. The choice that starts the story, shown: a cut in to the seed cards, pushing in until they fill the middle
-            //    of the frame; the ghost hand reaches in from the right and takes the chosen card by its edge, the card lifts
+            //    of the frame; the ghost hand reaches in from the right and takes the chosen card by an outer corner, the card lifts
             //    and brightens under it and presses in as the pinch closes (with the pinch's tick); only then is the seed
             //    chosen, exactly as a pinch on its card would choose it, and the page goes blank for the island to rise.
             //    Round 6 cut from the wide straight to a blank page: no hand, no pinch, no card picked.
@@ -150,7 +152,7 @@ namespace Worldsmith.Tests
             {
                 if (chosen == null) return;
                 var sec = i / (float)Fps;
-                if (sec >= SeedHandAt && !_ghostOn) { ShowGhost(GhostGesture.Pinch, chosen.transform.position); _ghostCard = chosen; }
+                if (sec >= SeedHandAt && !_ghostOn) ShowGhostOnCard(chosen);
                 if (sec >= SeedHandAt + GhostHand.LoopSeconds * 0.3f) chosen.SetHover(true);
                 if (!pressed && sec >= SeedHandAt + GhostHand.LoopSeconds * SeedPressAt)
                 {
@@ -264,9 +266,15 @@ namespace Worldsmith.Tests
                 //    The hero's line is the shot's payoff: round 7 took it down as soon as the close frame cut it. Now the
                 //    shot draws back (and up a little) as far as the slip needs (GazePull), the slip is kept up while it does
                 //    (HushCutSlips spares _keepSlip), and the shot runs on (at most GazeMoreSeconds) until the slip has been
-                //    seen whole for GazeLineSeconds.
+                //    seen whole for GazeLineSeconds. The line itself waits (HoldGazeLine) until the camera has drawn back for
+                //    it, so the slip opens in a frame that already holds it: round 12 opened it huge and cut, then snapped back.
                 _gazePull = 0f;
+                _gazePullVel = 0f;
+                _gazeWords = null;
+                _gazeLineOut = false;
+                _gazeHeldFrames = 0;
                 _keepSlip = hero;
+                _eachFrame = () => HoldGazeLine(hero);
                 int heroSpoke = 0, heroSlipShown = 0;
                 Action<float> gazeMove = t =>
                 {
@@ -296,13 +304,16 @@ namespace Worldsmith.Tests
                 yield return Shot(6.5f, gazeMove, at: 6f, still: "05-gaze", mark: "gaze", plan: gazePlan, afterFrame: watchAndLine);
                 var gazeMore = 0;
                 var lineFrames = Mathf.RoundToInt(GazeLineSeconds * Fps);
-                while (hero.Speaking && heroSlipShown < lineFrames && gazeMore < Mathf.RoundToInt(GazeMoreSeconds * Fps))
+                while ((hero.Speaking || (_gazeWords != null && !_gazeLineOut)) && heroSlipShown < lineFrames && gazeMore < Mathf.RoundToInt(GazeMoreSeconds * Fps))
                 {
                     var index = Mathf.RoundToInt(6.5f * Fps) + gazeMore;
                     yield return Shot(1f / Fps, _ => gazeMove(1f), continues: true, afterFrame: _ => watchAndLine(index));
                     gazeMore++;
                 }
                 _keepSlip = null;
+                _eachFrame = null;
+                if (_gazeWords != null && !_gazeLineOut)
+                    Debug.LogWarning($"[DemoCapture] Gaze: {hero.name}'s line was still held at the shot's end; it was never shown.");
                 var gazeFrames = Mathf.RoundToInt(6.5f * Fps) + gazeMore;
                 var lineNote = $"{hero.name}'s line up for {heroSpoke / (float)Fps:F1} s, shown whole for {heroSlipShown / (float)Fps:F1} s" +
                                $"{(gazeMore > 0 ? $" (the shot ran {gazeMore / (float)Fps:F1} s on for it)" : "")}, the camera drawn back at most {_gazePullMost:F2} m";
@@ -357,8 +368,8 @@ namespace Worldsmith.Tests
                 // fan and the villager, so the whole fan and the villager share the frame.
                 var readerAt = _cam.transform.position;
                 _fanAim = null;
-                // The choice, shown as the seed's was: once the fan is up the ghost hand reaches in and takes the card by its
-                // edge (the one that names a neighbour, "Ilsa talks about you when you leave.", which makes the best reply),
+                // The choice, shown as the seed's was: once the fan is up the ghost hand reaches in and takes the card by an outer
+                // corner (the one that names a neighbour, "Ilsa talks about you when you leave.", which makes the best reply),
                 // the card lifts and presses in as the pinch closes, and only then is it picked, exactly as a pinch on it
                 // would pick it. The camera then holds while the fan folds away (WhisperFoldMinSeconds, and until the last
                 // card has gone, at most WhisperFoldMaxSeconds), so the reply shot never opens on a flash of huge cards
@@ -377,7 +388,7 @@ namespace Worldsmith.Tests
                         card = WhisperCardToTake(island.transform, director.CurrentWorld?.villagers, heroName);
                         if (card == null) return;
                     }
-                    if (!_ghostOn) { ShowGhost(GhostGesture.Pinch, card.transform.position); _ghostCard = card; }
+                    if (!_ghostOn) ShowGhostOnCard(card);
                     if (sec >= WhisperHandAt + GhostHand.LoopSeconds * 0.3f) card.SetHover(true);
                     if (sec >= WhisperHandAt + GhostHand.LoopSeconds * SeedPressAt)
                     {
@@ -653,6 +664,7 @@ namespace Worldsmith.Tests
             LogTextCheck();
             LogSubjects();
             VillagerView.SlipCamera = null;
+            GhostHand.ViewCamera = null;
             Time.captureFramerate = 0;
             // The soundtrack is written even when it is flawed (to listen to); then a flawed one fails the test here.
             var wav = _sound.Finish(Path.Combine(root, "audio.wav"), _frame);
@@ -780,7 +792,9 @@ namespace Worldsmith.Tests
                 // The ghost hand is the film's own: shown only where the film puts it (ShowGhost), so the coach's
                 // demonstrations can't land on a seed card, lie across the village or crown the rainbow.
                 if (!_ghostOn && GhostHand.Current != null) GhostHand.Current.Hide();
-                if (!_steady) KeepSlipsInFrame(snap: i == 0);
+                // Slips snap into the frame only on a cut; a shot that carries on the one before (the gaze's run-on) eases
+                // them, so a slip never jumps mid-shot (round 12 snapped one as the gaze's run-on began).
+                if (!_steady) KeepSlipsInFrame(snap: i == 0 && !continues);
                 // A wide shot keeps the book's tabs and page words inside the frame (FitBook). It settles at once on a
                 // cut, but a shot that carries on the one before it eases in from where that one left the camera (round 11
                 // jumped from the stretch's framing to night's on the first night frame), and a shot without it lets go.
@@ -896,7 +910,6 @@ namespace Worldsmith.Tests
 
         private bool _ghostOn;   // the film is showing the ghost hand on purpose this shot
         private Transform _ghostOver; // what the ghost hand acts on, when it follows something (a villager)
-        private CardView _ghostCard;  // the card the ghost hand pinches (by its edge), when it pinches one
         // What the film's subject checks found wrong (the wrong villager watched): each fails the film at the end.
         private readonly List<string> _subjectFailures = new List<string>();
         /// <summary>Frames in a row the gaze shot may watch someone other than its hero (or no one, once noticed) before it fails.</summary>
@@ -967,11 +980,22 @@ namespace Worldsmith.Tests
             GhostHand.Ensure().Show(gesture, follow, offset);
         }
 
+        /// <summary>
+        /// The ghost hand pinches a card by its outer corner (GhostHand.ShowPinch), following it as it lifts: its words are
+        /// checked like any others, so a hand that lies over them fails the film (round 12 let the pinched card's own words
+        /// lie under the hand).
+        /// </summary>
+        private void ShowGhostOnCard(CardView card)
+        {
+            _ghostOn = true;
+            _ghostOver = null;
+            GhostHand.Ensure().ShowPinch(card);
+        }
+
         private void HideGhost()
         {
             _ghostOn = false;
             _ghostOver = null;
-            _ghostCard = null;
             if (GhostHand.Current != null) GhostHand.Current.Hide();
         }
 
@@ -1012,27 +1036,77 @@ namespace Worldsmith.Tests
         // The gaze shot's hero's line: how far back the shot may draw for it, how long it must be seen whole, and how much
         // longer the shot may run for that.
         private const float GazePullMax = 0.3f, GazeLineSeconds = 1.5f, GazeMoreSeconds = 2.5f;
-        private float _gazePull, _gazePullMost;
+        private float _gazePull, _gazePullMost, _gazePullVel;
+        // The hero's line, held while the camera draws back for it (HoldGazeLine): the words, where the slip stood (from
+        // the hero's feet), whether it has been said again, and how long it has waited.
+        private string _gazeWords;
+        private readonly Vector3[] _gazeSlipFrom = new Vector3[4];
+        private bool _gazeLineOut;
+        private int _gazeHeldFrames;
+        // How long the gaze's draw-back takes to ease out for the line and back in after it (SmoothDamp's smooth times),
+        // and the longest the line is held for it.
+        private const float GazePullOutSeconds = 0.35f, GazePullInSeconds = 1.1f, GazeHoldMostSeconds = 1.2f;
         private VillagerView _keepSlip;
         private int _keepSlipCut;
         private const int KeepSlipCutFrames = 6;
 
         /// <summary>
         /// Eases the gaze shot's draw-back (_gazePull) toward what the hero's slip needs to sit inside the frame with 5% to
-        /// spare, measured from the shot's own place (the camera as it is now, not drawn back); back in slowly when it is down.
+        /// spare, measured from the shot's own place (the camera as it is now, not drawn back); back in slowly when it is
+        /// down. A spring (SmoothDamp), never a jump: round 12 drew back by a third of the way each frame, a snap in four
+        /// frames. While the line is held (HoldGazeLine), the slip it will show is where it stood when it was first said.
         /// </summary>
         private void GazePull(VillagerView hero)
         {
             var goal = 0f;
-            if (hero.Speaking && hero.TrySlipCorners(_slipCorners))
+            var held = _gazeWords != null && !_gazeLineOut;
+            if (held || (hero.Speaking && hero.TrySlipCorners(_slipCorners)))
             {
                 _pullPoints.Clear();
-                _pullPoints.AddRange(_slipCorners);
+                if (held)
+                    for (var i = 0; i < 4; i++) _pullPoints.Add(hero.transform.position + _gazeSlipFrom[i]);
+                else _pullPoints.AddRange(_slipCorners);
                 _pullPoints.Add(hero.HeadTop);
                 goal = Mathf.Min(GazePullMax, PullNeeded(_pullPoints, 0.05f) * 1.15f);
             }
-            _gazePull = Mathf.Lerp(_gazePull, goal, goal > _gazePull ? 0.35f : 0.05f);
+            _gazePullGoal = goal;
+            _gazePull = Mathf.SmoothDamp(_gazePull, goal, ref _gazePullVel, goal > _gazePull ? GazePullOutSeconds : GazePullInSeconds,
+                                         Mathf.Infinity, 1f / Fps);
             _gazePullMost = Mathf.Max(_gazePullMost, _gazePull);
+        }
+
+        private float _gazePullGoal;
+
+        /// <summary>
+        /// The gaze hero's first line is held, as the rainbow's is: the frame they first say it, it is taken down (before
+        /// the frame is checked or written) and its words and place kept; GazePull draws the camera back for that place;
+        /// and once the camera is back (within 6% of the way, or after GazeHoldMostSeconds at most), the hero says it
+        /// again, word for word, into a frame that already holds it.
+        /// </summary>
+        private void HoldGazeLine(VillagerView hero)
+        {
+            if (hero == null || _gazeLineOut) return;
+            if (_gazeWords == null)
+            {
+                if (!hero.Speaking) return;
+                var words = SpokenWords(hero);
+                if (string.IsNullOrWhiteSpace(words) || !hero.TrySlipCorners(_slipCorners)) return;
+                _gazeWords = words;
+                for (var i = 0; i < 4; i++) _gazeSlipFrom[i] = _slipCorners[i] - hero.transform.position;
+                _gazeHeldFrames = 0;
+                WorldsmithApp.HushVillager(hero);
+                Debug.Log($"[DemoCapture] Gaze: {hero.name} spoke at frame {_frame}; the line is held while the camera draws back for it.");
+                return;
+            }
+            // Anything else said meanwhile waits too: the held line comes first.
+            if (hero.Speaking) WorldsmithApp.HushVillager(hero);
+            _gazeHeldFrames++;
+            var back = _gazePull >= _gazePullGoal - Mathf.Max(0.01f, 0.06f * _gazePullGoal);
+            if (!back && _gazeHeldFrames < Mathf.RoundToInt(GazeHoldMostSeconds * Fps)) return;
+            _gazeLineOut = true;
+            hero.Speak(_gazeWords);
+            Debug.Log($"[DemoCapture] Gaze: the camera drew back {_gazePull:F2} m of {_gazePullGoal:F2} m in {_gazeHeldFrames / (float)Fps:F2} s; " +
+                      $"{hero.name} says the held line now.");
         }
 
         private readonly List<Vector3> _pullPoints = new List<Vector3>();
@@ -1046,7 +1120,17 @@ namespace Worldsmith.Tests
                 var p = _cam.WorldToViewportPoint(c);
                 if (p.z <= _cam.nearClipPlane || p.x < 0.01f || p.x > 0.99f || p.y < 0.01f || p.y > 0.99f) return false;
             }
-            return true;
+            // Whole means seen, too: not standing behind a roof or the volcano as the camera sees it.
+            var caption = CaptionOf(v);
+            return caption == null || HiddenShare(caption, v) <= HiddenShareMost;
+        }
+
+        /// <summary>A villager's words (their "Caption" text), or null.</summary>
+        private static TMP_Text CaptionOf(VillagerView v)
+        {
+            foreach (var t in v.GetComponentsInChildren<TMP_Text>(true))
+                if (t != null && t.name == "Caption") return t;
+            return null;
         }
 
         private int _slipsHushed;
@@ -2399,6 +2483,14 @@ namespace Worldsmith.Tests
                     TextProblem(t, kind, "is cut by the frame's edge", serious: Opening || !_leaving.Contains(t));
                 else if (rect.xMin < TextSafe || rect.xMax > 1f - TextSafe || rect.yMin < TextSafe || rect.yMax > 1f - TextSafe)
                     TextProblem(t, kind, "runs out of the safe area", serious: false);
+                // Hidden: the screen alone can't tell a slip in front of the volcano from one behind it (round 12 filmed
+                // three of the five spoken lines sliced by the island's own houses and peak, and passed them).
+                if (kind != "text")
+                {
+                    var hidden = HiddenShare(t, kind == "slip" ? t.GetComponentInParent<VillagerView>() : null);
+                    if (hidden > HiddenShareMost)
+                        TextProblem(t, kind, $"is hidden behind the world ({hidden:P0} of it)", serious: Opening || !_leaving.Contains(t));
+                }
             }
             for (var a = 0; a < _shown.Count; a++)
             {
@@ -2418,8 +2510,6 @@ namespace Worldsmith.Tests
                 {
                     // A hand pinching a villager reaches to them: the "!" over their head is the cue, not covered words.
                     if (kind == "text" && _ghostOver != null && text.transform.IsChildOf(_ghostOver)) continue;
-                    // A hand pinching a card takes it by its edge: that card is what it touches (GhostHand keeps its palm off the face).
-                    if (kind == "card" && _ghostCard != null && text.transform.IsChildOf(_ghostCard.transform)) continue;
                     var covered = 0f;
                     foreach (var h in _handRects) covered = Mathf.Max(covered, OverlapArea(rect, h));
                     if (covered > 0.03f * rect.width * rect.height) TextProblem(text, kind, "lies under the ghost hand", serious: true);
@@ -2444,6 +2534,168 @@ namespace Worldsmith.Tests
                 AddCorners(r.bounds, _handCorners);
                 if (ViewRect(_handCorners, out var rect)) into.Add(rect);
             }
+        }
+
+        // ---- hidden behind the world --------------------------------------------------------------------------
+        // A slip or card is sampled at nine points over its words (a 3 by 3 grid a little in from their edges), and a line
+        // is drawn from the film camera to each. Every solid paper piece of the island, the expansion and the villagers is
+        // tested against those lines by its own triangles (after a quick box test), not by its colliders: round 12's
+        // volcano had none, so a test by physics would have passed a slip behind it. What is left out: the words' own
+        // slip and card, every other text and card (the overlap check's), the rainbow, see-through pieces, the slip's
+        // thread, the ghost hand, and the speaker when they stand behind their own slip.
+
+        /// <summary>The most of a slip's or card's words (sample points on screen) that may be hidden: one point in nine.</summary>
+        private const float HiddenShareMost = 0.15f;
+        private const int OccludersEvery = 15;    // frames between looking up the world's pieces again
+        private static readonly float[] HiddenU = { 0.12f, 0.5f, 0.88f };
+        private static readonly float[] HiddenV = { 0.15f, 0.5f, 0.85f };
+        private readonly List<MeshRenderer> _occluders = new List<MeshRenderer>();
+        private readonly List<MeshRenderer> _occluderFound = new List<MeshRenderer>();
+        private readonly HashSet<MeshRenderer> _occluderSeen = new HashSet<MeshRenderer>();
+        private readonly Dictionary<Mesh, (Vector3[] vertices, int[] triangles)> _meshData = new Dictionary<Mesh, (Vector3[], int[])>();
+        private int _occludersAt = int.MinValue, _occludersShot = -1;
+        private int _hiddenChecks, _hiddenSeen;
+
+        /// <summary>
+        /// The share of a slip's or card's words, of the sample points on screen, that something solid in the world stands
+        /// in front of, as the film camera sees it (0 when fewer than three points are on screen to judge by).
+        /// <paramref name="speaker"/> is the villager the words are theirs, or null for a card.
+        /// </summary>
+        private float HiddenShare(TMP_Text text, VillagerView speaker)
+        {
+            if (text == null || _cam == null) return 0f;
+            var b = text.textBounds;
+            if (!(b.size.x > 0f) || !(b.size.y > 0f)) return 0f;
+            RefreshOccluders();
+            _hiddenChecks++;
+            var eye = _cam.transform.position;
+            var tt = text.transform;
+            // The speaker counts only when they stand in front of their own words: behind them, they are what the slip hangs from.
+            var centre = tt.TransformPoint(b.center);
+            var skipSpeaker = speaker != null &&
+                              (speaker.HeadTop - eye).sqrMagnitude > (centre - eye).sqrMagnitude;
+            int onScreen = 0, hidden = 0;
+            for (var iu = 0; iu < HiddenU.Length; iu++)
+            for (var iv = 0; iv < HiddenV.Length; iv++)
+            {
+                var local = new Vector3(Mathf.Lerp(b.min.x, b.max.x, HiddenU[iu]), Mathf.Lerp(b.min.y, b.max.y, HiddenV[iv]), b.center.z);
+                var point = tt.TransformPoint(local);
+                var vp = _cam.WorldToViewportPoint(point);
+                if (vp.z <= _cam.nearClipPlane || vp.x < 0f || vp.x > 1f || vp.y < 0f || vp.y > 1f) continue;
+                onScreen++;
+                if (Blocked(eye, point, skipSpeaker ? speaker : null)) hidden++;
+            }
+            if (onScreen < 3) return 0f;
+            if (hidden > 0) _hiddenSeen++;
+            return hidden / (float)onScreen;
+        }
+
+        /// <summary>
+        /// Whether a solid piece of the world lies on the line from <paramref name="eye"/> to (3 mm short of)
+        /// <paramref name="point"/>, <paramref name="skip"/>'s own pieces aside.
+        /// </summary>
+        private bool Blocked(Vector3 eye, Vector3 point, VillagerView skip)
+        {
+            var line = point - eye;
+            var length = line.magnitude;
+            if (length < 0.01f) return false;
+            var reach = (length - 0.003f) / length; // the segment's share to test: up to just short of the words
+            var ray = new Ray(eye, line / length);
+            for (var i = 0; i < _occluders.Count; i++)
+            {
+                var r = _occluders[i];
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                if (skip != null && r.transform.IsChildOf(skip.transform)) continue;
+                if (!r.bounds.IntersectRay(ray, out var enter) || enter > length * reach) continue;
+                var mf = r.GetComponent<MeshFilter>();
+                var mesh = mf != null ? mf.sharedMesh : null;
+                if (mesh == null) continue;
+                if (!mesh.isReadable)
+                {
+                    // Nothing to test by triangle: its box stands for it, so a piece can't pass by being unreadable.
+                    return true;
+                }
+                if (!_meshData.TryGetValue(mesh, out var data) || data.vertices == null || data.vertices.Length != mesh.vertexCount)
+                {
+                    data = (mesh.vertices, mesh.triangles);
+                    _meshData[mesh] = data;
+                }
+                // The segment in the piece's own space, where its triangles are; t runs 0..1 along it either way.
+                var toLocal = r.transform.worldToLocalMatrix;
+                var from = toLocal.MultiplyPoint3x4(eye);
+                var along = toLocal.MultiplyPoint3x4(point) - from;
+                if (SegmentHitsMesh(from, along, reach, data.vertices, data.triangles)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Whether the segment from + t * along (0 &lt; t &lt; <paramref name="reach"/>) crosses any triangle of the mesh.</summary>
+        private static bool SegmentHitsMesh(Vector3 from, Vector3 along, float reach, Vector3[] vertices, int[] triangles)
+        {
+            for (var i = 0; i + 2 < triangles.Length; i += 3)
+            {
+                var a = vertices[triangles[i]];
+                var e1 = vertices[triangles[i + 1]] - a;
+                var e2 = vertices[triangles[i + 2]] - a;
+                // Moller-Trumbore, both faces: paper is seen from either side.
+                var p = Vector3.Cross(along, e2);
+                var det = Vector3.Dot(e1, p);
+                if (det > -1e-20f && det < 1e-20f) continue;
+                var inv = 1f / det;
+                var s = from - a;
+                var u = Vector3.Dot(s, p) * inv;
+                if (u < 0f || u > 1f) continue;
+                var q = Vector3.Cross(s, e1);
+                var v = Vector3.Dot(along, q) * inv;
+                if (v < 0f || u + v > 1f) continue;
+                var t = Vector3.Dot(e2, q) * inv;
+                if (t > 1e-5f && t < reach) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Looks up the solid paper pieces that can stand in front of words: on every cut and every OccludersEvery frames
+        /// (the island grows, the expansion is laid, villagers come and go), never per check. The triangles kept for the
+        /// last shot are dropped on a cut, so a mesh rebuilt in place is read afresh.
+        /// </summary>
+        private void RefreshOccluders()
+        {
+            var cut = _occludersShot != _shotStart;
+            if (!cut && _frame - _occludersAt < OccludersEvery) return;
+            _occludersAt = _frame;
+            if (cut) { _meshData.Clear(); _occludersShot = _shotStart; }
+            _occluders.Clear();
+            _occluderSeen.Clear();
+            var director = _app != null ? _app.director : null;
+            if (director != null)
+            {
+                if (director.island != null) AddOccluders(director.island.transform);
+                if (director.expansion != null) AddOccluders(director.expansion.transform);
+            }
+            foreach (var v in VillagerView.Live) if (v != null) AddOccluders(v.transform);
+        }
+
+        private void AddOccluders(Transform root)
+        {
+            root.GetComponentsInChildren(false, _occluderFound);
+            foreach (var r in _occluderFound)
+            {
+                if (r == null || !_occluderSeen.Add(r)) continue;
+                if (r.shadowCastingMode == ShadowCastingMode.ShadowsOnly || r.forceRenderingOff) continue;
+                if ((_cam.cullingMask & (1 << r.gameObject.layer)) == 0) continue;
+                var material = r.sharedMaterial;
+                if (material == null || material.renderQueue >= (int)RenderQueue.GeometryLast + 1) continue; // see-through
+                if (r.name == "Thread" || (r.transform.parent != null && r.transform.parent.name == "Thread")) continue;
+                if (r.GetComponentInParent<TMP_Text>(true) != null) continue;      // words, and the slips and signs behind them
+                if (r.GetComponentInParent<CardView>(true) != null) continue;      // cards: the overlap check's
+                if (r.GetComponentInParent<RainbowView>(true) != null) continue;   // the rainbow: its own gate
+                if (r.GetComponentInParent<GhostHand>(true) != null) continue;     // the hand: its own check
+                var mf = r.GetComponent<MeshFilter>();
+                if (mf == null || mf.sharedMesh == null) continue;
+                _occluders.Add(r);
+            }
+            _occluderFound.Clear();
         }
 
         /// <summary>The text's glyphs as a viewport rectangle (0..1 across the frame), from its four corners.</summary>
@@ -2521,6 +2773,7 @@ namespace Worldsmith.Tests
                       $"{(total > 0 ? ": " + sb : "")}; {_slipsHushed} cut slips taken down; labels: {_labelsPlanned} kept off for whole shots, " +
                       $"{_labelsKeptDown} kept down as they appeared, {_labelsDropped} taken down mid-shot" +
                       $"{(_labelDrops.Count > 0 ? " (" + string.Join("; ", _labelDrops) + ")" : "")}; " +
+                      $"words looked for behind the world {_hiddenChecks} times, partly hidden {_hiddenSeen} times; " +
                       $"{_textLasting.Count} lasted more than {LastingFrames} frames or showed in a shot's first {OpeningFrames}{(_textLasting.Count > 0 ? ": " + string.Join("; ", _textLasting) : "")}.");
         }
 
