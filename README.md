@@ -10,10 +10,10 @@
 
 | | |
 | --- | --- |
-| ![The paper island risen on the right page of the atlas beside its seed sentence, "A fishing village built on the slopes of a sleeping volcano", with the name "Ember Cove", the inked houses, trees, villagers and a volcano](docs/media/still-r8-03-island-risen.jpg) | ![A paper rainbow standing over the island, a villager's speech slip "A rainbow! Over the Ash Terraces." clear beside it, and the red-capped shrine in the village](docs/media/still-r8-09b-rainbow.jpg) |
-| The island has folded up out of the page beside its sentence. | Rain, then sun, and the village calls out the rainbow. |
-| ![A villager's speech slip, "Ilsa? What does Ilsa say about me? Typical Ilsa.", over the paper village](docs/media/still-r8-07-whisper-reply.jpg) | ![The chronicle open beside the island: in red, "It is written: the giant's open palm parted the clouds over the Ash Terraces and raised a rainbow.", then "The bridge held. They named the new ground Far Table.", with the rope bridge running off the page](docs/media/still-r8-13-chronicle.jpg) |
-| Whisper to a villager and they answer back. | The chronicle keeps the village's own record. |
+| ![The paper island risen on the right page of the atlas beside its seed sentence, "A fishing village built on the slopes of a sleeping volcano", with the name "Ember Cove", the inked houses, trees, villagers and a volcano](docs/media/still-r11-03-island-risen.jpg) | ![A villager's speech slip, "What does Ilsa say about me? Typical.", over the paper village](docs/media/still-r11-07-whisper-reply.jpg) |
+| The island has folded up out of the page beside its sentence. | Whisper to a villager and they answer back. |
+| ![A paper rainbow over the village and, close up, the shrine the villagers built to the giant hand: a paper hand raised on a red pedestal, a sun on its palm, with villagers walking past](docs/media/still-r11-09d-shrine.jpg) | ![A second book page at night: "A desert caravan town that only wakes at night", the island "Lanterns of the Long Dune" lit by lanterns, and a villager's slip, "Rest, Kesh. The Date Grove will keep."](docs/media/still-r11-14b-third-world.jpg) |
+| After rain and sun, a rainbow, and the village builds a shrine to the hand. | Every sentence grows its own world; this one only wakes at night. |
 
 *In-engine render from the CI PlayMode capture of the real Unity scene, with a plain table in place of passthrough.
 These are not headset or emulator captures. The villagers run on the offline village brain.*
