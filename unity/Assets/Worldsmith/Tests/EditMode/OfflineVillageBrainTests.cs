@@ -124,6 +124,18 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheVillageKeepsItsFaithInStepWithItsTurns()
+        {
+            var sim = new VillageSimulation(World());
+            var f = new Worldsmith.Core.Room.Faith();
+            sim.Faith = f;
+            Assert.AreEqual(sim.Turn, f.Turn);
+            sim.ApplyTick(new OfflineVillageBrain().Decide(sim));
+            Assert.AreEqual(1, sim.Turn);
+            Assert.AreEqual(sim.Turn, f.Turn);
+        }
+
+        [Test]
         public void RainAndRainbowCallsNeverOpenAlike()
         {
             var place = new StructurePlan { id = "farm", kind = "farm", name = "Ash Terraces" };
