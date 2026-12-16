@@ -82,8 +82,10 @@ About 5 minutes to install once the PICO Emulator is set up, and about 3 minutes
 
 No hands free, or the emulator's hand simulation doesn't reach the app? Launch the guided tour instead, and the book
 plays itself for about a minute through the same gestures a hand makes: a world rises, a villager is whispered to,
-rain and sun, time runs, the chronicle opens. Any gesture of your own stops it.
-`adb shell am start -S -n com.shubhamjh15.worldsmith/com.unity3d.player.UnityPlayerActivity --ez tour true`
+rain and sun, time runs, the chronicle opens. Any gesture of your own stops it, unless you lock it with
+`--ez tourLock true` (or `-tourLock` on the command line), so a stray pinch from the emulator's webcam hand simulation
+can't end a recording take; every stop is logged with its reason.
+`adb shell am start -S -n com.shubhamjh15.worldsmith/com.unity3d.player.UnityPlayerActivity --ez tour true --ez tourLock true`
 (The tour is new on `main` and, like everything since Dec 13, has not run in the emulator yet.)
 
 ## How it works

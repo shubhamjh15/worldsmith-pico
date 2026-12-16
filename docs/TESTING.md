@@ -117,7 +117,11 @@ tracking.
   book plays itself for about a minute, through gestures injected into the same input path a pinch or a palm takes:
   Ember Cove rises, a villager is whispered to, rain, sun and its rainbow, six hours pass, the chronicle opens and
   closes. Each move waits for the moment before it, a move that misses is tried again four times and then skipped,
-  and any gesture of your own stops the tour. The log has a `[Worldsmith] Guided tour:` line per move. If the
+  and any gesture of your own stops the tour. Add `--ez tourLock true` (or `-tourLock` on a desktop command line) to
+  lock it: your own gestures still reach the app but no longer stop the tour, which is what you want when recording
+  with webcam hand simulation on, since one stray pinch would otherwise end the take. The log has a
+  `[Worldsmith] Guided tour:` line per move, one per gesture a locked tour ignored, and a
+  `[Worldsmith] Guided tour stopped: ...` line with the reason whenever the tour stops early. If the
   activity name differs on your build, `adb shell cmd package resolve-activity --brief com.shubhamjh15.worldsmith`
   prints it. Not yet run in the emulator.
 

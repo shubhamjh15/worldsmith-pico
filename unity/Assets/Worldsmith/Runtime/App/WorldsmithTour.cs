@@ -12,11 +12,14 @@ namespace Worldsmith.App
     /// The guided tour: the book plays itself for about a minute (GuidedTour), so an emulator, a demo table or a judge
     /// with no hands free still sees a world rise, a whisper, rain and sun, time running and the chronicle. Every move
     /// is a real gesture injected into GestureInput, so it takes the same path a pinch or a palm does. Any gesture of
-    /// the player's own stops it and hands them the book.
+    /// the player's own stops it and hands them the book, unless the tour is locked.
     ///
     /// Started by WorldsmithApp when the launch asks for it: on Android, the intent extra "tour"
     /// (adb shell am start -S -n com.shubhamjh15.worldsmith/com.unity3d.player.UnityPlayerActivity --ez tour true),
     /// elsewhere the command-line flag -tour, or the app's tourOnStart in the inspector.
+    /// Locked (the extra "tourLock", --ez tourLock true, or -tourLock): the player's own gestures still reach the app but
+    /// no longer stop the tour, so a stray pinch from the emulator's webcam hand simulation can't end a recording take.
+    /// Every stop is logged with its reason ("[Worldsmith] Guided tour stopped: ..."), and every ignored gesture too.
     /// </summary>
     public sealed class WorldsmithTour : MonoBehaviour
     {
@@ -26,6 +29,8 @@ namespace Worldsmith.App
         private bool _injecting;
         private IntentKind _took;      // what the last injected gesture became
         private bool _announced;
+        private bool _locked;
+        private int _ignored;          // player gestures the locked tour let pass
         private readonly RaycastHit[] _hits = new RaycastHit[32];
 
         /// <summary>True once the tour made its last move or the player took over.</summary>
@@ -35,23 +40,39 @@ namespace Worldsmith.App
         /// <summary>Moves that never took or never became possible, and were skipped.</summary>
         public int Skipped => _tour.Skipped;
 
-        /// <summary>Whether this launch asked for the tour.</summary>
-        public static bool Requested(bool inspector)
+        /// <summary>
+        /// Whether the player's own gestures are let pass rather than stopping the tour. Set before Start, or read from
+        /// the launch (LockRequested) when the tour starts.
+        /// </summary>
+        public bool locked;
+
+        /// <summary>True when the tour ignores the player's own gestures (locked).</summary>
+        public bool Locked => _locked;
+        /// <summary>Gestures of the player's own the locked tour let pass.</summary>
+        public int Ignored => _ignored;
+
+        /// <summary>Whether this launch asked for the tour: the inspector, -tour, or the Android extra "tour".</summary>
+        public static bool Requested(bool inspector) => inspector || LaunchFlag("-tour", "tour");
+
+        /// <summary>Whether this launch asked for a locked tour: -tourLock, or the Android extra "tourLock".</summary>
+        public static bool LockRequested() => LaunchFlag("-tourLock", "tourLock");
+
+        /// <summary>A command-line flag, or on Android a boolean intent extra (--ez name true).</summary>
+        private static bool LaunchFlag(string flag, string extra)
         {
-            if (inspector) return true;
             foreach (var arg in Environment.GetCommandLineArgs())
-                if (string.Equals(arg, "-tour", StringComparison.OrdinalIgnoreCase)) return true;
+                if (string.Equals(arg, flag, StringComparison.OrdinalIgnoreCase)) return true;
 #if UNITY_ANDROID && !UNITY_EDITOR
             try
             {
                 using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
                 using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
                 using (var intent = activity != null ? activity.Call<AndroidJavaObject>("getIntent") : null)
-                    return intent != null && intent.Call<bool>("getBooleanExtra", "tour", false);
+                    return intent != null && intent.Call<bool>("getBooleanExtra", extra, false);
             }
             catch (Exception e)
             {
-                Debug.LogWarning($"[Worldsmith] Couldn't read the launch's tour extra: {e.Message}");
+                Debug.LogWarning($"[Worldsmith] Couldn't read the launch's {extra} extra: {e.Message}");
             }
 #endif
             return false;
@@ -59,22 +80,39 @@ namespace Worldsmith.App
 
         private void Start()
         {
-            if (app == null || app.gestures == null || app.book == null || app.director == null) { enabled = false; return; }
+            if (app == null || app.gestures == null || app.book == null || app.director == null)
+            {
+                Debug.LogWarning("[Worldsmith] Guided tour stopped: the app isn't set up (no gestures, book or director).");
+                enabled = false;
+                return;
+            }
+            _locked = locked || LockRequested();
             app.gestures.Intent += OnIntent;
-            Debug.Log("[Worldsmith] Guided tour: the book plays itself; any gesture of the player's own stops it.");
+            Debug.Log(_locked
+                ? "[Worldsmith] Guided tour: the book plays itself, locked; the player's own gestures don't stop it."
+                : "[Worldsmith] Guided tour: the book plays itself; any gesture of the player's own stops it.");
         }
 
         private void OnDestroy()
         {
             if (app != null && app.gestures != null) app.gestures.Intent -= OnIntent;
+            if (enabled && !_tour.Over) Debug.Log($"[Worldsmith] Guided tour stopped: the app closed during {_tour.Current}.");
         }
 
         private void OnIntent(PlayerIntent intent)
         {
             if (_injecting) { _took = intent.Kind; return; }
             if (_tour.Over) return;
+            if (_locked)
+            {
+                // Logged each time, so a take's log shows every stray gesture the lock let pass.
+                _ignored++;
+                Debug.Log($"[Worldsmith] Guided tour: ignored a {intent.Kind} of the player's own during {_tour.Current} (locked; {_ignored} so far).");
+                return;
+            }
+            var during = _tour.Current;
             _tour.PlayerActed();
-            Debug.Log("[Worldsmith] Guided tour stopped: the player took over.");
+            Debug.Log($"[Worldsmith] Guided tour stopped: the player took over with a {intent.Kind} during {during}.");
             app.book.ShowNote(AppNotes.TourStopped);
         }
 
@@ -84,13 +122,24 @@ namespace Worldsmith.App
             if (!_announced && app.Flow.State == ExperienceState.Open)
             {
                 _announced = true;
-                app.book.ShowNote(AppNotes.TourStarted);
+                app.book.ShowNote(_locked ? AppNotes.TourLocked : AppNotes.TourStarted);
             }
+            var waiting = _tour.Current;
+            var before = _tour.Skipped;
             var move = _tour.Step(Time.unscaledDeltaTime, Ready);
+            if (_tour.Skipped > before)
+                Debug.LogWarning($"[Worldsmith] Guided tour: {waiting} skipped; the app wasn't ready for it in {GuidedTour.StuckSeconds:0} s (state {app.Flow.State}).");
+            if (_tour.Over && !_tour.Stopped && move == TourMove.None)
+            {
+                Debug.Log($"[Worldsmith] Guided tour finished ({_tour.Skipped} moves skipped).");
+                return;
+            }
             if (move == TourMove.None) return;
             var took = Make(move);
             Debug.Log($"[Worldsmith] Guided tour: {move} {(took ? "took" : "missed")}.");
+            var skipped = _tour.Skipped;
             _tour.Report(took);
+            if (_tour.Skipped > skipped) Debug.LogWarning($"[Worldsmith] Guided tour: {move} skipped after {GuidedTour.MaxTries} misses.");
             if (_tour.Over && !_tour.Stopped) Debug.Log($"[Worldsmith] Guided tour finished ({_tour.Skipped} moves skipped).");
         }
 
@@ -130,9 +179,10 @@ namespace Worldsmith.App
                 case TourMove.Sun:
                     return Palm(island, palmUp: true, IntentKind.Sun);
                 case TourMove.Scrub:
-                    // Hands pulled apart 25 cm: past the 5 cm arming, about six hours of village time.
-                    Inject(new RawGesture { Gesture = Gesture.TwoHandStretch, Magnitude = 0.04f, Ray = Down(island) });
-                    return Inject(new RawGesture { Gesture = Gesture.TwoHandStretch, Magnitude = 0.21f, Ray = Down(island) }) == IntentKind.TimeScrub;
+                    // Hands pulled apart 25 cm: past the 5 cm arming, about six hours of village time. Both reports in one
+                    // frame: the router keeps what a stretch built before arming (GestureRouterTests.TheToursScrubLandsInOneFrame).
+                    Inject(new RawGesture { Gesture = Gesture.TwoHandStretch, Magnitude = GuidedTour.ScrubArm, Ray = Down(island) });
+                    return Inject(new RawGesture { Gesture = Gesture.TwoHandStretch, Magnitude = GuidedTour.ScrubPull, Ray = Down(island) }) == IntentKind.TimeScrub;
                 case TourMove.OpenChronicle:
                     return Pinch(Ribbon(BookView.ChronicleId), IntentKind.OpenChronicle) && app.Flow.State == ExperienceState.Reading;
                 case TourMove.CloseChronicle:
