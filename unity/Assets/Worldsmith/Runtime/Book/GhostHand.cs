@@ -106,6 +106,11 @@ namespace Worldsmith.Book
         private float _scale = HandScale; // the shown gesture's hand size
         private bool _onVillager;         // the gesture acts on a villager (it follows one), so the hand is island-sized
         private float _pinchSide = 1f;    // +1: a pinch comes in from the viewer's right; -1: from the left
+        // Each hand's pieces (paper and ink rim) with their meshes' own boxes, so a card's corners can be tried by where the
+        // hand's real pieces would lie on screen (CardCorner), measured as the film's check measures them.
+        private (Transform piece, Bounds box)[] _rightPieces, _leftPieces;
+        private readonly Vector3[] _cardCorners = new Vector3[4];
+        private readonly Vector3[] _wordCorners = new Vector3[4];
         private IslandBuilder _island;    // the island a look points into, for the height of its roofs
 
         // The words printed on the book (pages, footer, tabs), found once and looked up again now and then.
@@ -353,8 +358,19 @@ namespace Worldsmith.Book
                 if (mf != null && mf.name == "Ink rim" && mf.sharedMesh != null && !mf.transform.IsChildOf(_eye))
                     _rims.Add((mf.transform, mf.sharedMesh.bounds.size));
 
+            _rightPieces = Pieces(_right.Root);
+            _leftPieces = Pieces(_left.Root);
             _renderers = list.ToArray();
             SetScale(0f);
+        }
+
+        /// <summary>Every piece under a hand that has a mesh, with that mesh's own box (made once).</summary>
+        private static (Transform piece, Bounds box)[] Pieces(Transform root)
+        {
+            var found = new System.Collections.Generic.List<(Transform, Bounds)>();
+            foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
+                if (mf != null && mf.sharedMesh != null) found.Add((mf.transform, mf.sharedMesh.bounds));
+            return found.ToArray();
         }
 
         /// <summary>Light a piece gives off by day and night alike (the paper shader's _Emission), on its own block.</summary>
@@ -445,12 +461,14 @@ namespace Worldsmith.Book
             var full = Mathf.SmoothStep(0f, 1f, _shown) * loop;
             var k = full * (1f - Mathf.SmoothStep(0f, 1f, _hush));
             _scale = ScaleFor(_gesture, _onVillager);
-            // A card smaller than a seed card (a whisper card) is taken by a smaller hand, so the hand isn't the size of the card.
+            // A card smaller than a seed card (a whisper card) is taken by a hand smaller in step with it, so the hand isn't
+            // the size of the card and its fingers past the pinch stay in the card's margin (round 15 held a whisper card,
+            // 0.46 of a seed card's width, with a hand 0.55 of the size).
             var card = _gesture == GhostGesture.Pinch && !_onVillager ? CardToPinch() : null;
             // Once the named card has gone (flying into its villager), the hand keeps the hold it had on it: no growing,
             // no jump from its corner to its middle, while it lets go.
             var latched = card == null && _cardLatched && _gesture == GhostGesture.Pinch && !ReferenceEquals(_heldCard, null);
-            if (card != null) _cardScale = Mathf.Clamp(CardWidth(card) / CardView.Size.x, 0.55f, 1f);
+            if (card != null) _cardScale = Mathf.Clamp(CardWidth(card) / CardView.Size.x, 0.45f, 1f);
             if (card != null || latched) _scale *= _cardScale;
             var rimWidth = RimFor(_gesture, _scale);
             if (Mathf.Abs(rimWidth - _rimApplied) > 1e-6f || Mathf.Abs(_scale - _rimScale) > 1e-4f) ApplyRim(rimWidth);
@@ -461,7 +479,7 @@ namespace Worldsmith.Book
             // The side a pinch comes in from (and on a card, its corner) is picked while the hand is folded (each loop's
             // start), so it never swaps mid-reach.
             if (_gesture != GhostGesture.Pinch) _pinchSide = 1f;
-            else if (!latched && (p < 0.06f || k < 0.02f)) _pinchSide = card != null ? CardCorner(card, cam, right, screenUp, reachScale) : PinchSide(right);
+            else if (!latched && (p < 0.06f || k < 0.02f)) _pinchSide = card != null ? CardCorner(card, cam, viewer, right, up, screenUp) : PinchSide(right);
             var fromLeft = _gesture == GhostGesture.Pinch && _pinchSide < 0f;
 
             SetActive(_right.Root, !fromLeft);
@@ -667,43 +685,130 @@ namespace Worldsmith.Book
 
         /// <summary>
         /// Picks the corner of a card a pinch takes (_cornerUp) and returns the side the hand comes in from (+1 the viewer's
-        /// right): of the card's four corners, the one whose hand, lying outside it, covers the least of anything else that
-        /// reads (another card's face, a speech slip) as the viewer sees it; a lower corner before an upper and the right
-        /// before the left among equals, and never one whose hand would dip under a card lying flat (a seed card on the page).
+        /// right). Each corner is tried with the hand itself: posed as it reaches (CardReachCurl) and as it closes, and put
+        /// where it would take hold, each of its pieces is measured on screen as the film's check measures it (its own turned
+        /// box) against the card's own words, against anything else that reads (another card's face, a speech slip), and
+        /// against the frame's edge; the corner whose hand lies least over any of them wins, a lower corner before an upper
+        /// and the right before the left among equals, and never one whose hand would dip under a card lying flat (a seed
+        /// card on the page). Round 15 judged a corner by a square beside it, priced in the frame's area, so a whisper hand
+        /// that lay between two cards cost less than the left side's small preference: it came in from the right between the
+        /// taken card and the next, was pushed off the next card's face, and lay over the taken card's words.
         /// </summary>
-        private float CardCorner(CardView card, Camera cam, Vector3 right, Vector3 screenUp, float reachScale)
+        private float CardCorner(CardView card, Camera cam, Vector3 viewer, Vector3 right, Vector3 up, Vector3 screenUp)
         {
             _cornerUp = false;
             if (cam == null) return 1f;
-            card.FaceCorners(_corners);
-            var centre = (_corners[0] + _corners[1] + _corners[2] + _corners[3]) * 0.25f;
+            card.FaceCorners(_cardCorners);
+            var centre = (_cardCorners[0] + _cardCorners[1] + _cardCorners[2] + _cardCorners[3]) * 0.25f;
             var lowest = float.MaxValue;
-            for (var i = 0; i < 4; i++) lowest = Mathf.Min(lowest, _corners[i].y);
+            for (var i = 0; i < 4; i++) lowest = Mathf.Min(lowest, _cardCorners[i].y);
             var lying = Mathf.Abs(Vector3.Dot(card.transform.forward, Vector3.up)) > 0.6f;
+            var words = default(Rect);
+            var hasWords = card.WordCorners(_wordCorners) && ViewportBox(cam, _wordCorners, out words) && words.width * words.height > 1e-8f;
             var bestCost = float.MaxValue;
             var bestSide = 1f;
-            var length = 0.09f * reachScale * HandScale;
+            var length = 0.09f * _scale;
             for (var i = 0; i < 4; i++)
             {
-                var d = _corners[i] - centre;
+                var d = _cardCorners[i] - centre;
                 var side = Vector3.Dot(d, right) >= 0f ? 1f : -1f;
                 var upper = Vector3.Dot(d, screenUp) > 0f;
-                // Where the hand lies: out to the side of the corner and a little past it, below or above as the corner is.
-                var hand = _corners[i] + right * (side * 0.75f * length) + (upper ? screenUp : -screenUp) * (CardPinchRise * 0.93f * length);
                 var cost = (upper ? 0.15f : 0f) + (side < 0f ? 0.1f : 0f);
-                if (lying && hand.y < lowest - 0.004f) cost += 10f;
-                var c = cam.WorldToViewportPoint(hand);
-                if (c.z <= 0.01f) { cost += 10f; }
-                else
+                // Where the hand lies, roughly: out to the side of the corner and a little past it, below or above as the corner is.
+                var rough = _cardCorners[i] + right * (side * 0.75f * length) + (upper ? screenUp : -screenUp) * (CardPinchRise * 0.93f * length);
+                if (lying && rough.y < lowest - 0.004f) cost += 10f;
+                if (cam.WorldToViewportPoint(rough).z <= 0.01f) cost += 10f;
+                // The hand itself, where PinchPoint would put it for this corner and posed as Pose's pinch case poses it.
+                var target = HoldPoint(_cardCorners, centre, side, upper, right, screenUp);
+                var lift = upper ? screenUp : -screenUp;
+                var rot = Broadside(target, viewer, -right * side - lift * CardPinchRise, true, 0.25f);
+                var hand = side < 0f ? _left : _right;
+                var pieces = side < 0f ? _leftPieces : _rightPieces;
+                float ownWords = 0f, others = 0f, outside = 0f, area = 0f;
+                for (var pose = 0; pose < 2 && pieces != null; pose++)
                 {
-                    var edge = cam.WorldToViewportPoint(hand + cam.transform.right * (0.5f * length));
-                    var r = Mathf.Abs(edge.x - c.x);
-                    var mine = Rect.MinMaxRect(c.x - r, c.y - r, c.x + r, c.y + r);
-                    cost += 20f * Covered(cam, mine, card);
+                    hand.Pose(pose == 0 ? CardReachCurl : 1f, 0f, 0.35f, 0.25f);
+                    Place(hand.Root, target + up * 0.003f, rot, hand.PinchTip, _scale, viewer);
+                    for (var j = 0; j < pieces.Length; j++)
+                    {
+                        if (pieces[j].piece == null) continue;
+                        if (!PieceBox(cam, pieces[j].piece, pieces[j].box, out var box)) { outside += 1f; area += 1f; continue; }
+                        var a = box.width * box.height;
+                        area += a;
+                        if (hasWords) ownWords = Mathf.Max(ownWords, SharedArea(words, box) / (words.width * words.height));
+                        others += Covered(cam, box, card);
+                        outside += a - SharedArea(new Rect(0f, 0f, 1f, 1f), box);
+                    }
                 }
+                // Any of the card's own words under a piece (past a sliver) outweighs every preference; then what else reads,
+                // and the frame's edge, by the share of the hand over them.
+                cost += 10f * Mathf.Max(0f, ownWords - 0.01f);
+                if (area > 1e-8f) cost += 2f * Mathf.Min(1f, others / area) + 2f * Mathf.Min(1f, outside / area);
                 if (cost < bestCost) { bestCost = cost; bestSide = side; _cornerUp = upper; }
             }
             return bestSide;
+        }
+
+        /// <summary>
+        /// The corner of a card (its four <paramref name="corners"/> about <paramref name="centre"/>) a hand coming in from
+        /// <paramref name="side"/> takes, the upper or lower one as the viewer sees it: the one furthest out on that side and
+        /// toward that edge, a hair in from it, so the fingers close on the card, not on the air beside it.
+        /// </summary>
+        private static Vector3 HoldPoint(Vector3[] corners, Vector3 centre, float side, bool upper, Vector3 right, Vector3 screenUp)
+        {
+            var corner = centre;
+            var most = float.MinValue;
+            var vertical = upper ? 1f : -1f;
+            for (var i = 0; i < 4; i++)
+            {
+                var d = corners[i] - centre;
+                var score = Vector3.Dot(d, right) * side + Vector3.Dot(d, screenUp) * vertical;
+                if (score > most) { most = score; corner = corners[i]; }
+            }
+            return Vector3.MoveTowards(corner, centre, 0.003f);
+        }
+
+        /// <summary>A hand piece's own box (its mesh's bounds, turned with it) on screen, in viewport units; false if any of it is behind the eye.</summary>
+        private static bool PieceBox(Camera cam, Transform piece, Bounds local, out Rect rect)
+        {
+            rect = default;
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            var c = local.center;
+            var e = local.extents;
+            for (var k = 0; k < 8; k++)
+            {
+                var w = piece.TransformPoint(c + new Vector3((k & 1) == 0 ? -e.x : e.x, (k & 2) == 0 ? -e.y : e.y, (k & 4) == 0 ? -e.z : e.z));
+                var v = cam.WorldToViewportPoint(w);
+                if (v.z <= cam.nearClipPlane) return false;
+                x0 = Mathf.Min(x0, v.x); x1 = Mathf.Max(x1, v.x);
+                y0 = Mathf.Min(y0, v.y); y1 = Mathf.Max(y1, v.y);
+            }
+            rect = Rect.MinMaxRect(x0, y0, x1, y1);
+            return true;
+        }
+
+        /// <summary>The screen box (viewport units) round four world points; false if any is behind the eye.</summary>
+        private static bool ViewportBox(Camera cam, Vector3[] corners, out Rect rect)
+        {
+            rect = default;
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            for (var i = 0; i < 4; i++)
+            {
+                var v = cam.WorldToViewportPoint(corners[i]);
+                if (v.z <= 0.01f) return false;
+                x0 = Mathf.Min(x0, v.x); x1 = Mathf.Max(x1, v.x);
+                y0 = Mathf.Min(y0, v.y); y1 = Mathf.Max(y1, v.y);
+            }
+            rect = Rect.MinMaxRect(x0, y0, x1, y1);
+            return true;
+        }
+
+        /// <summary>The area two screen rectangles share (0 when apart).</summary>
+        private static float SharedArea(Rect a, Rect b)
+        {
+            var dx = Mathf.Min(a.xMax, b.xMax) - Mathf.Max(a.xMin, b.xMin);
+            var dy = Mathf.Min(a.yMax, b.yMax) - Mathf.Max(a.yMin, b.yMin);
+            return dx > 0f && dy > 0f ? dx * dy : 0f;
         }
 
         /// <summary>The viewport area of <paramref name="rect"/> over other cards' faces and speech slips, as the camera sees them.</summary>
@@ -868,9 +973,13 @@ namespace Worldsmith.Book
                     if (palmR > 0f && PushOff(cam, palm, palmR, ref push)) moved = true;
                     continue;
                 }
-                // With no card picked, the one at the spot is the one acted on; once one is picked, its neighbours are words to keep off.
+                // With no card picked, the one at the spot is the one acted on.
                 var half = Mathf.Max(card.FaceSize.x, card.FaceSize.y) * 0.5f + 0.01f;
                 if (_pinchCard == null && (card.transform.position - _at).sqrMagnitude < half * half) continue;
+                // Once one is pinched, its corner was chosen with the hand's own pieces kept off its neighbours (CardCorner),
+                // so they push it no further: the hand's wide circle reached across the narrow gap of a whisper fan, and the
+                // push off the next card drove the hand sideways over the pinched card's own words (round 15's film, 0:33).
+                if (_pinchCard != null) continue;
                 if (PushOff(cam, p, rv, ref push)) moved = true;
             }
             // The words printed on the book: the hand lifts or steps off them (any way: they lie flat under it).
@@ -982,18 +1091,7 @@ namespace Worldsmith.Book
             if (_pinchCard == null) return _at;
             _pinchCard.FaceCorners(_corners);
             var centre = (_corners[0] + _corners[1] + _corners[2] + _corners[3]) * 0.25f;
-            var corner = _at;
-            var most = float.MinValue;
-            var vertical = _cornerUp ? 1f : -1f;
-            for (var i = 0; i < 4; i++)
-            {
-                var d = _corners[i] - centre;
-                // The corner furthest out on the hand's side and toward the chosen edge, as the viewer sees it.
-                var score = Vector3.Dot(d, right) * _pinchSide + Vector3.Dot(d, screenUp) * vertical;
-                if (score > most) { most = score; corner = _corners[i]; }
-            }
-            // A hair in from the corner, so the fingers close on the card, not on the air beside it.
-            return Vector3.MoveTowards(corner, centre, 0.003f);
+            return HoldPoint(_corners, centre, _pinchSide, _cornerUp, right, screenUp);
         }
 
         /// <summary>

@@ -128,6 +128,23 @@ namespace Worldsmith.Book
             corners[3] = t.TransformPoint(new Vector3(-0.5f, 0.5f, 0f));
         }
 
+        /// <summary>
+        /// The four world corners of the card's words as they are laid out (the label's text bounds, not its box), so the
+        /// ghost hand can keep off them. False while the card shows no words.
+        /// </summary>
+        public bool WordCorners(Vector3[] corners)
+        {
+            if (_label == null || !_label.isActiveAndEnabled) return false;
+            var b = _label.textBounds;
+            if (!(b.size.x > 1e-6f) || !(b.size.y > 1e-6f)) return false;
+            var t = _label.transform;
+            corners[0] = t.TransformPoint(new Vector3(b.min.x, b.min.y, 0f));
+            corners[1] = t.TransformPoint(new Vector3(b.max.x, b.min.y, 0f));
+            corners[2] = t.TransformPoint(new Vector3(b.max.x, b.max.y, 0f));
+            corners[3] = t.TransformPoint(new Vector3(b.min.x, b.max.y, 0f));
+            return true;
+        }
+
         /// <param name="localRotation">A fixed pose relative to the parent; null turns the card to the player every frame.</param>
         public static CardView Create(Transform parent, string text, Vector3 localPosition, float delay, Material material = null,
                                       Quaternion? localRotation = null) =>

@@ -616,8 +616,30 @@ namespace Worldsmith.Tests
             {
                 var aim = sayAim();
                 var yaw = sayYaw - 5f + 10f * t;
-                OrbitAt(aim, yaw, RainbowCloseDistance, RainbowCloseHeight);
-                RainbowPull(speaker, arc, snap: closeFrame++ == 0);
+                if (closeFrame == 0 && speaker != null && speaker.Speaking)
+                {
+                    // On the cut the slip still hangs where the wide put it for the wide's view; it would pick its spot for
+                    // this view only in the frame's own update, after the draw-back was measured, so round 15's close opened
+                    // with the slip cut by the top of the frame and drew back for it over the next frames. Now the slip is
+                    // placed for the close first, the draw-back measured, and both again from where that puts the camera,
+                    // until the draw-back holds, so the close opens already framed round the whole slip and the arc.
+                    for (var pass = 0; pass < 4; pass++)
+                    {
+                        var before = _rainbowPull;
+                        var from = 1f + _rainbowPull / RainbowCloseDistance;
+                        OrbitAt(aim, yaw, RainbowCloseDistance * from, RainbowCloseHeight * from);
+                        speaker.PlaceSlipNow();
+                        OrbitAt(aim, yaw, RainbowCloseDistance, RainbowCloseHeight);
+                        RainbowPull(speaker, arc, snap: true);
+                        if (pass > 0 && _rainbowPull - before < 0.002f) break;
+                    }
+                    closeFrame++;
+                }
+                else
+                {
+                    OrbitAt(aim, yaw, RainbowCloseDistance, RainbowCloseHeight);
+                    RainbowPull(speaker, arc, snap: closeFrame++ == 0);
+                }
                 // Back along the line from the aim, as PullNeeded measures it.
                 var back = 1f + _rainbowPull / RainbowCloseDistance;
                 OrbitAt(aim, yaw, RainbowCloseDistance * back, RainbowCloseHeight * back);
