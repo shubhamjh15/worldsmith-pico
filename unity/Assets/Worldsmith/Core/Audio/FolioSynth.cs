@@ -106,8 +106,12 @@ namespace Worldsmith.Core.Audio
             return s;
         }
 
-        /// <summary>The tick's top, Hz: above it the tick is rolled off at 24 dB an octave, so a card press is wood, not a snap.</summary>
-        public const float TickTop = 6000f;
+        /// <summary>
+        /// The tick's top, Hz: above it the tick is rolled off at 24 dB an octave, so a card press is wood, not a snap. 5 kHz:
+        /// round 9's film still had the seed card's press at -8.6 dBFS above 4 kHz with a 6 kHz top; this takes about 4 dB
+        /// more off at 6 kHz and leaves the two resonances (under 3.2 kHz) all but untouched.
+        /// </summary>
+        public const float TickTop = 5000f;
 
         /// <summary>
         /// A soft wooden tick, 70 ms: two quickly damped resonances and a soft breath of noise at the start (a raised-cosine

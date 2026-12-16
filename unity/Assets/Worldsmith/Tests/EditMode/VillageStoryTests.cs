@@ -488,6 +488,100 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheGiantsRainbowIsAskedAboutByDayAndAnsweredThatNight()
+        {
+            // Round 9's film: rain, sun and a rainbow, and then the village never wondered about it on screen, because
+            // the question was only ever a chance line on a Talk turn. Now a rainbow always raises it: once the village
+            // has called the rainbow out, the dreamiest villager free to talk asks what it means, by day, and the one
+            // asked answers after dark, naming the giant's rainbow; it is asked once, not again every turn.
+            foreach (var tenetLater in new[] { true, false })
+                for (var seed = 1; seed <= 12; seed++)
+                {
+                    var sim = new VillageSimulation(World());
+                    var faith = new Faith();
+                    sim.Faith = faith;
+                    var brain = new OfflineVillageBrain(seed);
+                    var log = new List<TickResponse>();
+                    var hours = new List<float>();
+                    void Turn()
+                    {
+                        hours.Add(sim.Hour);
+                        Tick(sim, brain, log);
+                    }
+                    sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over Pumpkin Farm");
+                    faith.Record(IntentKind.Rain, sim.Day);
+                    Turn();
+                    sim.RecordPlayerAction("The clouds parted over Pumpkin Farm and warm light poured down from a giant hand");
+                    Assert.AreEqual("farm", sim.RainbowPlace?.id);
+                    var tenet = faith.Record(IntentKind.Sun, sim.Day);
+                    if (!tenetLater) sim.RecordVillageEvent(tenet);
+                    var day = sim.Day;
+                    Turn(); // the rainbow is called out
+                    if (tenetLater) sim.RecordVillageEvent(tenet);
+                    while (sim.Day == day && log.Count < 12) Turn(); // the rest of that day and its evening
+
+                    var asks = new List<(int turn, VillagerIntent intent, string of)>();
+                    for (var t = 0; t < log.Count; t++)
+                        foreach (var i in log[t].intents)
+                            foreach (var v in sim.World.villagers)
+                                if (i.say == OfflineVillageBrain.AskWhatItMeans(v.name)) asks.Add((t, i, v.id));
+                    var all = string.Join(" | ", log.SelectMany(r => r.intents).Where(i => i.say != null).Select(i => i.say));
+                    Assert.AreEqual(1, asks.Count, $"seed {seed}: the question is asked once: {all}");
+                    var (askTurn, ask, asked) = asks[0];
+                    Assert.AreEqual("c", ask.villagerId, $"seed {seed}: Cy, the dreamy one, wonders aloud");
+                    Assert.AreEqual(VillageVocabulary.Talk, ask.action);
+                    Assert.AreEqual(asked, ask.target, "they turn to the one they ask");
+                    Assert.IsFalse(OfflineVillageBrain.Dark(hours[askTurn]), $"seed {seed}: asked by day, not at {hours[askTurn]:F1}");
+
+                    var answerTurn = -1;
+                    VillagerIntent answer = null;
+                    for (var t = askTurn + 1; t < log.Count && answer == null; t++)
+                    {
+                        answer = log[t].intents.Find(i => i.villagerId == asked && i.target == ask.villagerId && i.action == VillageVocabulary.Talk && i.say != null);
+                        answerTurn = t;
+                    }
+                    Assert.IsNotNull(answer, $"seed {seed}: the question is answered that night: {all}");
+                    Assert.IsTrue(OfflineVillageBrain.Dark(hours[answerTurn]), $"seed {seed}: answered after dark, not at {hours[answerTurn]:F1}");
+                    StringAssert.Contains("giant", answer.say);
+                    StringAssert.Contains("rainbow", answer.say);
+                    Assert.LessOrEqual(answer.say.Length, OfflineVillageBrain.MaxSay);
+                    Assert.IsNull(sim.Find(asked).MeaningAskedBy, "answered, so no longer waiting");
+                }
+        }
+
+        [Test]
+        public void ARainbowQuestionStillWaitsForTheVillagerAskedIfTheNightNeverComes()
+        {
+            // A question about the rainbow waits for dark, but never longer than a question may wait: then it is answered.
+            var sim = new VillageSimulation(World());
+            var brain = new OfflineVillageBrain(5);
+            sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over Pumpkin Farm");
+            Tick(sim, brain);
+            sim.RecordPlayerAction("The clouds parted over Pumpkin Farm and warm light poured down from a giant hand");
+            Tick(sim, brain);
+            Assert.IsFalse(OfflineVillageBrain.Dark(sim.Hour), "still day");
+            var asked = sim.Find("b");
+            var ask = new TickResponse();
+            ask.intents.Add(new VillagerIntent { villagerId = "c", action = VillageVocabulary.Talk, target = "b", mood = "curious", say = OfflineVillageBrain.AskWhatItMeans("Bo") });
+            sim.ApplyTick(ask);
+            Assert.AreEqual("c", asked.MeaningAskedBy);
+            Assert.AreEqual(sim.Turn - 1, sim.LastMeaningQuestionTurn);
+            VillagerIntent answer = null;
+            var waited = 0;
+            for (; waited < OfflineVillageBrain.MeaningWaitTurns && answer == null; waited++)
+            {
+                var r = brain.Decide(sim);
+                Assert.IsNull(r.intents.Find(i => i.say != null && i.say.StartsWith("What do you think it means")), "asked once only");
+                var bo = Of(r, "b");
+                if (bo.target == "c" && bo.say != null) answer = bo;
+                sim.ApplyTick(r); // the clock stands still: the night never comes
+            }
+            Assert.IsNotNull(answer, "answered by day once the wait ran out");
+            Assert.AreEqual(OfflineVillageBrain.MeaningWaitTurns, waited, "held by day until then");
+            StringAssert.Contains("rainbow", answer.say);
+        }
+
+        [Test]
         public void TheRainLineAndTheRainbowLineNeverOpenAlike()
         {
             // The film's beat: rain over a place, then the open palm and a rainbow. The two calls follow each other on

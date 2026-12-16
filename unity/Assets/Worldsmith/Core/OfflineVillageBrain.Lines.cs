@@ -743,6 +743,22 @@ namespace Worldsmith.Core
                 .Add($"I'll tell the children: a rainbow over {p}, and the shrine went up under it.");
         }
 
+        /// <summary>
+        /// Thoughts as a villager turns to <paramref name="f"/> to ask what the giant's rainbow meant (AskAfterWonder):
+        /// the rainbow is the reason, in a few tempers of wondering.
+        /// </summary>
+        private static Pool WonderAskLines(Who w, string f, StructurePlan place)
+        {
+            var p = P(place, "the village");
+            return new Pool("wonder.ask")
+                .Add($"Rain, then sun, then a rainbow over {p}. The giant meant something by it. I have to ask {f}.")
+                .Add($"I can't stop looking where the rainbow stood over {p}. {f} will know what it means.")
+                .Add($"A rainbow, from the giant's own hands. {f} always has a theory. I want to hear it.")
+                .Add($"Nobody has said what the rainbow was for. I'll ask {f} before the day is out.")
+                .Add($"The giant made a rainbow over {p}. Was it a gift, or a sign? Asking {f}.")
+                .Add("The rainbow is still in my eyes. Someone has to say what it meant.");
+        }
+
         // ---------- Remembering ----------
 
         /// <summary>Lines that look back on what this villager remembers best: answers, gifts, sights, goals, the giant.</summary>

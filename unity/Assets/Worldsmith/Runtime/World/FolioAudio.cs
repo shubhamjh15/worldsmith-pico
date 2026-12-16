@@ -279,8 +279,15 @@ namespace Worldsmith.World
         /// <summary>A villager noticed the giant: a small, high, soft chime from where they stand.</summary>
         public void Notice(Vector3 at) => PlayAt(PaperSound.Chime, at, 0.28f, Random.Range(1.85f, 2f));
 
-        /// <summary>A long look became a stare the village will remember: the chime, a little lower and fuller.</summary>
-        public void Stare(Vector3 at) => PlayAt(PaperSound.Chime, at, 0.4f, 1.5f);
+        /// <summary>
+        /// A long look became a stare the village will remember: the chime, a little lower and fuller. At gain 0.2: round 9's
+        /// film had it at 0.4, and in the close shot on the stared-at villager it was the loudest moment of the whole film,
+        /// 12 dB over the median, louder than the island rising.
+        /// </summary>
+        public void Stare(Vector3 at) => PlayAt(PaperSound.Chime, at, StareGain, 1.5f);
+
+        /// <summary>The stare chime's gain, under the notice chime's 0.28: a stare is filmed close, so it needs less.</summary>
+        public const float StareGain = 0.2f;
 
         /// <summary>A breathy whisper, for a pinch on a villager as the whisper cards open.</summary>
         public void Whisper(Vector3 at) => PlayClip(_whisper, at, 0.55f, Random.Range(0.95f, 1.08f));
