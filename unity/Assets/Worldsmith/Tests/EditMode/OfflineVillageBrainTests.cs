@@ -140,7 +140,7 @@ namespace Worldsmith.Tests
             var answer = r.intents.Find(i => i.villagerId == "b");
             Assert.AreEqual(VillageVocabulary.Talk, answer.action, "answered, though it is dark");
             Assert.AreEqual("a", answer.target);
-            StringAssert.Contains("giant", answer.say);
+            StringAssert.Contains("Why else send rain", answer.say);
             sim.ApplyTick(r);
             Assert.IsNull(bo.MeaningAskedBy, "answered, so no longer waiting");
         }
@@ -163,7 +163,7 @@ namespace Worldsmith.Tests
             var r = new OfflineVillageBrain().Decide(sim);
             var answer = r.intents.Find(i => i.villagerId == "b");
             Assert.AreEqual("a", answer.target, "the question left with Bo is answered, though Ada said something since");
-            StringAssert.Contains("giant", answer.say);
+            StringAssert.Contains("Why else send rain", answer.say);
         }
 
         [Test]
@@ -205,13 +205,13 @@ namespace Worldsmith.Tests
             Assert.AreEqual(VillageVocabulary.Talk, bo.action);
             Assert.AreEqual("a", bo.target, "Bo turns to Ada, who asked");
             Assert.IsNotNull(bo.say);
-            StringAssert.Contains("giant", bo.say);
+            StringAssert.Contains("Why else", bo.say);
             StringAssert.Contains("rain", bo.say);
             foreach (Temper t in System.Enum.GetValues(typeof(Temper)))
                 for (var pick = 0; pick < 2; pick++)
                 {
                     var line = OfflineVillageBrain.Meaning(sim, t, pick);
-                    StringAssert.Contains("giant", line);
+                    StringAssert.Contains("Why else", line);
                     Assert.LessOrEqual(line.Length, OfflineVillageBrain.MaxSay, line);
                 }
             // A rarer deed in the same turn is the one named.

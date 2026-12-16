@@ -499,8 +499,10 @@ namespace Worldsmith.Core
         }
 
         /// <summary>
-        /// What a villager answers when asked "What do you think it means?": a line, in their temper, that names the
-        /// giant's deed it is about (NewestDeed), at most MaxSay long; null when there is no deed to name.
+        /// What a villager answers when asked "What do you think it means?": the thought first, in their temper, then a
+        /// short question that names the giant's deed it is about (NewestDeed): "It cares, I think. Why else a rainbow?".
+        /// At most MaxSay long; null when there is no deed to name. Round 10's judges read the old answer, which opened
+        /// by retelling the deed ("The giant's rain and sun made a rainbow."), as the one literal sentence of the night.
         /// </summary>
         public static string Meaning(VillageSimulation sim, Temper temper, int pick)
         {
@@ -517,19 +519,20 @@ namespace Worldsmith.Core
                 default: thought = second ? "It's watching us." : "It listens."; break;
             }
             // With the place when it fits; without it when a long name would make the line too long.
-            var line = $"{DeedWords(deed, where != null ? VillageText.Place(where, null) : null)} {thought}";
-            return line.Length <= MaxSay ? line : $"{DeedWords(deed, null)} {thought}";
+            var line = $"{thought} {WhyElse(deed, where != null ? VillageText.Place(where, null) : null)}";
+            return line.Length <= MaxSay ? line : $"{thought} {WhyElse(deed, null)}";
         }
 
-        private static string DeedWords(string deed, string p)
+        /// <summary>The deed as the answer's closing question. A rainbow needs no place: there is only ever the one.</summary>
+        private static string WhyElse(string deed, string p)
         {
             switch (deed)
             {
-                case "rainbow": return p != null ? $"The giant's sun made a rainbow over {p}." : "The giant's rain and sun made a rainbow.";
-                case "drought": return "The giant's rain broke the drought.";
-                case "gift": return p != null ? $"The giant left a gift by {p}." : "The giant left us a gift.";
-                case "sun": return p != null ? $"The giant's palm parted the clouds over {p}." : "The giant's palm parted the clouds.";
-                default: return p != null ? $"The giant brought rain to {p}." : "The giant's hand brought us rain.";
+                case "rainbow": return "Why else a rainbow?";
+                case "drought": return "Why else end the drought?";
+                case "gift": return p != null ? $"Why else leave a gift by {p}?" : "Why else leave us a gift?";
+                case "sun": return p != null ? $"Why else part the clouds over {p}?" : "Why else part the clouds?";
+                default: return p != null ? $"Why else send rain to {p}?" : "Why else send us rain?";
             }
         }
 
