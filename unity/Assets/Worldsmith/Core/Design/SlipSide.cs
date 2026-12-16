@@ -52,6 +52,17 @@ namespace Worldsmith.Core.Design
         public const float PullFrom = 0.1f;
         /// <summary>The grid over a slip's rectangle that sight lines are tested along: this many points each way.</summary>
         public const int GridSteps = 3;
+        /// <summary>
+        /// The view's own sight grid runs this many points across a slip (GridSteps up it). Round 17's film hung a slip on
+        /// the volcano's side, and the narrow grey top stood between the 3 by 3 grid's columns (a sixth and a half of the
+        /// way across) on a fifth of the words; seven columns leave no gap a peak or a spire fits through.
+        /// </summary>
+        public const int GridAcross = 7;
+        /// <summary>
+        /// The least a spot costs as hidden once any sight line to it is blocked: more than Hysteresis and either side's
+        /// or hang's cost together, so a slip never stays where the world stands in front of part of its words.
+        /// </summary>
+        public const float HiddenLeast = 0.25f;
 
         // The arc's half ring is sampled this finely (angles round it, rings across it) to measure what a slip covers.
         private const int ArcAngles = 48, ArcRings = 4;
@@ -250,6 +261,9 @@ namespace Worldsmith.Core.Design
         /// </summary>
         public static float GridAt(int i) => (Math.Max(0, Math.Min(GridSteps - 1, i)) + 0.5f) / GridSteps;
 
+        /// <summary>The <paramref name="i"/>th of <paramref name="steps"/> sight lines across a slip, as GridAt for any count.</summary>
+        public static float GridAt(int i, int steps) => steps > 0 ? (Math.Max(0, Math.Min(steps - 1, i)) + 0.5f) / steps : 0.5f;
+
         /// <summary>A point of the grid over <paramref name="box"/>: <paramref name="i"/> across, <paramref name="j"/> up.</summary>
         public static void GridPoint(Box box, int i, int j, out float x, out float y)
         {
@@ -257,8 +271,20 @@ namespace Worldsmith.Core.Design
             y = box.Y0 + (box.Y1 - box.Y0) * GridAt(j);
         }
 
+        /// <summary>A point of a grid of <paramref name="across"/> by <paramref name="up"/> over <paramref name="box"/>.</summary>
+        public static void GridPoint(Box box, int i, int j, int across, int up, out float x, out float y)
+        {
+            x = box.X0 + (box.X1 - box.X0) * GridAt(i, across);
+            y = box.Y0 + (box.Y1 - box.Y0) * GridAt(j, up);
+        }
+
         /// <summary>The share of sight lines that something stood in front of: <paramref name="blocked"/> of <paramref name="tried"/>, 0 to 1.</summary>
         public static float Hidden(int blocked, int tried) => tried > 0 ? Math.Max(0f, Math.Min(1f, blocked / (float)tried)) : 0f;
+
+        /// <summary>
+        /// What a spot's hidden share counts for in Place: none when no sight line is blocked, else at least HiddenLeast.
+        /// </summary>
+        public static float HiddenWeight(int blocked, int tried) => blocked > 0 && tried > 0 ? Math.Max(HiddenLeast, Hidden(blocked, tried)) : 0f;
 
         /// <summary>
         /// The share of a slip at <paramref name="box"/> (in the view), <paramref name="depth"/> from the eye, that the

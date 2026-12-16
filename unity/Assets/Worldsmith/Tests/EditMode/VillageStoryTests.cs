@@ -542,7 +542,7 @@ namespace Worldsmith.Tests
                     }
                     Assert.IsNotNull(answer, $"seed {seed}: the question is answered that night: {all}");
                     Assert.IsTrue(OfflineVillageBrain.Dark(hours[answerTurn]), $"seed {seed}: answered after dark, not at {hours[answerTurn]:F1}");
-                    StringAssert.Contains("giant", answer.say);
+                    StringAssert.Contains("Why else", answer.say);
                     StringAssert.Contains("rainbow", answer.say);
                     Assert.LessOrEqual(answer.say.Length, OfflineVillageBrain.MaxSay);
                     Assert.IsNull(sim.Find(asked).MeaningAskedBy, "answered, so no longer waiting");
@@ -579,6 +579,26 @@ namespace Worldsmith.Tests
             Assert.IsNotNull(answer, "answered by day once the wait ran out");
             Assert.AreEqual(OfflineVillageBrain.MeaningWaitTurns, waited, "held by day until then");
             StringAssert.Contains("rainbow", answer.say);
+        }
+
+        [Test]
+        public void TheFaithAnswerOpensOnTheThoughtNotOnTheDeed()
+        {
+            // Round 10's judges: "The giant's rain and sun made a rainbow. It cares, I think." retold what the film had just
+            // shown. The thought comes first now, and the deed only as the question that backs it.
+            var sim = new VillageSimulation(World());
+            sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over Pumpkin Farm");
+            sim.RecordPlayerAction("The clouds parted over Pumpkin Farm and warm light poured down from a giant hand");
+            Assert.AreEqual("rainbow", OfflineVillageBrain.NewestDeed(sim, out _));
+            Assert.AreEqual("It cares, I think. Why else a rainbow?", OfflineVillageBrain.Meaning(sim, Temper.Gentle, 0));
+            foreach (Temper t in Enum.GetValues(typeof(Temper)))
+                for (var pick = 0; pick < 2; pick++)
+                {
+                    var line = OfflineVillageBrain.Meaning(sim, t, pick);
+                    StringAssert.EndsWith("Why else a rainbow?", line);
+                    StringAssert.DoesNotStartWith("The giant", line);
+                    Assert.LessOrEqual(line.Length, OfflineVillageBrain.MaxSay, line);
+                }
         }
 
         [Test]

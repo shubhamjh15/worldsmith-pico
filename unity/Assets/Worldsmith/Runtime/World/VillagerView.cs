@@ -442,16 +442,18 @@ namespace Worldsmith.World
                     if (!rect.Valid) continue;
                     var blocked = 0;
                     var nearest = 1f;
-                    for (var gi = 0; gi < SlipSide.GridSteps; gi++)
+                    // Round 19: seven sight lines across (SlipSide.GridAcross), not three, and any of them blocked counts
+                    // for at least SlipSide.HiddenLeast, so the slip moves (or is drawn in) off a narrow peak in its words.
+                    for (var gi = 0; gi < SlipSide.GridAcross; gi++)
                         for (var gj = 0; gj < SlipSide.GridSteps; gj++)
                         {
-                            SlipSide.GridPoint(rect, gi, gj, out var x, out var y);
+                            SlipSide.GridPoint(rect, gi, gj, SlipSide.GridAcross, SlipSide.GridSteps, out var x, out var y);
                             var p = eye + forward * near + right * (near * Mathf.Tan(x)) + viewUp * (near * Mathf.Tan(y));
                             var hit = SightBlocked(eye, p);
                             if (hit < 1f) { blocked++; nearest = Mathf.Min(nearest, hit); }
                         }
                     var at = SpotIndex(spot);
-                    Hidden[at] = SlipSide.Hidden(blocked, SlipSide.GridSteps * SlipSide.GridSteps);
+                    Hidden[at] = SlipSide.HiddenWeight(blocked, SlipSide.GridAcross * SlipSide.GridSteps);
                     Nearest[at] = nearest;
                 }
         }
@@ -659,30 +661,67 @@ namespace Worldsmith.World
             _speaker = this;
 
             ShowCaption(true);
-            _caption.text = words.Trim();
-            _caption.ForceMeshUpdate();
-            // Fit the slip to the words as laid out (after auto-size): the glyphs' bounds, never less than the
-            // rendered lines' height, plus a paper margin all round, just behind the text.
-            var b = _caption.textBounds;
-            var height = Mathf.Max(b.size.y, _caption.renderedHeight);
-            var width = Mathf.Max(b.size.x, Mathf.Min(_caption.renderedWidth, CaptionWidth));
-            _slipSize = new Vector3(Mathf.Max(0.02f, width + SlipPadX * 2f), Mathf.Max(0.014f, height + SlipPadY * 2f), 0.0008f);
-            if (_slip != null) _slip.localPosition = new Vector3(b.center.x, b.center.y, 0.0015f);
-            _slipBottom = b.center.y - _slipSize.y * 0.5f;
-            _slipCentreX = b.center.x;
-            _slipClear = RoofsAround();
-            // The slip hangs away from the middle of the island, above the head, unless that covers the rainbow or a
-            // landmark the line names (SpotFor); it checks again while it shows.
             var cam = SlipView;
-            _spot = SpotFor(cam, null);
-            _pull = _pullTarget;
+            LayOutSlip(words, cam, false);
             _pullSnap = false;
             _spotCheckAt = Time.time + SpotEvery;
             _slipRollSet = -1f;
             _alphaSet = -1f;
             _speechUntil = Time.time + SpeechSeconds;
             _speechStarted = Time.time;
+        }
+
+        /// <summary>
+        /// Sets the words on the caption, fits the slip to them, picks its spot for <paramref name="cam"/> and hangs it
+        /// there (Speak's layout, without showing anything). <paramref name="hidden"/>: the caption is not on show, so
+        /// its words are laid out regardless (TextMeshPro skips an inactive object otherwise).
+        /// </summary>
+        private void LayOutSlip(string words, Camera cam, bool hidden)
+        {
+            _caption.text = words.Trim();
+            _caption.ForceMeshUpdate(hidden);
+            // Fit the slip to the words as laid out (after auto-size): the glyphs' bounds, never less than the
+            // rendered lines' height, plus a paper margin all round, just behind the text.
+            var b = _caption.textBounds;
+            var height = Mathf.Max(b.size.y, _caption.renderedHeight);
+            var width = Mathf.Max(b.size.x, Mathf.Min(_caption.renderedWidth, CaptionWidth));
+            _slipSize = new Vector3(Mathf.Max(0.02f, width + SlipPadX * 2f), Mathf.Max(0.014f, height + SlipPadY * 2f), 0.0008f);
+            if (_slip != null)
+            {
+                _slip.localPosition = new Vector3(b.center.x, b.center.y, 0.0015f);
+                // The paper at its full size, as it opens (a slip that closed last was left rolled up), so its corners
+                // read true on the very frame it is said, before the next Update sets its roll.
+                _slip.localScale = _slipSize;
+                _slipRollSet = -1f;
+            }
+            _slipBottom = b.center.y - _slipSize.y * 0.5f;
+            _slipCentreX = b.center.x;
+            _slipClear = RoofsAround();
+            // The slip hangs away from the middle of the island, above the head, unless that covers the rainbow or a
+            // landmark the line names (SpotFor); it checks again while it shows.
+            _spot = SpotFor(cam, null);
+            _pull = _pullTarget;
             if (cam != null) PlaceSpeech(cam);
+        }
+
+        /// <summary>
+        /// For a recording that frames a shot round a line before it is said: the four corners (as TrySlipCorners) of the
+        /// slip these words would hang on if this villager said them now, read in SlipView, with nothing shown. Only while
+        /// they say nothing (false otherwise): the next Speak lays the slip out afresh. Round 17's film held the gaze hero's
+        /// line by the corners it first had in the close frame, drew back for those, and said it from the drawn-back frame,
+        /// where the volcano stood on that side: the slip went up on the other side, cut by the frame's edge.
+        /// </summary>
+        public bool TryPreviewSlip(string words, Vector3[] corners)
+        {
+            var cam = SlipView;
+            if (Speaking || _caption == null || _slip == null || cam == null || string.IsNullOrWhiteSpace(words)) return false;
+            if (corners == null || corners.Length < 4) return false;
+            LayOutSlip(words, cam, true);
+            corners[0] = _slip.TransformPoint(new Vector3(-0.5f, -0.5f, 0f));
+            corners[1] = _slip.TransformPoint(new Vector3(0.5f, -0.5f, 0f));
+            corners[2] = _slip.TransformPoint(new Vector3(0.5f, 0.5f, 0f));
+            corners[3] = _slip.TransformPoint(new Vector3(-0.5f, 0.5f, 0f));
+            return true;
         }
 
         /// <summary>A small hop and turn toward the player, used once when the world finishes rising.</summary>
