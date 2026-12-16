@@ -340,7 +340,14 @@ namespace Worldsmith.Tests
                 var gazeFrames = Mathf.RoundToInt(6.5f * Fps) + gazeMore;
                 var lineNote = $"{hero.name}'s line up for {heroSpoke / (float)Fps:F1} s, shown whole for {heroSlipShown / (float)Fps:F1} s" +
                                $"{(gazeMore > 0 ? $" (the shot ran {gazeMore / (float)Fps:F1} s on for it)" : "")}, the camera drawn back at most {_gazePullMost:F2} m";
-                if (heroSpoke == 0) Debug.LogWarning($"[DemoCapture] Gaze: {hero.name} never spoke in the gaze shot; the line could not be shown.");
+                if (heroSpoke == 0)
+                {
+                    // Round 18: a gaze with no line at all only warned, while a line shown too briefly failed. The offline brain
+                    // always answers the stare, so with it silence fails the film too; the live relay words its own turns, so
+                    // with it the miss still only warns (as the faith question's does).
+                    Debug.LogWarning($"[DemoCapture] Gaze: {hero.name} never spoke in the gaze shot; the line could not be shown.");
+                    if (!_liveBrain) _subjectFailures.Add($"gaze: {hero.name} never spoke in the gaze shot");
+                }
                 else if (heroSlipShown < lineFrames)
                 {
                     Debug.LogWarning($"[DemoCapture] Gaze: {lineNote}, under {GazeLineSeconds:F1} s.");
@@ -398,8 +405,12 @@ namespace Worldsmith.Tests
                     Debug.LogWarning($"[DemoCapture] Whisper: the pinch on {hero.name} opened {listener.name}'s cards; pinching {hero.name} again.");
                     Tap(hero.transform);
                     listener = WhisperListener();
-                    if (listener != hero)
-                        Debug.LogWarning($"[DemoCapture] Whisper: the cards are still {(listener != null ? listener.name + "'s" : "nobody's")}, not {hero.name}'s.");
+                    if (listener != null && listener != hero)
+                    {
+                        // A neighbour answering a whisper the hand gave the hero reads as a mistake on screen: it fails the film.
+                        Debug.LogWarning($"[DemoCapture] Whisper: the cards are still {listener.name}'s, not {hero.name}'s.");
+                        _subjectFailures.Add($"whisper: the pinch on {hero.name} opened {listener.name}'s cards");
+                    }
                 }
                 // The cards float between the reader and the villager, so once they show the camera stays where
                 // the reader was (the fan faces them) and steps back along its line of sight, aimed between the
@@ -446,7 +457,13 @@ namespace Worldsmith.Tests
                     cardPressed = true;
                     Tap(card.transform);
                 }
-                if (card == null) Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
+                if (card == null)
+                {
+                    // Round 18: a film without its whisper only warned. The cards come from Core, not the brain, so none at all
+                    // fails the film.
+                    Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
+                    _subjectFailures.Add($"whisper: no cards appeared for {heroName}");
+                }
                 else Debug.Log($"[DemoCapture] Whisper: the ghost hand pinched \"{card.Text}\"{(pressedAt >= 0 ? $" at {pressedAt / (float)Fps:F2} s into the whisper shot" : " (no hand: picked at the shot's end)")}.");
                 // Hold on the fan while it folds: the hand lets go and leaves, the picked card flies into the villager. The hand
                 // goes on the first fold frame (round 9 kept it to the fourth, and it jumped over the card as the card flew).
