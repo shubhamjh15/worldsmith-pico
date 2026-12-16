@@ -102,6 +102,9 @@ namespace Worldsmith.App
             gestures.Intent += OnIntent;
             gestures.HoverEntered += OnHoverEntered;
             gestures.SwipeReference = book.transform; // a page swipe is a sweep across the book, left to right or back
+            // The landmark's sight colliders stop the gaze's sight lines, not a pinch or a palm: those look through the
+            // mountain to the ground, a villager or a card, as they always have.
+            gestures.layers &= ~(1 << IslandBuilder.LandmarkLayer);
             if (gaze != null) gaze.Moment += OnGaze;
 
             _memory = new CoachingMemory(rememberCoaching);

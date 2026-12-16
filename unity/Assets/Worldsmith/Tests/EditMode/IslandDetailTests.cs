@@ -177,6 +177,25 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void AShrineClearsTheTreesRoundItAndInFrontOfIt()
+        {
+            // Round 12's film: the shrine stood in a grove, a hand among the pines. Trees round it and in the lane toward
+            // the viewer go when it rises; the rest of the grove stays.
+            const float cell = 0.03f;
+            Assert.IsTrue(Shrine.Clears(0.01f, 0.01f, cell), "right beside it");
+            Assert.IsTrue(Shrine.Clears(0f, -0.09f, cell), "in front, between it and the viewer");
+            Assert.IsTrue(Shrine.Clears(0.045f, 0.02f, cell, 0.005f), "its boughs reach into the ring");
+            Assert.IsFalse(Shrine.Clears(0f, 0.09f, cell), "behind it, it stays");
+            Assert.IsFalse(Shrine.Clears(0.09f, -0.03f, cell), "well to the side, it stays");
+            Assert.IsFalse(Shrine.Clears(0f, -0.2f, cell), "far in front, it stays");
+            Assert.IsFalse(Shrine.Clears(float.NaN, 0f, cell));
+            Assert.IsFalse(Shrine.Clears(0f, 0f, 0f));
+            // The ring villagers keep off is wider than the plinth by at least half a cell.
+            Assert.GreaterOrEqual(Shrine.KeepOffInCells - Shrine.RadiusInCells, 0.5f);
+            Assert.Greater(Shrine.TreesClearInCells, Shrine.KeepOffInCells);
+        }
+
+        [Test]
         public void AShrineStandsOnClearLandNearestWhereItHappened()
         {
             const float r = 0.008f, step = 0.01f;

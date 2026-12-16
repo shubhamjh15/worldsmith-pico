@@ -257,8 +257,12 @@ namespace Worldsmith.World
             shrine.localPosition = new Vector3(px, SurfaceY, pz);
             BuildShrine(shrine, radius, Shrine.PoseFor(tenet.Deed));
             _shrines.Add(shrine);
+            // It stands in a clearing: the trees round it and in front of it fold away as it rises (and villagers keep
+            // off its ring, Shrine.KeepOffInCells), so it reads as the village's shrine, not a hand among the pines.
+            var cleared = ClearTreesAround(px, pz);
             _footprintsDirty = true;
-            if (isActiveAndEnabled) StartCoroutine(PopShrine(shrine, _buildId));
+            if (isActiveAndEnabled) StartCoroutine(PopShrine(shrine, _buildId, cleared));
+            else foreach (var t in cleared) if (t != null) Destroy(t.gameObject);
             Debug.Log($"[Worldsmith] A shrine rises for the tenet \"{tenet.Text}\" at ({px:F3}, {pz:F3}) m on the island.");
         }
 
@@ -314,8 +318,10 @@ namespace Worldsmith.World
                     curl = new[] { 40f, 40f, 40f, 40f }; yaw = new[] { -3f, -1f, 1f, 3f }; thumbCurl = 30f; thumbYaw = -25f;
                     break;
                 case ShrinePose.PalmUp:
-                    turn = Quaternion.Euler(-10f, 180f, 0f);
-                    curl = new[] { 8f, 8f, 8f, 8f }; yaw = new[] { -6f, -2f, 2f, 6f }; thumbCurl = 0f; thumbYaw = -45f;
+                    // Open and offered up: fingers away and up, the palm tipped toward the viewer, so its face shows
+                    // with the sun it holds, rather than a slab seen edge on.
+                    turn = Quaternion.Euler(-32f, 0f, 0f);
+                    curl = new[] { 10f, 10f, 10f, 10f }; yaw = new[] { -16f, -5f, 5f, 16f }; thumbCurl = 0f; thumbYaw = -55f;
                     break;
                 case ShrinePose.PalmDown:
                     turn = Quaternion.Euler(20f, 180f, 180f);
@@ -330,7 +336,8 @@ namespace Worldsmith.World
             // The hand stands high on an inked column with a vermilion cap, over the heads of the villagers round it: a
             // hand held flat a little higher (it is shallower), an upright one on its own wrist on the cap.
             var rise = upright ? 0.95f * u : 1.25f * u;
-            var postZ = upright ? 0f : 0.2f * u;
+            var palmUp = pose == ShrinePose.PalmUp;
+            var postZ = upright || palmUp ? 0f : 0.2f * u;
             const float cap = 0.1f;
             InkBox(Part("Post", shrine, PaperMeshes.Box, new Vector3(0.36f * u, rise - cap * u, 0.36f * u), new Vector3(0f, top + 0.5f * (rise - cap * u), postZ), FolioPalette.PaperShade, castShadows: true), line);
             InkBox(Part("Cap", shrine, PaperMeshes.Box, new Vector3(0.52f * u, cap * u, 0.52f * u), new Vector3(0f, top + rise - 0.5f * cap * u, postZ), FolioPalette.Accent, castShadows: true), line);
@@ -338,7 +345,8 @@ namespace Worldsmith.World
             // The hand is built flat, palm up (+y), fingers along +z from the wrist at its origin, then turned.
             var hand = new GameObject("Hand").transform;
             hand.SetParent(shrine, false);
-            hand.localPosition = new Vector3(0f, top + rise, 0f);
+            // The open palm held up sits with its middle over the cap, its wrist on the cap's front edge.
+            hand.localPosition = new Vector3(0f, top + rise, palmUp ? -0.42f * u : 0f);
             hand.localRotation = turn;
             var paper = FolioPalette.Paper;
             HandPiece(hand, "Wrist", 0.6f * u, 0.5f * u, 0.15f * u, 0.2f * u, new Vector3(0f, 0f, -0.15f * u), paper, u);
@@ -358,6 +366,30 @@ namespace Worldsmith.World
             thumb.localPosition = new Vector3(-0.38f * u, 0f, 0.3f * u);
             thumb.localRotation = Quaternion.Euler(-thumbCurl, thumbYaw, 0f);
             HandPiece(thumb, "Thumb", 0.2f * u, 0.48f * u, 0.15f * u, 0.1f * u, new Vector3(0f, 0f, 0.24f * u), paper, u);
+            if (palmUp) SunOverPalm(hand, u);
+        }
+
+        /// <summary>
+        /// The sun the open palm holds up: a small round disc of gold card floating over the palm, face to the palm (so
+        /// tipped toward the viewer with it), ringed with short vermilion rays, rimmed in ink and glowing at night.
+        /// </summary>
+        private void SunOverPalm(Transform hand, float u)
+        {
+            var d = 0.56f * u;
+            var disc = HandPiece(hand, "Sun", d, d, 0.08f * u, 0.5f * d, new Vector3(0f, 0.42f * u, 0.5f * u), FolioPalette.Glow, u);
+            if (disc == null) return;
+            Lantern(disc.gameObject, 1f);
+            var rayColour = Color.Lerp(FolioPalette.Glow, FolioPalette.Accent, 0.6f);
+            const int rays = 8;
+            for (var i = 0; i < rays; i++)
+            {
+                var a = i * 360f / rays;
+                var turn = Quaternion.Euler(0f, a, 0f);
+                var ray = Part("Sun ray", disc, PaperMeshes.Box, new Vector3(0.05f * u, 0.05f * u, 0.15f * u),
+                               turn * new Vector3(0f, 0f, 0.5f * d + 0.12f * u), rayColour, castShadows: false);
+                ray.localRotation = turn;
+                Lantern(ray.gameObject, 0.6f);
+            }
         }
 
         /// <summary>
@@ -403,30 +435,64 @@ namespace Worldsmith.World
         }
 
         /// <summary>A rounded paper piece of the shrine's hand with a thin ink rim behind it (a back-face copy grown all round).</summary>
-        private void HandPiece(Transform parent, string name, float width, float length, float thickness, float radius, Vector3 at, Color colour, float u)
+        private Transform HandPiece(Transform parent, string name, float width, float length, float thickness, float radius, Vector3 at, Color colour, float u)
         {
             var piece = Part(name, parent, Worldsmith.Book.GhostHand.RoundedSlab(width, length, thickness, radius), Vector3.one, at, colour, castShadows: true);
             var ink = FolioMaterials.BackFaces;
-            if (ink == null) return;
+            if (ink == null) return piece;
             var e = Mathf.Max(0.0003f, 0.04f * u);
             var rim = Part("Ink rim", piece, Worldsmith.Book.GhostHand.RoundedSlab(width + 2f * e, length + 2f * e, thickness + 2f * e, radius + e),
                            Vector3.one, Vector3.zero, FolioPalette.Ink, castShadows: false);
             var r = rim.GetComponent<Renderer>();
             if (r != null) r.sharedMaterial = ink;
+            return piece;
         }
 
-        private IEnumerator PopShrine(Transform shrine, int build)
+        /// <summary>
+        /// Takes the trees and shards that would crowd a shrine at (<paramref name="x"/>, <paramref name="z"/>) out of the
+        /// island's dressing (Shrine.Clears) and returns them, still standing, for PopShrine to fold away.
+        /// </summary>
+        private List<Transform> ClearTreesAround(float x, float z)
+        {
+            var cleared = new List<Transform>();
+            for (var i = _decor.Count - 1; i >= 0; i--)
+            {
+                var d = _decor[i];
+                if (d == null || (d.name != "Tree" && d.name != "Shard")) continue;
+                var p = d.localPosition;
+                var scale = i < _decorScale.Count ? _decorScale[i] : d.localScale;
+                if (!Shrine.Clears(p.x - x, p.z - z, CellSize, Mathf.Max(scale.x, scale.z) * TreeReach)) continue;
+                cleared.Add(d);
+                _decor.RemoveAt(i);
+                if (i < _decorScale.Count) _decorScale.RemoveAt(i);
+            }
+            return cleared;
+        }
+
+        private IEnumerator PopShrine(Transform shrine, int build, List<Transform> cleared = null)
         {
             shrine.localScale = new Vector3(1f, 0.0001f, 1f);
             if (_root != null) PaperPuff.At(shrine.position, transform.up, FolioPalette.Accent, 0.003f);
+            var clearedScale = new List<Vector3>();
+            if (cleared != null) foreach (var t in cleared) clearedScale.Add(t != null ? t.localScale : Vector3.one);
             for (float t = 0f; t < CoreMotion.PageTurn; t += Mathf.Min(Time.deltaTime, CoreMotion.MaxDeltaTime))
             {
                 if (build != _buildId || shrine == null) yield break;
                 var x = t / CoreMotion.PageTurn;
                 var s = Mathf.Max(0.0001f, Back(x));
                 shrine.localScale = new Vector3(Mathf.Lerp(0.8f, 1f, Clamp01(x * 2f)), s, Mathf.Lerp(0.8f, 1f, Clamp01(x * 2f)));
+                // The trees in its way fold flat into the page over the first half of the rise.
+                var fold = 1f - CubicBezier.EaseOut.Evaluate(Clamp01(x * 2f));
+                if (cleared != null)
+                    for (var i = 0; i < cleared.Count; i++)
+                        if (cleared[i] != null)
+                        {
+                            var c = clearedScale[i];
+                            cleared[i].localScale = new Vector3(c.x * Mathf.Lerp(0.6f, 1f, fold), c.y * Mathf.Max(0.0001f, fold), c.z * Mathf.Lerp(0.6f, 1f, fold));
+                        }
                 yield return null;
             }
+            if (cleared != null) foreach (var c in cleared) if (c != null) Destroy(c.gameObject);
             if (build == _buildId && shrine != null) shrine.localScale = Vector3.one;
         }
 
@@ -507,6 +573,36 @@ namespace Worldsmith.World
             HasCoast = false;
             // The old world's coastlines go with it (the plinth mesh is kept: it is not one of them).
             PaperMeshes.ClearContours();
+        }
+
+        /// <summary>
+        /// The layer the landmark's sight colliders are on: the gaze's sight test sees it (a villager behind the volcano
+        /// can't see the giant), while the app's pinch and palm rays are told to skip it (WorldsmithApp), so a pinch or a
+        /// palm over the volcano still finds the ground, a villager or a card behind or under it.
+        /// </summary>
+        public const int LandmarkLayer = 30;
+
+        private const string LandmarkSightName = "Landmark sight";
+        private static readonly string[] SolidLandmark = { "Volcano", "Crater rim", "Peak", "Spire" };
+
+        /// <summary>
+        /// Gives the landmark's solid pieces (the volcano's tiers and crater rim, the peak, the spires) a convex collider
+        /// each, on a child in <see cref="LandmarkLayer"/>, so sight lines stop at the mountain. No HandTargetable: the
+        /// gaze treats it as a wall, never as ground. Pieces that rise or hide carry their collider with them.
+        /// </summary>
+        private static void AddLandmarkSight(Transform landmark)
+        {
+            if (landmark == null) return;
+            foreach (var mf in landmark.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf == null || mf.sharedMesh == null || System.Array.IndexOf(SolidLandmark, mf.gameObject.name) < 0) continue;
+                if (mf.transform.Find(LandmarkSightName) != null) continue;
+                var sight = new GameObject(LandmarkSightName) { layer = LandmarkLayer };
+                sight.transform.SetParent(mf.transform, false);
+                var mc = sight.AddComponent<MeshCollider>();
+                mc.convex = true;
+                mc.sharedMesh = mf.sharedMesh;
+            }
         }
 
         /// <summary>
@@ -592,6 +688,7 @@ namespace Worldsmith.World
             _biome = biomeGo.AddComponent<BiomeDressing>();
             yield return _biome.Build(world, this, shape, Mat, wash, FrameBudget);
             if (build != _buildId || _root == null) yield break;
+            AddLandmarkSight(biomeGo.transform);
             frameStart = Time.realtimeSinceStartup;
             BuildBursts(wash);
 
