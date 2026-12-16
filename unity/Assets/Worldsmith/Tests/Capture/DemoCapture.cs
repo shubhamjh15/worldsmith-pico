@@ -889,8 +889,9 @@ namespace Worldsmith.Tests
             if (director.Simulation != null)
                 director.FastForward(Mathf.Repeat(8f - director.Simulation.Hour, 24f) + 0.25f);
             // Dawn, not a jump: round 7 cut from the blue night straight to full day. The bridge shot opens in the last of
-            // the night (DawnFromHour, as dark as the night shot ended) and the light comes up through sunrise to the held
-            // morning over its first DawnSeconds, while the paper table rises; then it holds as before.
+            // the night (DawnFromHour, as dark as the night shot ended) and the light comes up through sunrise over its first
+            // DawnSeconds, evenly as seen (DawnHour), while the paper table rises; the sun then climbs to the held morning
+            // over MorningSeconds, and it holds as before.
             if (_day != null) _day.HourOverride = DawnFromHour;
             //     The room is built before the cut, not on it: round 9's bridge shot opened on two frames of black void, the
             //     room's paper floor and the far table still being made over the first frames after the crossing began. A few
@@ -912,7 +913,7 @@ namespace Worldsmith.Tests
             yield return Shot(bridgeSeconds, t =>
                               {
                                   if (_day != null)
-                                      _day.HourOverride = Mathf.Lerp(DawnFromHour, HeldHour, Ease(Mathf.Clamp01(t * bridgeSeconds / DawnSeconds)));
+                                      _day.HourOverride = DawnHour(t * bridgeSeconds);
                                   FollowBuild(t);
                               },
                               at: TableRiseSeconds + BridgeSeconds * 0.86f, still: "11-bridge", mark: "bridge",
@@ -5242,8 +5243,38 @@ namespace Worldsmith.Tests
 
         private const float FilmHoursPerSecond = 0.25f; // 8:00 to about 18:00 across the day shots
         private const float HeldHour = 11f, NightHour = 20f;
-        // Dawn at the start of the bridge shot: from this hour (still full night, Daylight's Night 1) up to HeldHour.
-        private const float DawnFromHour = 4.8f, DawnSeconds = 1.4f;
+        // Dawn at the start of the bridge shot: from this hour (still full night, Daylight's Night 1) to SunUpHour (full
+        // daylight, no night grade left) over DawnSeconds, then on to HeldHour over MorningSeconds.
+        private const float DawnFromHour = 4.8f, SunUpHour = 7f, DawnSeconds = 1.6f, MorningSeconds = 1.4f;
+
+        /// <summary>
+        /// The island's hour <paramref name="seconds"/> into the bridge shot. Round 11's dawn eased the hour from
+        /// DawnFromHour to HeldHour over 1.4 s, but all the light changes between about 5.5 and 7 o'clock, so the grade went
+        /// from night to day in 0.2 s and read as a flicker at the cut. Now the light itself is eased: over DawnSeconds the
+        /// hour is the one whose grade (night gone plus light up, DawnGrade) lies that far along an ease from night to
+        /// full day; then the sun climbs from SunUpHour to HeldHour (warmth and shadows only) over MorningSeconds.
+        /// </summary>
+        private static float DawnHour(float seconds)
+        {
+            if (seconds >= DawnSeconds) return Mathf.Lerp(SunUpHour, HeldHour, Ease(Mathf.Clamp01((seconds - DawnSeconds) / MorningSeconds)));
+            var goal = Mathf.Lerp(DawnGrade(DawnFromHour), DawnGrade(SunUpHour), Ease(Mathf.Clamp01(seconds / DawnSeconds)));
+            float lo = DawnFromHour, hi = SunUpHour;
+            // The grade only rises through the morning, so the hour is found by halving.
+            for (var i = 0; i < 24; i++)
+            {
+                var mid = 0.5f * (lo + hi);
+                if (DawnGrade(mid) < goal) lo = mid;
+                else hi = mid;
+            }
+            return 0.5f * (lo + hi);
+        }
+
+        /// <summary>How far an hour's light is from night toward day: the night grade gone plus the light's strength.</summary>
+        private static float DawnGrade(float hour)
+        {
+            var d = Worldsmith.Core.Design.Daylight.At(hour);
+            return (1f - d.Night) + d.Intensity;
+        }
 
         /// <summary>Holds the island's light at late morning, whatever the village clock says.</summary>
         private void HoldDaylight()
