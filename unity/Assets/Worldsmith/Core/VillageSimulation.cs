@@ -185,6 +185,11 @@ namespace Worldsmith.Core
         public event Action<VillagerState> VillagerSpoke;
         /// <summary>The last line any villager said aloud, so the next one can open differently.</summary>
         public string LastSaid;
+        /// <summary>
+        /// The last turn on which a villager asked another "What do you think it means?" (OfflineVillageBrain.AskWhatItMeans),
+        /// or -1: the offline brain asks once about each of the giant's rainbows.
+        /// </summary>
+        public int LastMeaningQuestionTurn { get; private set; } = -1;
         /// <summary>A villager reached a goal. The same value is added to GoalsCompleted.</summary>
         public event Action<GoalCompletion> GoalCompleted;
 
@@ -562,6 +567,7 @@ namespace Worldsmith.Core
                 if (v.Say != OfflineVillageBrain.AskWhatItMeans(other.Plan.name)) continue;
                 other.MeaningAskedBy = v.Plan.id;
                 other.MeaningAskedTurn = Turn;
+                LastMeaningQuestionTurn = Turn;
                 return;
             }
         }

@@ -45,11 +45,12 @@ namespace Worldsmith.Core
             var response = new TickResponse();
             if (activeEvent != null && sim.IsResolved(activeEvent)) activeEvent = null; // the giant already ended it
             var reacting = React(sim, recent, out var reaction);
+            var asker = WonderAsker(sim, activeEvent, reacting, reaction);
             for (int i = 0; i < sim.Villagers.Count; i++)
             {
                 if (i == reacting) { response.intents.Add(reaction); continue; }
                 var who = new Who(sim, sim.Villagers[i], new Random(Hash(_seed, sim.Day, (int)(sim.Hour * 4f), i)));
-                response.intents.Add(DecideOne(who, activeEvent));
+                response.intents.Add(DecideOne(who, activeEvent, asker));
             }
             if (WorldBehaviour.IsSilent(activeEvent))
                 foreach (var intent in response.intents) intent.say = null;
@@ -144,7 +145,7 @@ namespace Worldsmith.Core
 
         // ---------- One villager's turn ----------
 
-        private static VillagerIntent DecideOne(Who w, WorldEvent ev)
+        private static VillagerIntent DecideOne(Who w, WorldEvent ev, VillagerState wonderAsker)
         {
             var s = w.State;
             var sim = w.Sim;
@@ -165,6 +166,12 @@ namespace Worldsmith.Core
             // question never hangs over the film's night), and while awake for a while after that.
             var answer = AnswerMeaning(w, phase);
             if (answer != null) return answer;
+            // The giant's rainbow always raises the question: one villager (WonderAsker) asks a friend what it means.
+            if (s == wonderAsker)
+            {
+                var ask = AskAfterWonder(w);
+                if (ask != null) return ask;
+            }
             if (ev != null)
             {
                 var happening = DuringEvent(w, ev);
@@ -542,10 +549,14 @@ namespace Worldsmith.Core
             if (s.MeaningAskedBy != null)
             {
                 var since = w.Sim.Turn - s.MeaningAskedTurn;
-                if (since >= 1 && (since == 1 || (phase != DayPhase.Asleep && since <= MeaningWaitTurns)))
+                // A question about the giant's rainbow is talked over after dark (the night the film shows), unless it
+                // has waited as long as a question may: then it is answered by day rather than left hanging.
+                var wonder = AboutWonder(w.Sim, s);
+                if (since >= 1 && wonder && !Dark(w.Sim.Hour) && since < MeaningWaitTurns) return null;
+                if (since >= 1 && (since == 1 || ((phase != DayPhase.Asleep || wonder) && since <= MeaningWaitTurns)))
                     asker = w.Sim.Find(s.MeaningAskedBy);
             }
-            if (asker == null || asker == s)
+            if (asker == s || (asker == null && s.MeaningAskedBy == null))
             {
                 asker = null;
                 var question = AskWhatItMeans(s.Plan.name);
@@ -556,6 +567,96 @@ namespace Worldsmith.Core
             var say = Meaning(w.Sim, w.Temper, w.Rng.Next(2));
             if (say == null) return null;
             return Intent(w, V.Talk, asker.Plan.id, w.Pick(V.Calm, V.Curious), Choose(w, TalkLines(w, asker.Plan)), say);
+        }
+
+        /// <summary>True once the island's sun is down: the book's footer reads "Night N" (Daylight.Footer).</summary>
+        public static bool Dark(float hour) =>
+            Worldsmith.Core.Design.Daylight.At(hour).Night > Worldsmith.Core.Design.Daylight.FooterNightAbove;
+
+        /// <summary>
+        /// True when the question left with <paramref name="s"/> was asked about the giant's rainbow: asked on or after
+        /// the rainbow's turn, with the rainbow still the newest thing the giant did.
+        /// </summary>
+        private static bool AboutWonder(VillageSimulation sim, VillagerState s) =>
+            sim.RainbowTurn >= 0 && s.MeaningAskedTurn >= sim.RainbowTurn && NewestDeed(sim, out _) == "rainbow";
+
+        /// <summary>Turns after the giant's rainbow in which the village still asks what it meant, if nobody has yet.</summary>
+        public const int AskAfterWonderTurns = 8;
+
+        /// <summary>
+        /// The villager who asks what the giant's rainbow means this turn, or null. The question is certain, not a
+        /// chance of a Talk turn: on the first waking turn after the rainbow's own (when the village has stopped calling
+        /// it out), the dreamiest villager free to talk asks the one they have most to do with, once per rainbow.
+        /// Never the villager reacting to news this turn, nor one busy with a goal, a whisper, a gift or an answer owed.
+        /// </summary>
+        private VillagerState WonderAsker(VillageSimulation sim, WorldEvent ev, int reacting, VillagerIntent reaction)
+        {
+            if (sim.RainbowTurn < 0 || sim.Turn <= sim.RainbowTurn || sim.Turn - sim.RainbowTurn > AskAfterWonderTurns) return null;
+            if (sim.LastMeaningQuestionTurn >= sim.RainbowTurn) return null; // asked already
+            if (NewestDeed(sim, out _) != "rainbow") return null;            // a newer deed is the news now
+            if (ev != null && (ev.kind == "storm" || ev.kind == "eruption" || WorldBehaviour.IsSilent(ev))) return null;
+            if (sim.DroughtBrokenTurn == sim.Turn) return null;
+            if (sim.Behaviour.PhaseAt(sim.Hour) == DayPhase.Asleep) return null;
+            // The turn after the rainbow, while someone is still calling it out (its tenet), the question waits a turn:
+            // one voice at a time over the wonder.
+            if (reacting >= 0 && reaction?.say != null && sim.Turn - sim.RainbowTurn <= 1) return null;
+            VillagerState best = null;
+            var bestRank = int.MaxValue;
+            var bestTie = int.MaxValue;
+            for (var i = 0; i < sim.Villagers.Count; i++)
+            {
+                if (i == reacting) continue;
+                var s = sim.Villagers[i];
+                if (BusyThisTurn(sim, s)) continue;
+                var friend = sim.MostRelated(s);
+                if (friend == null || AskWhatItMeans(friend.Plan.name).Length > MaxSay) continue;
+                var rank = WonderRank(VillageText.TemperOf(s.Plan.personality));
+                var tie = Hash(_seed, sim.RainbowTurn, i, 61) & int.MaxValue;
+                if (rank < bestRank || (rank == bestRank && tie < bestTie))
+                {
+                    best = s;
+                    bestRank = rank;
+                    bestTie = tie;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>Who wonders aloud first: the dreamy, then the gentle, the steady, the wry and last the bold.</summary>
+        private static int WonderRank(Temper t)
+        {
+            switch (t)
+            {
+                case Temper.Dreamy: return 0;
+                case Temper.Gentle: return 1;
+                case Temper.Wry: return 3;
+                case Temper.Bold: return 4;
+                default: return 2;
+            }
+        }
+
+        /// <summary>True when DecideOne would give this villager something else to do before any question.</summary>
+        private static bool BusyThisTurn(VillageSimulation sim, VillagerState s)
+        {
+            if (s.CompletedTurn == sim.Turn && s.CompletedGoal != null) return true;
+            if (s.AnswerTo != null && sim.Turn >= s.AnswerTurn) return true;
+            if (s.Agenda != null) return true;
+            if (s.MeaningAskedBy != null && sim.Turn - s.MeaningAskedTurn <= MeaningWaitTurns) return true; // an answer owed
+            var gift = sim.Gift;
+            if (gift != null && gift.FinderId == s.Plan.id && (gift.FoundTurn == sim.Turn || (gift.FoundTurn < 0 && gift.Turn < sim.Turn))) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// The villager WonderAsker chose turns to the one they have most to do with and asks what the giant's rainbow
+        /// means, in the exact words the simulation listens for (AskWhatItMeans), so the question is left with them.
+        /// </summary>
+        private static VillagerIntent AskAfterWonder(Who w)
+        {
+            var friend = w.Sim.MostRelated(w.State);
+            if (friend == null) return null;
+            var name = friend.Plan.name;
+            return Intent(w, V.Talk, friend.Plan.id, V.Curious, Choose(w, WonderAskLines(w, name, w.Sim.RainbowPlace)), AskWhatItMeans(name));
         }
 
         /// <summary>
