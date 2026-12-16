@@ -54,6 +54,8 @@ namespace Worldsmith.Book
         /// <summary>How much a hand taking a card by its side edge rises from level (the fingers' downward share): low, so it
         /// lies beside the card it takes rather than over the card behind it.</summary>
         private const float CardPinchRise = 0.25f;
+        // How far a hand reaching for a card is already closed into its pinch (Hand.Pose's pinch), so its fingers stay off the card.
+        private const float CardReachCurl = 0.65f;
 
         /// <summary>Seconds for one loop of a gesture.</summary>
         public const float LoopSeconds = 2f;
@@ -474,7 +476,11 @@ namespace Worldsmith.Book
                     var lift = _pinchCard != null ? (_cornerUp ? screenUp : -screenUp) : up;
                     var rot = Broadside(target, viewer, -right * side - lift * rise, true, 0.25f);
                     var meet = target + up * 0.003f + (right * (0.75f * side) + lift * (rise * 0.93f)) * Mathf.Lerp(0.06f * reachScale, 0f, reach);
-                    hand.Pose(pinch, 0f, 0.35f, 1f);
+                    // A card is reached for with the hand already shaped to pinch (the other fingers folded, little spread):
+                    // an open hand reaching to the corner lays its fingers past the pinch point and over the words (round 13,
+                    // 0:28, "Ilsa talks about you when you leave." under four open fingers).
+                    var shape = _pinchCard != null ? Mathf.Max(pinch, CardReachCurl * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.9f, 1f, p)))) : pinch;
+                    hand.Pose(shape, 0f, 0.35f, _pinchCard != null ? 0.25f : 1f);
                     Place(hand.Root, meet, rot, hand.PinchTip, k * _scale, viewer);
                     break;
                 }
