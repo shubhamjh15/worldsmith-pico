@@ -142,11 +142,13 @@ namespace Worldsmith.Book
         public const float LeastInkRim = IslandBuilder.InkRim;
 
         /// <summary>
-        /// Degrees the flat weather palms are tipped toward the viewer from level: enough that a low camera sees the back
-        /// of the rain hand and the face of the sun hand, not their edges, and little enough that each still reads as a
-        /// hand held palm down or palm up.
+        /// Degrees the flat weather palms are tipped toward the viewer from level. The rain hand lies nearly flat, its back
+        /// up, over the roofs: round 9's film tipped it 30 degrees, and from a low camera it stood face-on, fingers up, and
+        /// read as a raised hand (a wave, a "stop") rather than a palm held down over the village; 8 degrees only keeps it
+        /// off its edge. The sun hand stays tipped up to the viewer, its palm open toward them, lifting the light, so the
+        /// two gestures stay distinct.
         /// </summary>
-        public const float PalmDownTilt = 30f, PalmUpTilt = 26f;
+        public const float PalmDownTilt = 8f, PalmUpTilt = 26f;
 
         /// <summary>
         /// The camera that sees the hand, when it is not Camera.main (a film camera that renders by hand): what covers a
@@ -517,7 +519,7 @@ namespace Worldsmith.Book
                 case GhostGesture.PalmDown:
                 {
                     // Rain: a flat open hand, palm down, fingers spread and pointing away, settles over the spot high over
-                    // the roofs and holds there, pressing down a little: the back of the hand to the viewer (PalmDownTilt).
+                    // the roofs and holds there, pressing down a little: lying nearly flat, the back of the hand up (PalmDownTilt).
                     var settle = CubicBezier.EaseOut.Evaluate(Mathf.Clamp01(p / 0.45f));
                     var height = Mathf.Lerp(0.14f, 0.09f, settle) + 0.004f * Mathf.Sin(_clock * 4f);
                     var at = _at + up * height - toward * 0.03f;
