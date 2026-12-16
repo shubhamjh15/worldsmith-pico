@@ -78,8 +78,11 @@ namespace Worldsmith.World
         private const float BodyHalfWidth = 0.45f;
         // How far the dressed figure reaches from its middle in figure units: a straw brim is 1.4 wide, tools stick out.
         private const float BodyReach = 0.56f;
-        // Two villagers' middles stay at least this far apart, in figure units: their brims may just touch.
-        private const float Apart = 1.25f;
+        // Two villagers' middles stay at least this far apart, in figure units: wider than a straw brim (1.4), so
+        // hats never pass through each other and every head shows, even five at the well.
+        private const float Apart = 1.7f;
+        // KeepApart's passes per frame: one pass can't untangle a heap of several in one cell, three settle it.
+        private const int ApartPasses = 3;
         // How far a figure leans back to look up at the giant, and how far with a wall right behind it.
         private const float LookUpLean = 22f, LookUpLeanByWall = 8f;
 
@@ -866,8 +869,9 @@ namespace Worldsmith.World
                 target = OutsideBuildings(target);
             }
             var next = new Vector3(CoreMotion.Damp(p.x, target.x, 8f, dt), target.y, CoreMotion.Damp(p.z, target.z, 8f, dt));
-            next = KeepApart(next, holding);
+            // Out of the buildings first, then apart: stepping clear of the walls last pushed a crowd back into a heap.
             next = OutsideBuildings(next);
+            next = KeepApart(next, holding);
             if ((next - p).sqrMagnitude > 1e-12f) transform.localPosition = next;
 
             var flat = new Vector3(target.x - next.x, 0f, target.z - next.z);
@@ -1055,22 +1059,30 @@ namespace Worldsmith.World
         /// <summary>
         /// Steps a position (island-local) clear of every other villager on this island, so no two bodies ever share
         /// a spot: each takes half the step, or all of it when the other is held by the giant's look (or a whisper);
-        /// a held villager never steps. Only villagers that have stood up count.
+        /// a held villager never steps. Only villagers that have stood up count. It runs ApartPasses passes, so a
+        /// step clear of one neighbour that lands on another is undone in the same frame. No allocation.
         /// </summary>
         private Vector3 KeepApart(Vector3 at, bool holding)
         {
             if (holding || _stand < 0.5f) return at;
             var min = _figure * Apart;
             var me = All.IndexOf(this);
-            for (var i = 0; i < All.Count; i++)
+            for (var pass = 0; pass < ApartPasses; pass++)
             {
-                var v = All[i];
-                if (v == null || v == this || v._island != _island || v._stand < 0.5f) continue;
-                var o = v.transform.localPosition;
-                var share = v._watched || v._listening ? 1f : 0.5f;
-                Crowding.Separate(at.x, at.z, o.x, o.z, min, share, me < i ? -1 : 1, out var sx, out var sz);
-                at.x += sx;
-                at.z += sz;
+                var moved = false;
+                for (var i = 0; i < All.Count; i++)
+                {
+                    var v = All[i];
+                    if (v == null || v == this || v._island != _island || v._stand < 0.5f) continue;
+                    var o = v.transform.localPosition;
+                    var share = v._watched || v._listening ? 1f : 0.5f;
+                    Crowding.Separate(at.x, at.z, o.x, o.z, min, share, me < i ? -1 : 1, out var sx, out var sz);
+                    if (sx == 0f && sz == 0f) continue;
+                    at.x += sx;
+                    at.z += sz;
+                    moved = true;
+                }
+                if (!moved) break;
             }
             return at;
         }
