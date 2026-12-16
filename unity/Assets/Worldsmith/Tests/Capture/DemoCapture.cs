@@ -439,19 +439,22 @@ namespace Worldsmith.Tests
             // and land in rings on the island top.
             var rainAim = palmAt + _anchor.up * 0.1f;
             Action<float> rainCamera = t => OrbitAt(rainAim, 64f - 12f * t, 0.68f, 0.16f);
-            yield return Shot(1.2f, t => rainCamera(0f), plan: new ShotPath().Then(1.2f, t => rainCamera(0f)).Then(5f, rainCamera));
+            _handsTallest = 0f;
+            yield return Shot(1.2f, t => rainCamera(0f), plan: new ShotPath().Then(1.2f, t => rainCamera(0f)).Then(5f, rainCamera),
+                              afterFrame: _ => NoteHandsHeight());
+            NotePalmSize("rain");
             Palm(palmAt, palmUp: false);
             var rainedAt = Time.time;
             yield return Shot(5f, t => { if (t > 0.15f) HideGhost(); rainCamera(t); }, at: 2f, still: "08-rain", mark: "rain", continues: true);
 
             // 8. Close in on the villagers on the island top, a little above their eye level, while the rain
-            //    passes. Aimed at where the villagers are, not at the page, which framed the island's underside.
+            //    passes. Aimed at where the villagers are, not at the page, which framed the island's underside. Two
+            //    seconds: round 12 held it four, with nothing happening (the weather's cooldown now runs on in the
+            //    sun-palm shot instead).
             var crowd = Crowd(director);
             var weather = UnityEngine.Object.FindAnyObjectByType<WeatherView>();
             if (weather != null) weather.ClearRain(); // the shower has had its shot; no streaks left hanging in the close-up
-            yield return Shot(4f, t => OrbitAt(crowd, 2f - 14f * t, 0.24f, 0.07f), at: 2f, still: "09-villagers-close", mark: "close");
-            while (Time.time - rainedAt < GestureRouter.WeatherCooldown + 0.1f)
-                yield return Shot(0.5f, t => OrbitAt(crowd, -12f, 0.24f, 0.07f), continues: true);
+            yield return Shot(CloseSeconds, t => OrbitAt(crowd, 2f - 14f * t, 0.24f, 0.07f), at: 1f, still: "09-villagers-close", mark: "close");
             var talking = new HashSet<VillagerView>();
             foreach (var v in director.Villagers) if (v != null && v.Speaking) talking.Add(v);
 
@@ -459,19 +462,37 @@ namespace Worldsmith.Tests
             //    ended, over the same spot: the ghost hand opens palm up and rises as if lifting the sky, and as it does the
             //    palm is given (the same PalmOver a tracked hand sends) and the sun comes out, so the rainbow that follows has
             //    a cause on screen.
+            //    Nearer than the rain shot's camera by as much as the flat palm is shorter on screen than the upright one was,
+            //    so the hand stands as tall in the frame as the rain palm (round 12: 8% of the frame). The palm is given once
+            //    the weather can change again (GestureRouter.WeatherCooldown after the rain), the shot running on for it.
             var sunPalmAim = palmAt + _anchor.up * 0.1f;
-            Action<float> sunPalmCamera = t => OrbitAt(sunPalmAim, 52f - 4f * t, 0.68f, 0.16f);
+            Action<float> sunPalmCamera = t => OrbitAt(sunPalmAim, 52f - 4f * t, SunPalmDistance, SunPalmHeight);
             ResetRainbowLine(talking);
+            // From the sun on, the faith question the giant's deed raises ("What do you think it means, Ilsa?") is listened
+            // for, and its answer counted while it is on screen (WatchFaith), up to the end of the night.
+            WatchFaith(director, true);
             ShowGhost(GhostGesture.PalmUp, palmAt);
             var sunGiven = false;
+            var cooldownLeft = GestureRouter.WeatherCooldown + 0.1f - (Time.time - rainedAt);
+            var sunAt = Mathf.Max(SunPalmAt, cooldownLeft + 0.05f);
+            var sunPalmSeconds = Mathf.Max(SunPalmSeconds, sunAt + 0.6f);
             _eachFrame = HoldRainbowLine;
-            yield return Shot(SunPalmSeconds, sunPalmCamera, mark: "sun-palm", afterFrame: i =>
+            _handsTallest = 0f;
+            yield return Shot(sunPalmSeconds, sunPalmCamera, mark: "sun-palm", afterFrame: i =>
             {
-                if (sunGiven || i / (float)Fps < SunPalmAt) return;
+                NoteHandsHeight();
+                if (sunGiven || i / (float)Fps < sunAt || Time.time - rainedAt < GestureRouter.WeatherCooldown + 0.1f) return;
                 sunGiven = true;
                 Palm(palmAt, palmUp: true);
             });
-            if (!sunGiven) Palm(palmAt, palmUp: true);
+            NotePalmSize("sun-palm");
+            if (!sunGiven)
+            {
+                // Never sooner than the weather can change, or the palm would be ignored and no rainbow come.
+                while (Time.time - rainedAt < GestureRouter.WeatherCooldown + 0.1f)
+                    yield return Shot(1f / Fps, _ => sunPalmCamera(1f), continues: true);
+                Palm(palmAt, palmUp: true);
+            }
             HideGhost();
 
             //    The sun, and the rainbow inking in: lower than the old sun shot, so the arc stands against the room
@@ -542,7 +563,7 @@ namespace Worldsmith.Tests
             _eachFrame = null;
             LogRainbowCover();
 
-            //    The shrine, seen: after the rainbow line, a 1.2 s push-in on the shrine the tenet raised, from a side where
+            //    The shrine, seen: after the rainbow line, a 1.6 s push-in on the shrine the tenet raised, from a side where
             //    nothing stands between it and the camera (ShrineSide), held still. Round 7 logged a shrine "in frame and
             //    clear" that was a few fingertips behind a villager's elbow: this shot has to show it, in plain sight and big
             //    enough to read, for at least half its length, or the film fails.
@@ -586,6 +607,7 @@ namespace Worldsmith.Tests
             var ticks = 0;
             var pullFrom = GhostHand.StretchPullFrom * GhostHand.StretchLoopSeconds;
             _steady = true;
+            _handsTallest = 0f;
             yield return Shot(GhostHand.StretchLoopSeconds, stretchHold, mark: "stretch", plan: StretchPlan(stretchFraming),
                               afterFrame: i =>
                               {
@@ -620,6 +642,32 @@ namespace Worldsmith.Tests
                 if (_day != null) _day.HourOverride = t < 0.5f ? Mathf.Lerp(16.5f, NightHour, Ease(t / 0.5f)) : (float?)null;
                 nightCamera(t);
             }, at: 3f, still: "10-night-lanterns", mark: "night", fit: true, continues: true);
+            //    The faith question, answered on screen: round 12 asked "What do you think it means, Ilsa?" at dusk and cut
+            //    to dawn before Ilsa could answer. The night shot runs on (at most FaithMoreSeconds, held as it ended) until
+            //    the answer has been seen whole for FaithAnswerSeconds; a question asked and never seen answered fails the film.
+            var faithMore = 0;
+            var faithFrames = Mathf.RoundToInt(FaithAnswerSeconds * Fps);
+            while (_faithAsked && _faithSeen < faithFrames && faithMore < Mathf.RoundToInt(FaithMoreSeconds * Fps))
+            {
+                yield return Shot(1f / Fps, _ =>
+                {
+                    if (_day != null) _day.HourOverride = null;
+                    nightCamera(1f);
+                }, fit: true, continues: true);
+                faithMore++;
+            }
+            WatchFaith(director, false);
+            var faithNote = _faithAsked
+                ? $"{_faithAsker ?? "someone"} asked {_faithAskedOf}; {(_faithAnswerer != null ? $"{_faithAnswerer.name} answered" : "no answer came")}, " +
+                  $"seen whole for {_faithSeen / (float)Fps:F1} s{(faithMore > 0 ? $" (the night ran {faithMore / (float)Fps:F1} s on for it)" : "")}"
+                : "the faith question was never asked";
+            if (!_faithAsked) Debug.LogWarning($"[DemoCapture] Faith: {faithNote}.");
+            else if (_faithSeen < faithFrames)
+            {
+                Debug.LogWarning($"[DemoCapture] Faith: {faithNote}, under {FaithAnswerSeconds:F1} s.");
+                _subjectFailures.Add($"faith: the question was not answered on screen ({faithNote}, under {FaithAnswerSeconds:F1} s)");
+            }
+            else Debug.Log($"[DemoCapture] Faith: {faithNote}.");
 
             // 10. Day 2: the village leaves the book. With no room scan the room is the paper fallback: the
             //     village raises a paper table beyond the desk's edge, then lays a rope bridge out to it plank by
@@ -823,6 +871,7 @@ namespace Worldsmith.Tests
                 KeepLabelsToPlan();
                 if (fit) NoteSubjects();
                 CheckText();
+                if (_faithWatching) NoteFaithAnswer();
                 afterFrame?.Invoke(i);
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
                 if (_sound != null) _sound.Keep = true; // this frame's sound goes with this frame
@@ -1679,6 +1728,20 @@ namespace Worldsmith.Tests
         private Action _eachFrame;
         /// <summary>Seconds the sun palm shot lasts, and how far into it the palm is given (the sun comes out).</summary>
         private const float SunPalmSeconds = 1.2f, SunPalmAt = 0.6f;
+        // The sun-palm shot's camera, metres out and up from its aim: the flat palm as tall in the frame as the rain palm.
+        private const float SunPalmDistance = 0.6f, SunPalmHeight = 0.15f;
+        /// <summary>The close shot on the villagers while the rain passes (round 12: 4 s of nothing happening).</summary>
+        private const float CloseSeconds = 2f;
+        /// <summary>The least height a weather palm should stand on screen, a share of the frame (round 12: 8%).</summary>
+        private const float PalmLeastHeight = 0.15f;
+
+        /// <summary>Logs how tall the weather palm stood on screen in the shot just filmed (_handsTallest), with a warning under PalmLeastHeight.</summary>
+        private void NotePalmSize(string shot)
+        {
+            var note = $"[DemoCapture] {shot}: the palm stood at most {_handsTallest:P0} of the frame high.";
+            if (_handsTallest < PalmLeastHeight) Debug.LogWarning(note + $" (under {PalmLeastHeight:P0})");
+            else Debug.Log(note);
+        }
         /// <summary>The share of the arc's points on screen a frame's slips may cover.</summary>
         private const float RainbowCoverShare = 0.25f;
         /// <summary>Frames the slips may cover more than RainbowCoverShare of the arc: the one a slip goes up on and the next.</summary>
@@ -1751,6 +1814,76 @@ namespace Worldsmith.Tests
             _rainbowSaidAgain = true;
             _rainbowSpeaker.Speak(_rainbowWords);
             Debug.Log($"[DemoCapture] Rainbow: the arc is whole after {Time.time - _arcSeenAt:F2} s; {_rainbowSpeaker.name} says the held line now.");
+        }
+
+        // ---- the faith question --------------------------------------------------------------------------------
+        // After the giant's deed (the sun, the rainbow) a villager may ask another "What do you think it means, Ilsa?"
+        // (OfflineVillageBrain.AskWhatItMeans). The answer is the one asked's next line; it is counted while their slip is
+        // up with it and whole in the frame (SlipWhole: in frame and not behind the world).
+
+        /// <summary>How long the faith question's answer must be seen whole, and how long the night may run on for it.</summary>
+        private const float FaithAnswerSeconds = 1.5f, FaithMoreSeconds = 2.5f;
+        private bool _faithWatching, _faithAsked;
+        private string _faithAsker, _faithAskedOf;
+        private VillagerView _faithAnswerer;     // the one asked, once they have spoken since
+        private VillagerView _faithPending;      // the one asked, until they speak
+        private float _faithAnsweredAt;
+        private int _faithSeen;
+        private WorldDirector _faithDirector;
+
+        /// <summary>Starts (or stops) listening for the faith question and its answer on the director's spoken lines.</summary>
+        private void WatchFaith(WorldDirector director, bool on)
+        {
+            if (on == _faithWatching) return;
+            _faithWatching = on;
+            if (on)
+            {
+                _faithDirector = director;
+                if (director != null) director.VillagerSpoke += OnVillagerSpoke;
+            }
+            else if (_faithDirector != null)
+            {
+                _faithDirector.VillagerSpoke -= OnVillagerSpoke;
+                _faithDirector = null;
+            }
+        }
+
+        private void OnVillagerSpoke(Worldsmith.Core.VillagerState who)
+        {
+            if (who == null || who.Plan == null || _faithDirector == null) return;
+            // Already answered on screen: later questions change nothing.
+            if (_faithSeen >= Mathf.RoundToInt(FaithAnswerSeconds * Fps)) return;
+            if (_faithPending != null && _faithPending.State == who)
+            {
+                // The one asked speaks: their answer.
+                _faithAnswerer = _faithPending;
+                _faithPending = null;
+                _faithAnsweredAt = Time.time;
+                Debug.Log($"[DemoCapture] Faith: {_faithAnswerer.name} answers at frame {_frame}: \"{who.Say}\".");
+                return;
+            }
+            foreach (var v in _faithDirector.Villagers)
+            {
+                if (v == null || v.State == null || v.State == who || v.State.Plan == null) continue;
+                if (who.Say != Worldsmith.Core.OfflineVillageBrain.AskWhatItMeans(v.State.Plan.name)) continue;
+                _faithAsked = true;
+                _faithAsker = who.Plan.name;
+                _faithAskedOf = v.State.Plan.name;
+                _faithPending = v;
+                _faithAnswerer = null;
+                Debug.Log($"[DemoCapture] Faith: {_faithAsker} asks {_faithAskedOf} what it means at frame {_frame}.");
+                return;
+            }
+        }
+
+        /// <summary>Counts this frame if the answer is up and whole in the frame (_faithSeen).</summary>
+        private void NoteFaithAnswer()
+        {
+            var v = _faithAnswerer;
+            if (v == null || !v.Speaking) return;
+            // The slip must carry the answer, not an older line: it went up at or after the answer was given.
+            if (v.SpeakingFor > Time.time - _faithAnsweredAt + 0.5f / Fps) return;
+            if (SlipWhole(v)) _faithSeen++;
         }
 
         private static string SpokenWords(VillagerView v)
@@ -1993,8 +2126,10 @@ namespace Worldsmith.Tests
             return have ? box.center : shrine.position;
         }
 
-        // The push-in on the shrine after the rainbow line: how long, and from how far to how far.
-        private const float ShrinePushSeconds = 1.2f, ShrinePushFrom = 0.3f, ShrinePushTo = 0.2f;
+        // The push-in on the shrine after the rainbow line: how long, and from how far to how far. Deeper and a little longer
+        // than round 12's 0.3 to 0.2 m in 1.2 s, which read as a nudge: from where the island stands round it to the shrine
+        // filling the frame's middle.
+        private const float ShrinePushSeconds = 1.6f, ShrinePushFrom = 0.4f, ShrinePushTo = 0.16f;
 
         /// <summary>
         /// The side to push in on the shrine from: of yaws around the one given (the rainbow shot's), the first whose start
@@ -3130,7 +3265,13 @@ namespace Worldsmith.Tests
             aim = Vector3.Lerp(wideAim, aim, w);
             _cam.transform.position = Vector3.Lerp(widePos, pos, w);
             _cam.transform.LookAt(aim, up);
+            // Pitched down OutpostPitch degrees as it pushes in, so the dark room past the far table's edge doesn't lie in a
+            // band across the top of the frame (rounds 6 to 12).
+            _cam.transform.rotation = Quaternion.AngleAxis(OutpostPitch * w, _cam.transform.right) * _cam.transform.rotation;
         }
+
+        /// <summary>Degrees the outpost push-in looks down past its aim.</summary>
+        private const float OutpostPitch = 4f;
 
         /// <summary>The close push-in on the outpost at t: where the camera stands and what it looks at.</summary>
         private void PushInPose(float t, out Vector3 position, out Vector3 aim)
