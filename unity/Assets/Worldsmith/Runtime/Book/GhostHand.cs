@@ -94,6 +94,12 @@ namespace Worldsmith.Book
         private CardView _pinchCard;   // the card a pinch takes by its corner, or null
         private CardView _heldCard;    // the card ShowPinch named, or null (then the card at the spot, if any)
         private bool _cornerUp;        // the pinch takes the card's upper outer corner (as the viewer sees it), not its lower one
+        // The named card's hold, latched every frame it is pinched and kept once it flies off (or folds away): the hand's
+        // size for that card, the corner it took and the way it lifts. Round 9's film: on the pick the card started Flying,
+        // the hand lost the card's size and corner in one frame, and grew 1.6 times into a fist over the card's face.
+        private bool _cardLatched;
+        private float _cardScale = 1f;
+        private Vector3 _cardPoint, _cardLift;
         private Transform _glow;       // the small sun the palm-up hand lifts
         private readonly List<(Transform rim, Vector3 size)> _rims = new List<(Transform, Vector3)>();
         private float _rimApplied = -1f, _rimScale = -1f;
@@ -301,6 +307,8 @@ namespace Worldsmith.Book
             _shownTarget = 1f;
             _island = null;
             _pinchCard = null; // picked afresh by a pinch's own pose
+            _cardLatched = false;
+            _cardScale = 1f;
             _pageTextsAt = -10f; // the book's words are looked up afresh for each gesture
             if (!gameObject.activeSelf) gameObject.SetActive(true);
         }
@@ -437,7 +445,11 @@ namespace Worldsmith.Book
             _scale = ScaleFor(_gesture, _onVillager);
             // A card smaller than a seed card (a whisper card) is taken by a smaller hand, so the hand isn't the size of the card.
             var card = _gesture == GhostGesture.Pinch && !_onVillager ? CardToPinch() : null;
-            if (card != null) _scale *= Mathf.Clamp(CardWidth(card) / CardView.Size.x, 0.55f, 1f);
+            // Once the named card has gone (flying into its villager), the hand keeps the hold it had on it: no growing,
+            // no jump from its corner to its middle, while it lets go.
+            var latched = card == null && _cardLatched && _gesture == GhostGesture.Pinch && !ReferenceEquals(_heldCard, null);
+            if (card != null) _cardScale = Mathf.Clamp(CardWidth(card) / CardView.Size.x, 0.55f, 1f);
+            if (card != null || latched) _scale *= _cardScale;
             var rimWidth = RimFor(_gesture, _scale);
             if (Mathf.Abs(rimWidth - _rimApplied) > 1e-6f || Mathf.Abs(_scale - _rimScale) > 1e-4f) ApplyRim(rimWidth);
             // A hand's reaches and lifts shrink with it, so a small hand doesn't come in from a giant's distance.
@@ -447,7 +459,7 @@ namespace Worldsmith.Book
             // The side a pinch comes in from (and on a card, its corner) is picked while the hand is folded (each loop's
             // start), so it never swaps mid-reach.
             if (_gesture != GhostGesture.Pinch) _pinchSide = 1f;
-            else if (p < 0.06f || k < 0.02f) _pinchSide = card != null ? CardCorner(card, cam, right, screenUp, reachScale) : PinchSide(right);
+            else if (!latched && (p < 0.06f || k < 0.02f)) _pinchSide = card != null ? CardCorner(card, cam, right, screenUp, reachScale) : PinchSide(right);
             var fromLeft = _gesture == GhostGesture.Pinch && _pinchSide < 0f;
 
             SetActive(_right.Root, !fromLeft);
@@ -466,21 +478,39 @@ namespace Worldsmith.Book
                     // villager whose slip hangs on that side it comes in from the left instead, with the left hand.
                     var reach = CubicBezier.EaseOut.Evaluate(Mathf.Clamp01(p / 0.35f));
                     var pinch = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.5f, p)) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.75f, 0.9f, p)));
-                    var target = PinchPoint(right, up, screenUp);
+                    Vector3 target, lift;
+                    bool onCard;
+                    if (latched)
+                    {
+                        target = _cardPoint;
+                        lift = _cardLift;
+                        onCard = true;
+                    }
+                    else
+                    {
+                        target = PinchPoint(right, up, screenUp);
+                        onCard = _pinchCard != null;
+                        lift = onCard ? (_cornerUp ? screenUp : -screenUp) : up;
+                        if (onCard && ReferenceEquals(_pinchCard, _heldCard))
+                        {
+                            _cardPoint = target;
+                            _cardLift = lift;
+                            _cardLatched = true;
+                        }
+                    }
                     var side = fromLeft ? -1f : 1f;
                     var hand = fromLeft ? _left : _right;
                     // A card is taken by its outer corner, the hand lying nearly level outside it and coming in from below
                     // it (or from above, for the upper corner), as the viewer sees it, so the hand never lies over the card's
                     // words; anything else from above and the side.
-                    var rise = _pinchCard != null ? CardPinchRise : 0.7f;
-                    var lift = _pinchCard != null ? (_cornerUp ? screenUp : -screenUp) : up;
+                    var rise = onCard ? CardPinchRise : 0.7f;
                     var rot = Broadside(target, viewer, -right * side - lift * rise, true, 0.25f);
                     var meet = target + up * 0.003f + (right * (0.75f * side) + lift * (rise * 0.93f)) * Mathf.Lerp(0.06f * reachScale, 0f, reach);
                     // A card is reached for with the hand already shaped to pinch (the other fingers folded, little spread):
                     // an open hand reaching to the corner lays its fingers past the pinch point and over the words (round 13,
                     // 0:28, "Ilsa talks about you when you leave." under four open fingers).
-                    var shape = _pinchCard != null ? Mathf.Max(pinch, CardReachCurl * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.9f, 1f, p)))) : pinch;
-                    hand.Pose(shape, 0f, 0.35f, _pinchCard != null ? 0.25f : 1f);
+                    var shape = onCard ? Mathf.Max(pinch, CardReachCurl * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.9f, 1f, p)))) : pinch;
+                    hand.Pose(shape, 0f, 0.35f, onCard ? 0.25f : 1f);
                     Place(hand.Root, meet, rot, hand.PinchTip, k * _scale, viewer);
                     break;
                 }
