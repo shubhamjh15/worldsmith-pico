@@ -519,6 +519,20 @@ namespace Worldsmith.World
 
         private bool _spotAfresh;
 
+        /// <summary>
+        /// Places this villager's slip for the view it is read in (SlipView) at once, as a cut would on its next frame: its
+        /// spot picked afresh and drawn in toward the eye at once. For a recording that frames a shot round the slip
+        /// before the frame runs, so it measures the slip where it will hang, not where it hung for the last shot's view.
+        /// </summary>
+        public void PlaceSlipNow()
+        {
+            var cam = SlipView;
+            if (!Speaking || cam == null) return;
+            _spot = SpotFor(cam, null);
+            _pull = _pullTarget;
+            PlaceSpeech(cam);
+        }
+
         private static readonly System.Collections.Generic.List<SlipSide.Box> KeepClear = new System.Collections.Generic.List<SlipSide.Box>();
         private static readonly Vector3[] Corners = new Vector3[8];
 
