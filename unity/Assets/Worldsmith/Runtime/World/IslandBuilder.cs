@@ -26,7 +26,8 @@ namespace Worldsmith.World
     /// back (Paper.shader's _Backing), so a sheet standing up mid-fold, or the island's underside seen from low,
     /// reads as lit card and never as a dark slab.
     /// As it rises, a pen traces its coast in ink on the sea sheet (Core CoastTrace): one stroke from the front, round the
-    /// rock's coast and closed where it began, drawn over the rise and then settling into a quiet rim that stays.
+    /// rock's coast and closed where it began, drawn over the rise and then settling into a quiet rim that stays. A small
+    /// copy of the desk's red quill rides the stroke's wet tip while it is drawn, so the coast is seen being drawn.
     /// </summary>
     public sealed class IslandBuilder : MonoBehaviour
     {
@@ -124,6 +125,17 @@ namespace Worldsmith.World
         private Mesh _traceMesh;
         private Renderer _trace;
         private float _traceDrawn = -1f, _traceQuiet = -1f;
+        // The stroke's middle line (unit island space), kept for the quill that rides its tip, and the quill itself: a
+        // small copy of the desk's quill (BookView), under the root, so it goes with the world.
+        private float[] _traceX, _traceZ, _traceAlong;
+        private int _traceCount;
+        private Transform _pen;
+        private float _penShown = -1f;
+        // The pen quill's size (the desk quill's vane is 0.15) and how it leans: out from the island (so it stays off the
+        // island on screen, whichever side it is on), and trailing back from the way it moves, as a pen is drawn along.
+        private const float PenSize = 0.09f, PenLeanOut = 0.75f, PenTrail = 0.35f;
+        // The quill grows in over the first share of the stroke and lifts off and shrinks away over the last.
+        private const float PenIn = 0.03f, PenOut = 0.06f, PenLift = 0.02f;
         // How far above the sea sheet's top the stroke lies (metres), clear of it in depth.
         private const float TraceHeight = 0.00025f;
         // The stroke once it has settled: a softer, slightly see-through ink, so it stays as a rim and not a border.
@@ -622,6 +634,9 @@ namespace Worldsmith.World
             _liftApplied = -1f;
             _trace = null; // it lies on the sea sheet, under the root, and goes with it (its mesh is kept for the next world)
             _traceDrawn = _traceQuiet = -1f;
+            _pen = null; // under the root too
+            _penShown = -1f;
+            _traceCount = 0;
             HasCoast = false;
             // The old world's coastlines go with it (the plinth mesh is kept: it is not one of them).
             PaperMeshes.ClearContours();
@@ -827,6 +842,7 @@ namespace Worldsmith.World
                 var size = islandSize * Mathf.Lerp(0.9f, 1f, k0);
                 _plinth.localScale = new Vector3(size, PlinthThickness, size);
                 if (_biome != null) _biome.SetSea(k0);
+                PlaceCoastPen(); // again, on the sea as it now stands
             }
 
             // Once the top sheet has landed the landmark rises tier by tier, and the dressing pops up a beat
@@ -874,6 +890,7 @@ namespace Worldsmith.World
         private void SetLift(float x)
         {
             ApplyCoastTrace(x);
+            PlaceCoastPen();
             Lift = LiftHeight * Mathf.Max(0f, Back(x, LiftOvershoot));
             if (Mathf.Abs(Lift - _liftApplied) < 1e-5f) return;
             _liftApplied = Lift;
@@ -892,6 +909,9 @@ namespace Worldsmith.World
         {
             _trace = null;
             _traceDrawn = _traceQuiet = -1f;
+            _pen = null;
+            _penShown = -1f;
+            _traceCount = 0;
             var material = FolioMaterials.SeeThrough;
             if (material == null || sea == null || shape == null) return;
             var ring = shape.LayerRing(0);
@@ -900,6 +920,10 @@ namespace Worldsmith.World
             float[] x = new float[count], z = new float[count], along = new float[count];
             float[] ox = new float[count], oz = new float[count], ix = new float[count], iz = new float[count];
             CoastTrace.Trace(ring, CoastTrace.Gap, x, z, along);
+            _traceX = x;
+            _traceZ = z;
+            _traceAlong = along;
+            _traceCount = count;
             CoastTrace.Band(x, z, count, 0.5f * CoastTrace.Width, ox, oz, ix, iz);
 
             // The sheet's unit space: x and z are unit island, its top is at y = 0.5 and it is PlinthThickness tall.
@@ -941,7 +965,70 @@ namespace Worldsmith.World
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.enabled = false;
             _trace = r;
+            BuildCoastPen(sea.parent);
             ApplyCoastTrace(Lift > 0f ? 1f : 0f);
+            PlaceCoastPen();
+        }
+
+        /// <summary>
+        /// The quill that draws the coast: the desk quill's own meshes and colours (BookView.BuildQuill), smaller, with its
+        /// nib at the transform's origin and its shaft up its y axis. Hidden until the pen is drawing.
+        /// </summary>
+        private void BuildCoastPen(Transform parent)
+        {
+            if (parent == null) return;
+            var pen = new GameObject("Coast quill").transform;
+            pen.SetParent(parent, false);
+            // As the desk quill, scaled by PenSize / 0.15 and moved up so its shaft's end (the nib) is at the origin.
+            var k = PenSize / 0.15f;
+            Part("Vane", pen, PaperMeshes.Feather, new Vector3(PenSize, PenSize, PenSize), new Vector3(0f, 0.02f * k, 0f),
+                 FolioPalette.Accent, castShadows: true);
+            Part("Shaft", pen, PaperMeshes.Box, new Vector3(0.0025f * Mathf.Max(k, 0.8f), 0.15f * k, 0.0025f * Mathf.Max(k, 0.8f)),
+                 new Vector3(0f, 0.075f * k, 0f), FolioPalette.Paper, castShadows: false);
+            pen.gameObject.SetActive(false);
+            _pen = pen;
+        }
+
+        /// <summary>
+        /// Puts the quill's nib on the stroke's tip (CoastTrace.PenAt, on the sea sheet as it stands now), leaning out from
+        /// the island and trailing back from the way it moves, while the stroke is being drawn; it grows in at the start and
+        /// lifts off and shrinks away as the stroke closes. Hidden otherwise. No allocation.
+        /// </summary>
+        private void PlaceCoastPen()
+        {
+            if (_pen == null) return;
+            var drawn = _traceDrawn;
+            var sea = _trace != null ? _trace.transform.parent : null;
+            var on = sea != null && sea.gameObject.activeInHierarchy && drawn > 0.001f && drawn < 0.999f && _traceCount > 1;
+            if (!on)
+            {
+                if (_pen.gameObject.activeSelf) _pen.gameObject.SetActive(false);
+                _penShown = -1f;
+                return;
+            }
+            if (!CoastTrace.PenAt(_traceX, _traceZ, _traceAlong, _traceCount, drawn, out var px, out var pz, out var dx, out var dz))
+                return;
+            var grow = Mathf.Min(Mathf.SmoothStep(0f, 1f, drawn / PenIn), Mathf.SmoothStep(0f, 1f, (1f - drawn) / PenOut));
+            // The sheet's unit space: its top is at y = 0.5 and it is PlinthThickness tall; the stroke lies TraceHeight above
+            // it, and the nib on the stroke (lifted off it as the quill goes).
+            var up = sea.up;
+            var at = sea.TransformPoint(new Vector3(px, 0.5f + (TraceHeight + PenLift * (1f - grow)) / PlinthThickness, pz));
+            var heading = sea.TransformDirection(new Vector3(dx, 0f, dz));
+            var outward = sea.TransformDirection(new Vector3(px, 0f, pz));
+            heading = heading.sqrMagnitude > 1e-12f ? heading.normalized : sea.right;
+            outward = outward.sqrMagnitude > 1e-12f ? outward.normalized : -sea.forward;
+            var shaft = (up + outward * PenLeanOut - heading * PenTrail).normalized;
+            // The vane's flat face turned out from the island, toward whoever watches it from outside.
+            var face = Vector3.ProjectOnPlane(outward, shaft);
+            if (face.sqrMagnitude < 1e-8f) face = Vector3.ProjectOnPlane(heading, shaft);
+            _pen.SetPositionAndRotation(at, Quaternion.LookRotation(face.normalized, shaft));
+            if (Mathf.Abs(grow - _penShown) > 1e-4f)
+            {
+                var s = Mathf.Max(0.001f, grow);
+                _pen.localScale = new Vector3(s, s, s);
+                _penShown = grow;
+            }
+            if (!_pen.gameObject.activeSelf) _pen.gameObject.SetActive(true);
         }
 
         /// <summary>
