@@ -276,6 +276,11 @@ namespace Worldsmith.Tests
             Assert.AreEqual("square", OfflineVillageBrain.MadeThing("Light the whole square before the caravan comes"));
             Assert.AreEqual("chimes", OfflineVillageBrain.MadeThing("Mend all the chimes"));
             Assert.AreEqual("Look what I made! My lantern!", OfflineVillageBrain.CelebrateCall(Temper.Dreamy, "Carve a lantern"));
+            // Round 11: under the giant's rainbow, "It happened! It really happened!" said nothing of what had.
+            Assert.AreEqual("It happened! The giant parted the clouds!",
+                            OfflineVillageBrain.CelebrateCall(Temper.Dreamy, "Be the first to read the mountain's moods", skyJustParted: true));
+            Assert.AreEqual("Look what I made! My lantern!", OfflineVillageBrain.CelebrateCall(Temper.Dreamy, "Carve a lantern", skyJustParted: true));
+            StringAssert.DoesNotContain("giant", OfflineVillageBrain.CelebrateCall(Temper.Dreamy, "Be the first to read the mountain's moods"));
             foreach (Temper t in System.Enum.GetValues(typeof(Temper)))
             {
                 // A finished making goal names what was made, so the line has something to point at.

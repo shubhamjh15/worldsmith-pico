@@ -136,6 +136,14 @@ namespace Worldsmith.World
         private const float PenSize = 0.09f, PenLeanOut = 0.75f, PenTrail = 0.35f;
         // The quill grows in over the first share of the stroke and lifts off and shrinks away over the last.
         private const float PenIn = 0.03f, PenOut = 0.06f, PenLift = 0.02f;
+
+        /// <summary>
+        /// How far the coast quill has grown in (0 to 1) as of frame CoastPenFrame: the desk's quill (BookView) gives way
+        /// to it by as much, so one red quill is on screen at a time (round 11's film showed two pens, one drawing the coast
+        /// and one standing in the pot). Stale once CoastPenFrame is more than a frame old.
+        /// </summary>
+        public static float CoastPenShown { get; private set; }
+        public static int CoastPenFrame { get; private set; } = -1;
         // How far above the sea sheet's top the stroke lies (metres), clear of it in depth.
         private const float TraceHeight = 0.00025f;
         // The stroke once it has settled: a softer, slightly see-through ink, so it stays as a rim and not a border.
@@ -1003,7 +1011,12 @@ namespace Worldsmith.World
             var on = sea != null && sea.gameObject.activeInHierarchy && drawn > 0.001f && drawn < 0.999f && _traceCount > 1;
             if (!on)
             {
-                if (_pen.gameObject.activeSelf) _pen.gameObject.SetActive(false);
+                if (_pen.gameObject.activeSelf)
+                {
+                    _pen.gameObject.SetActive(false);
+                    CoastPenShown = 0f;
+                    CoastPenFrame = Time.frameCount;
+                }
                 _penShown = -1f;
                 return;
             }
@@ -1030,6 +1043,8 @@ namespace Worldsmith.World
                 _penShown = grow;
             }
             if (!_pen.gameObject.activeSelf) _pen.gameObject.SetActive(true);
+            CoastPenShown = grow;
+            CoastPenFrame = Time.frameCount;
         }
 
         /// <summary>

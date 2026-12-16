@@ -319,7 +319,7 @@ namespace Worldsmith.Core
         /// <summary>
         /// What a villager says on turning to a friend: about the friend's own work (TalkAbout) when their role, goal or
         /// workplace is known, and a plain greeting only when none is. A dreamy villager still asks what the giant's
-        /// newest deed means. Round 10's film ended on "Are you all right, Kesh?", said to the grove keeper who counts
+        /// newest deed means (a rainbow's question is kept for the night: WonderWaits). Round 10's film ended on "Are you all right, Kesh?", said to the grove keeper who counts
         /// water in sips.
         /// </summary>
         private static string TalkSay(Who w, VillagerPlan friend)
@@ -331,7 +331,9 @@ namespace Worldsmith.Core
                 $"{f}! Sit, tell me everything.", $"{f}! You'll never guess my day.",
                 $"Long {w.Waking}, {f}?", $"Are you all right, {f}?",
                 $"Still standing, {f}?", $"Your day can't beat mine, {f}.",
-                $"Did you see the sky, {f}?", NewestDeed(w.Sim, out _) != null ? AskWhatItMeans(f) : $"Did you dream last night, {f}?",
+                $"Did you see the sky, {f}?",
+                NewestDeed(w.Sim, out _) == null ? $"Did you dream last night, {f}?"
+                    : WonderWaits(w.Sim) ? $"Did you see the rainbow, {f}?" : AskWhatItMeans(f),
             };
             var t = (int)w.Temper * 2;
             var asks = w.Temper == Temper.Dreamy && NewestDeed(w.Sim, out _) != null;

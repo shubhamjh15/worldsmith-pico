@@ -50,8 +50,9 @@ does not meet the rules yet: keep working on the emulator (or a headset) rather 
    whisper cards and the villager's reply, rain over a building, sun, night with lanterns, the paper bridge on day 2,
    the outpost on day 3 and the chronicle. After the chronicle the New page ribbon turns the page and two more
    Showcase worlds, The Glass Reef and Lanterns of the Long Dune, each rise in about three seconds (seed sentence,
-   island folding up, name on the page; shots `second-world` and `third-world`, stills 14a and 14b), adding about
-   7 seconds before the closing fade. Pinches and palms go in through the same input path as a tracked hand;
+   island folding up, name on the page; shots `second-world` and `third-world`, stills 14a and 14b), the page's leaf
+   lifting and folding over at each turn. The film ends on the last world's named page, held 1.5 s (shot `end-page`),
+   before the closing fade. Pinches and palms go in through the same input path as a tracked hand;
    no hands are drawn. Sun after rain now draws the rainbow the villagers call out, and the cuts carry the app's own
    sound, recorded in step with the frames (`capture/audio.wav`); this version has not been filmed yet.
 2. Cut short close-ups from it for shots 1 to 8 (shot 4 without the held thought) and 12, next to the emulator
