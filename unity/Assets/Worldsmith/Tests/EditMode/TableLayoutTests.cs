@@ -8,8 +8,11 @@ namespace Worldsmith.Tests
     /// <summary>Seed cards on the page and villagers on the island: nothing laid out may cover or pass through anything else.</summary>
     public class TableLayoutTests
     {
-        // The atlas's right page, less its margins and the band the hint slip lies over, and a seed card (see BookView, CardView).
+        // The atlas's right page, less its margins and the band the hint slip lies over, and a card of round 8's seed-card
+        // shape (the layout's rules hold for any card; see BookView, CardView).
         private const float AreaW = 0.32f, AreaD = 0.32f, CardW = 0.18f, CardH = 0.09f;
+        // Today's seed card (CardView.Size): wider, so a sentence takes fewer, larger lines.
+        private const float SeedW = 0.24f;
         private const float Lean = 72f, Sight = 25f, Gap = 0.01f, Spread = 1.5f;
 
         [Test]
@@ -111,6 +114,58 @@ namespace Worldsmith.Tests
                 {
                     Assert.AreEqual(r.Pitch, rows[i - 1] - rows[i], 1e-5f, $"{n} cards: rows {i - 1} and {i} are not evenly spaced");
                     Assert.GreaterOrEqual(rows[i - 1] - rows[i], r.LeastPitch * r.Scale - 1e-5f, $"{n} cards: rows {i - 1} and {i} are too close");
+                }
+            }
+        }
+
+        [Test]
+        public void ThreeWideSeedCardsStandInOneColumnAtAReadableSize()
+        {
+            // The film's hook: three seed cards. The wide card must not cost them size: one column, as tall on the page as
+            // round 8's narrower cards, and a good deal wider, so the same sentence sets in bigger type.
+            var wide = SeedCardLayout.Arrange(3, AreaW, AreaD, SeedW, CardH, Lean, Sight, Gap, Spread);
+            var old = SeedCardLayout.Arrange(3, AreaW, AreaD, CardW, CardH, Lean, Sight, Gap, Spread);
+            Assert.AreEqual(1, wide.Columns);
+            Assert.AreEqual(3, wide.Rows);
+            Assert.AreEqual(old.Scale, wide.Scale, 1e-5f, "the page's depth, not its width, sets their size");
+            Assert.Greater(wide.Scale, 0.75f);
+            Assert.GreaterOrEqual(SeedW * wide.Scale, 0.19f, "at least 19 cm wide on the page");
+            Assert.GreaterOrEqual(SeedW * wide.Scale / (CardW * old.Scale), 1.3f);
+            var hidden = wide.StandHeight / (float)Math.Tan(Sight * Math.PI / 180.0);
+            for (var i = 0; i < 3; i++)
+            {
+                var s = wide.Slots[i];
+                Assert.AreEqual(0f, s.X, 1e-5f, "one column, centred on the page");
+                Assert.LessOrEqual(SeedW * s.Scale * 0.5f, AreaW * 0.5f + 1e-5f, "inside the page's sides");
+                Assert.LessOrEqual(Math.Abs(s.Z) + wide.FootDepth * s.Scale * 0.5f, AreaD * 0.5f + 1e-5f, "inside its top and bottom");
+                if (i == 0) continue;
+                // The card in front (i) never hides the one behind it (i - 1).
+                var frontBack = s.Z + (wide.FootDepth * 0.5f + hidden) * s.Scale;
+                var behindFront = wide.Slots[i - 1].Z - wide.FootDepth * 0.5f * wide.Slots[i - 1].Scale;
+                Assert.LessOrEqual(frontBack, behindFront + 1e-5f, $"card {i} hides card {i - 1}");
+            }
+        }
+
+        [Test]
+        public void WideSeedCardsStayInsideAndApartAtEveryCount()
+        {
+            for (var n = 1; n <= 8; n++)
+            {
+                var r = SeedCardLayout.Arrange(n, AreaW, AreaD, SeedW, CardH, Lean, Sight, Gap, Spread);
+                Assert.AreEqual(n, r.Slots.Length);
+                Assert.Greater(r.Scale, 0.3f, $"{n} cards stay readable");
+                for (var i = 0; i < n; i++)
+                {
+                    var a = r.Slots[i];
+                    Assert.LessOrEqual(Math.Abs(a.X) + SeedW * a.Scale * 0.5f, AreaW * 0.5f + 1e-5f, $"{n} cards: a card hangs past the side");
+                    Assert.LessOrEqual(Math.Abs(a.Z) + r.FootDepth * a.Scale * 0.5f, AreaD * 0.5f + 1e-5f, $"{n} cards: a card hangs past the top or bottom");
+                    for (var j = i + 1; j < n; j++)
+                    {
+                        var b = r.Slots[j];
+                        var apartX = Math.Abs(a.X - b.X) >= SeedW * a.Scale - 1e-5f;
+                        var apartZ = Math.Abs(a.Z - b.Z) >= r.FootDepth * a.Scale - 1e-5f;
+                        Assert.IsTrue(apartX || apartZ, $"{n} cards: cards {i} and {j} overlap");
+                    }
                 }
             }
         }

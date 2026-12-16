@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.XR;
 using Worldsmith.Core.Interaction;
+using Worldsmith.World;
+using Vec3 = Worldsmith.Core.Room.Vec3;
 #if WS_PICO_XR && UNITY_ANDROID && !UNITY_EDITOR
 using ByteDance.PICO.XR;
 #endif
@@ -19,8 +21,11 @@ namespace Worldsmith.Input
     /// </summary>
     public sealed class GazeInput : MonoBehaviour
     {
-        [Tooltip("Villagers are tiny, so the gaze ray is a thin cone rather than a line.")]
-        public float gazeRadius = 0.025f;
+        [Tooltip("Villagers are tiny, so the gaze is a thin cone rather than a line: degrees off the line of sight, to the nearest " +
+                 "point of a villager's body, that still count as looking at them. An angle, so it means the same near and far.")]
+        public float gazeDegrees = GazePick.RadiusDegrees;
+        [Tooltip("Degrees of lead the villager already looked at keeps over a neighbour, so the pick doesn't flicker as the eye trembles.")]
+        public float holdDegrees = GazePick.HoldDegrees;
         public float maxDistance = 3f;
         [Tooltip("Layers the gaze can land on. Put villagers on their own layer and pick only it to skip everything else.")]
         public LayerMask layers = ~0;
@@ -41,11 +46,14 @@ namespace Worldsmith.Input
 
         private readonly GazeAttention _attention = new GazeAttention();
         private readonly List<InputDevice> _devices = new List<InputDevice>();
-        // Big enough that the island, buildings and cards in the way never crowd a villager out of the results.
-        private readonly RaycastHit[] _hits = new RaycastHit[16];
-        // Collider to villager (null for anything that isn't a villager), so the hierarchy is searched
-        // once per collider rather than for every hit on every frame. Cleared when it grows stale.
-        private readonly Dictionary<Collider, HandTargetable> _villagerOf = new Dictionary<Collider, HandTargetable>();
+        // Every villager near the line of sight this frame, and its target, in step.
+        private readonly List<GazePick.Candidate> _candidates = new List<GazePick.Candidate>();
+        private readonly List<HandTargetable> _candidateTargets = new List<HandTargetable>();
+        // Villager to its target, so it is looked up once rather than every frame. Cleared when it grows stale.
+        private readonly Dictionary<VillagerView, HandTargetable> _targetOf = new Dictionary<VillagerView, HandTargetable>();
+        private string _picked; // the villager the gaze rested on last frame, held against a slightly nearer neighbour
+        // A paper doll is slim; the least body radius counted, metres, so a look at its edge still lands on it.
+        private const float MinBodyRadius = 0.004f;
         private float _nextDeviceScan;
         private InputDevice _eyes;
         private bool _loggedSource, _loggedEyes;
@@ -167,26 +175,47 @@ namespace Worldsmith.Input
             return best;
         }
 
+        /// <summary>
+        /// The villager the gaze rests on: of every villager on show within <see cref="gazeDegrees"/> of the line of sight
+        /// (measured to the nearest point of their body, feet to head), the one nearest the line by angle, with the one
+        /// looked at last frame held by <see cref="holdDegrees"/> (GazePick). Not the nearest along the line: at close range
+        /// a villager crossing just in front of the eye, a little off the line, would win over the one looked at.
+        /// </summary>
         private HandTargetable VillagerUnder(Ray ray)
         {
-            var n = Physics.SphereCastNonAlloc(ray, gazeRadius, _hits, maxDistance, layers, QueryTriggerInteraction.Collide);
-            if (_villagerOf.Count > 512) _villagerOf.Clear(); // worlds come and go; never let the cache grow without bound
-            HandTargetable best = null;
-            var bestDistance = float.MaxValue;
-            for (var i = 0; i < n; i++)
+            _candidates.Clear();
+            _candidateTargets.Clear();
+            if (_targetOf.Count > 512) _targetOf.Clear(); // worlds come and go; never let the cache grow without bound
+            var eye = ToVec(ray.origin);
+            var dir = ToVec(ray.direction);
+            var reach = maxDistance * maxDistance;
+            var live = VillagerView.Live;
+            for (var i = 0; i < live.Count; i++)
             {
-                var c = _hits[i].collider;
-                if (c == null) continue;
-                if (!_villagerOf.TryGetValue(c, out var villager))
+                var v = live[i];
+                if (v == null || !v.isActiveAndEnabled) continue;
+                if ((layers.value & (1 << v.gameObject.layer)) == 0) continue;
+                if (!_targetOf.TryGetValue(v, out var target) || target == null)
                 {
-                    var t = c.GetComponentInParent<HandTargetable>();
-                    villager = t != null && t.kind == TargetKind.Villager ? t : null;
-                    _villagerOf[c] = villager;
+                    target = v.GetComponent<HandTargetable>();
+                    _targetOf[v] = target;
                 }
-                if (villager == null || villager.id == null) continue; // also skips one destroyed since it was cached
-                if (_hits[i].distance < bestDistance) { bestDistance = _hits[i].distance; best = villager; RestingPoint = _hits[i].point; }
+                if (target == null || target.kind != TargetKind.Villager || string.IsNullOrEmpty(target.id) || !target.isActiveAndEnabled) continue;
+                var feet = v.transform.position;
+                if ((feet - ray.origin).sqrMagnitude > reach) continue;
+                var radius = Mathf.Max(v.FootRadius, MinBodyRadius);
+                if (!GazePick.Measure(target.id, eye, dir, ToVec(feet), ToVec(v.HeadTop), radius, out var c)) continue;
+                _candidates.Add(c);
+                _candidateTargets.Add(target);
             }
-            return best;
+            var pick = GazePick.Choose(_candidates, _picked, gazeDegrees, holdDegrees);
+            if (pick < 0) { _picked = null; return null; }
+            _picked = _candidates[pick].Id;
+            var p = _candidates[pick].Point;
+            RestingPoint = new Vector3(p.x, p.y, p.z);
+            return _candidateTargets[pick];
         }
+
+        private static Vec3 ToVec(Vector3 v) => new Vec3(v.x, v.y, v.z);
     }
 }

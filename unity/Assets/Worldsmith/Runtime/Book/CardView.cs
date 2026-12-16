@@ -21,8 +21,12 @@ namespace Worldsmith.Book
     /// </summary>
     public sealed class CardView : MonoBehaviour
     {
-        /// <summary>Card face in metres: wide enough for a seed sentence at a readable size.</summary>
-        public static readonly Vector2 Size = new Vector2(0.18f, 0.09f);
+        /// <summary>
+        /// Card face in metres: wide enough for a seed sentence at a readable size. The seed cards stand in one column on
+        /// the right page, where the page's depth, not its width, limits how tall they can be (SeedCardLayout), so the
+        /// card is wide: a sentence then takes three short lines at a large type size, not four or five small ones.
+        /// </summary>
+        public static readonly Vector2 Size = new Vector2(0.24f, 0.09f);
 
         /// <summary>A whisper or note card's face in metres: small enough to hang beside a villager.</summary>
         public static readonly Vector2 SmallSize = new Vector2(0.11f, 0.052f);
@@ -38,13 +42,13 @@ namespace Worldsmith.Book
             public float Roll;
 
             /// <summary>A seed card on the blank page.</summary>
-            public static Style Seed => new Style { Size = CardView.Size, MinFont = SeedMinFontSize, MaxFont = MaxFontSize, Intent = -1 };
+            public static Style Seed => new Style { Size = CardView.Size, MinFont = SeedMinFontSize, MaxFont = SeedMaxFontSize, Intent = -1 };
 
             /// <summary>A seed card scaled by <paramref name="k"/> (1 = full size), its type scaled with it.</summary>
             public static Style SeedAt(float k)
             {
                 k = Mathf.Clamp(k, 0.3f, 1f);
-                return new Style { Size = CardView.Size * k, MinFont = SeedMinFontSize * k, MaxFont = MaxFontSize * k, Intent = -1 };
+                return new Style { Size = CardView.Size * k, MinFont = SeedMinFontSize * k, MaxFont = SeedMaxFontSize * k, Intent = -1 };
             }
 
             /// <summary>A small card: a whisper (with its intent) or a note about a building (intent -1).</summary>
@@ -64,8 +68,10 @@ namespace Worldsmith.Book
         // TextMeshPro world units: 0.15 is a 15 mm em, a cap height of about 10.5 mm in Fraunces.
         private const float MinFontSize = 0.15f;
         private const float MaxFontSize = 0.18f;
-        // A long seed sentence may shrink this far before it would be cut short with an ellipsis.
+        // A long seed sentence may shrink this far before it would be cut short with an ellipsis; a short one may grow
+        // to the largest (a 20 mm em at full size) so it reads in a 720p film and on a phone.
         private const float SeedMinFontSize = 0.11f;
+        private const float SeedMaxFontSize = 0.2f;
         private const float Thickness = 0.002f;
 
         public string Text { get; private set; }
@@ -221,7 +227,10 @@ namespace Worldsmith.Book
 
         /// <summary>
         /// The largest type size (between the card's least and greatest) at which its words fit the face whole, measured
-        /// without auto-sizing, so a row of cards can share one size (SetFontSize).
+        /// without auto-sizing, so a row of cards can share one size (SetFontSize). The words are wrapped here the way the
+        /// label wraps them (greedily, at spaces) and measured a line at a time: TextMeshPro's preferred width is the width
+        /// of the text unwrapped, so measuring the whole sentence against the face's width never fits, and every card fell
+        /// to its least size (round 6's cards read at a 6 px x-height in a 1080p film).
         /// </summary>
         public float FittingFontSize()
         {
@@ -230,7 +239,7 @@ namespace Worldsmith.Book
             var size = _label.fontSize;
             var lo = _label.fontSizeMin;
             var hi = Mathf.Max(lo, _label.fontSizeMax);
-            var box = _label.rectTransform.sizeDelta;
+            var box = _label.rectTransform.sizeDelta * FitSlack;
             _label.enableAutoSizing = false;
             var fit = lo;
             if (FitsAt(hi, box)) fit = hi;
@@ -243,15 +252,42 @@ namespace Worldsmith.Book
                 }
             _label.fontSize = size;
             _label.enableAutoSizing = auto;
+            _label.text = Text; // measuring may leave another string in the label
             return fit;
         }
 
+        // A little room kept inside the face when fitting, for the difference between this wrap and the label's own.
+        private const float FitSlack = 0.97f;
+        // Wide and tall enough that a single line is never wrapped while it is measured.
+        private const float Unbounded = 1000f;
+        private static readonly char[] Spaces = { ' ' };
+        private readonly System.Text.StringBuilder _lines = new System.Text.StringBuilder();
+        private readonly System.Text.StringBuilder _line = new System.Text.StringBuilder();
+
+        /// <summary>Whether the card's words, wrapped at spaces into the face's width at this size, fit its height.</summary>
         private bool FitsAt(float size, Vector2 box)
         {
             _label.fontSize = size;
-            var need = _label.GetPreferredValues(_label.text, box.x, box.y);
-            return need.x <= box.x + 1e-4f && need.y <= box.y + 1e-4f;
+            var words = (Text ?? "").Split(Spaces, System.StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0) return true;
+            _lines.Clear();
+            _line.Clear();
+            foreach (var word in words)
+            {
+                if (LineWidth(word) > box.x) return false; // a word wider than the face would be broken mid-word
+                if (_line.Length == 0) { _line.Append(word); continue; }
+                var longer = _line.ToString() + " " + word;
+                if (LineWidth(longer) <= box.x) { _line.Append(' ').Append(word); continue; }
+                if (_lines.Length > 0) _lines.Append('\n');
+                _lines.Append(_line);
+                _line.Clear().Append(word);
+            }
+            if (_lines.Length > 0) _lines.Append('\n');
+            _lines.Append(_line);
+            return _label.GetPreferredValues(_lines.ToString(), Unbounded, Unbounded).y <= box.y;
         }
+
+        private float LineWidth(string line) => _label.GetPreferredValues(line, Unbounded, Unbounded).x;
 
         /// <summary>Sets the card's words at one type size (no auto-sizing), as FittingFontSize measured it.</summary>
         public void SetFontSize(float size)

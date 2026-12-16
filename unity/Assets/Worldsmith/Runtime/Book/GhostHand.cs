@@ -42,8 +42,24 @@ namespace Worldsmith.Book
     /// </summary>
     public sealed class GhostHand : MonoBehaviour
     {
+        /// <summary>How much a hand taking a card by its side edge rises from level (the fingers' downward share): low, so it
+        /// lies beside the card it takes rather than over the card behind it.</summary>
+        private const float CardPinchRise = 0.25f;
+
         /// <summary>Seconds for one loop of a gesture.</summary>
         public const float LoopSeconds = 2f;
+
+        /// <summary>
+        /// Seconds for one loop of the stretch: longer than the others, so the two hands meet, pinch, and are seen to pull
+        /// apart (over <see cref="StretchPullSeconds"/>) and hold before they fold away.
+        /// </summary>
+        public const float StretchLoopSeconds = 3f;
+
+        /// <summary>How long the stretching hands take to pull from <see cref="StretchStart"/> to <see cref="StretchHalf"/>.</summary>
+        public const float StretchPullSeconds = 1.2f;
+
+        /// <summary>Where in the stretch's loop (0..1) the pull starts: once the hands have met and pinched.</summary>
+        public const float StretchPullFrom = 0.3f;
 
         private static GhostHand _instance;
 
@@ -105,20 +121,29 @@ namespace Worldsmith.Book
         /// <summary>A palm held over the island for rain or sun: about the size of a cloud over a house.</summary>
         public const float WeatherScale = 0.5f;
 
-        /// <summary>The two hands of the stretch: smaller than a hand over the book, so the pair stays clear of the page's words.</summary>
-        public const float StretchScale = 0.5f;
+        /// <summary>
+        /// The two hands of the stretch: the size of the rain palm, so the pair reads as hands at the same framing (round 6
+        /// filmed them as two specks), and smaller than a hand over the book, so they fit on the open paper between words.
+        /// </summary>
+        public const float StretchScale = WeatherScale;
 
-        /// <summary>How far above the point it acts on the stretch's pinch is held, metres.</summary>
-        public const float StretchLift = 0.11f;
+        /// <summary>
+        /// How far above the point it acts on the stretch's pinch is held, metres: low over the paper, so the hands are
+        /// seen against the page they stand over, not floating past its far edge (round 6 held them 11 cm up).
+        /// </summary>
+        public const float StretchLift = 0.045f;
 
         /// <summary>A look's fingertip hovers at least this far above the tallest roof near the villager, metres.</summary>
         public const float LookOverRoofs = 0.04f;
 
         /// <summary>The furthest each stretching hand pulls from the middle, metres: wide enough to read, not across the book.</summary>
-        public const float StretchHalf = 0.075f;
+        public const float StretchHalf = 0.072f;
 
-        /// <summary>Where the stretching hands start, pinched close together: this far each side of the middle, metres.</summary>
-        public const float StretchStart = 0.022f;
+        /// <summary>
+        /// Where the stretching hands start, pinched and all but touching: this far each side of the middle, metres. They
+        /// pull 2 * (StretchHalf - StretchStart), 12 cm, apart.
+        /// </summary>
+        public const float StretchStart = 0.012f;
 
         /// <summary>The hand never comes closer to the viewer's eye than this, metres, so it can't fill the view.</summary>
         public const float NearestToEye = 0.22f;
@@ -194,6 +219,7 @@ namespace Worldsmith.Book
             _gesture = gesture;
             _shownTarget = 1f;
             _island = null;
+            _pinchCard = null; // picked afresh by a pinch's own pose
             _pageTextsAt = -10f; // the book's words are looked up afresh for each gesture
             if (!gameObject.activeSelf) gameObject.SetActive(true);
         }
@@ -240,7 +266,8 @@ namespace Worldsmith.Book
             }
             _clock += dt;
             if (_follow != null) _at = _follow.position + _offset;
-            var p = (_clock % LoopSeconds) / LoopSeconds;
+            var loop = _gesture == GhostGesture.Stretch ? StretchLoopSeconds : LoopSeconds;
+            var p = (_clock % loop) / loop;
             Pose(p);
         }
 
@@ -288,8 +315,11 @@ namespace Worldsmith.Book
                     var target = PinchPoint(right, up);
                     var side = fromLeft ? -1f : 1f;
                     var hand = fromLeft ? _left : _right;
-                    var rot = Broadside(target, viewer, -right * side - up * 0.7f, true, 0.25f);
-                    var meet = target + up * 0.003f + (right * (0.75f * side) + up * 0.65f) * Mathf.Lerp(0.06f * reachScale, 0f, reach);
+                    // A card is taken from the side, the hand lying nearly level beside it, so the hand stays beside the
+                    // column of seed cards instead of over the card behind it; anything else from above and the side.
+                    var rise = _pinchCard != null ? CardPinchRise : 0.7f;
+                    var rot = Broadside(target, viewer, -right * side - up * rise, true, 0.25f);
+                    var meet = target + up * 0.003f + (right * (0.75f * side) + up * (rise * 0.93f)) * Mathf.Lerp(0.06f * reachScale, 0f, reach);
                     hand.Pose(pinch, 0f, 0.35f, 1f);
                     Place(hand.Root, meet, rot, hand.PinchTip, k * _scale, viewer);
                     break;
@@ -317,10 +347,12 @@ namespace Worldsmith.Book
                 }
                 case GhostGesture.Stretch:
                 {
-                    // Both hands pinch close together, then pull apart, a short way: far enough to read as a stretch,
-                    // never so far that one ends up across the other page or over the words beside the island.
-                    var pinch = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.05f, 0.25f, p));
-                    var apart = CubicBezier.EaseInOut.Evaluate(Mathf.InverseLerp(0.3f, 0.85f, p));
+                    // Both hands come in all but touching and pinch, then pull apart (StretchPullSeconds, 12 cm) and hold
+                    // before they fold away: far enough to read as a stretch, never so far that one ends up across the
+                    // other page or over the words beside the island.
+                    var pinch = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.05f, 0.22f, p));
+                    var pullTo = StretchPullFrom + StretchPullSeconds / StretchLoopSeconds;
+                    var apart = CubicBezier.EaseInOut.Evaluate(Mathf.InverseLerp(StretchPullFrom, pullTo, p));
                     var half = Mathf.Lerp(StretchStart, StretchHalf, apart);
                     // Each hand stands up to the viewer, its back to them, fingers pointing down and in to the pinch.
                     var centre = _at + up * StretchLift;
@@ -498,8 +530,9 @@ namespace Worldsmith.Book
                     if (palmR > 0f && PushOff(cam, palm, palmR, ref push)) moved = true;
                     continue;
                 }
+                // With no card picked, the one at the spot is the one acted on; once one is picked, its neighbours are words to keep off.
                 var half = Mathf.Max(card.FaceSize.x, card.FaceSize.y) * 0.5f + 0.01f;
-                if ((card.transform.position - _at).sqrMagnitude < half * half) continue;
+                if (_pinchCard == null && (card.transform.position - _at).sqrMagnitude < half * half) continue;
                 if (PushOff(cam, p, rv, ref push)) moved = true;
             }
             // The words printed on the book: the hand lifts or steps off them (any way: they lie flat under it).
