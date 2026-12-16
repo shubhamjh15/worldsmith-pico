@@ -143,7 +143,16 @@ namespace Worldsmith.Core
         /// The village's beliefs about the giant. When set, TickRequestJson sends Faith.Summary() as the
         /// optional "faith" field, and the giant's deeds are noted with their places so tenets name them.
         /// </summary>
-        public Faith Faith { get; set; }
+        public Faith Faith
+        {
+            get => _faith;
+            set
+            {
+                _faith = value;
+                if (_faith != null) _faith.Turn = Turn;
+            }
+        }
+        private Faith _faith;
 
         /// <summary>A running drought that the giant's rain has not yet broken, or null.</summary>
         public WorldEvent Drought => _drought != null && !_resolved.Contains(_drought) ? _drought : null;
@@ -403,6 +412,7 @@ namespace Worldsmith.Core
             QueueChronicle(VillageStory.DroughtBroken);
             Remember("Village: " + VillageStory.DroughtBroken);
             foreach (var v in _villagers) AddMemory(v, $"Day {Day}: the giant's rain broke the drought.", true);
+            if (_faith != null) _faith.Turn = Turn;
             Faith?.Wonder(IntentKind.Rain, $"{where}, and broke the drought"); // the whole village saw it: written at once
         }
 
@@ -419,6 +429,7 @@ namespace Worldsmith.Core
             RainbowTurn = Turn;
             QueueChronicle(VillageStory.RainbowLine(RainbowPlace));
             // Sun that stands a rainbow over the giant's own rain is a wonder the whole village saw: written at once.
+            if (_faith != null) _faith.Turn = Turn;
             Faith?.Wonder(IntentKind.Sun, $"{(over != null ? VillageText.Place(over) : "the whole village")} and raised a rainbow");
         }
 
@@ -525,6 +536,7 @@ namespace Worldsmith.Core
                 AddHistory(chronicle);
             }
             Turn++;
+            if (_faith != null) _faith.Turn = Turn; // a wonder seen last turn no longer waits for its deed
         }
 
         private static bool IsWork(string action) =>

@@ -321,7 +321,7 @@ namespace Worldsmith.Core
             $"{f}! Sit, tell me everything.", $"{f}! You'll never guess my day.",
             $"Long {w.Waking}, {f}?", $"Are you all right, {f}?",
             $"Still standing, {f}?", $"Your day can't beat mine, {f}.",
-            $"Did you see the sky, {f}?", $"What do you think it means, {f}?");
+            $"Did you see the sky, {f}?", NewestDeed(w.Sim, out _) != null ? AskWhatItMeans(f) : $"Did you dream last night, {f}?");
 
         private static Pool SleepLines(Who w)
         {

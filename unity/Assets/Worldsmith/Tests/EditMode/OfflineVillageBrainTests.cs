@@ -124,6 +124,53 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void AskedWhatItMeansAVillagerNamesTheGiantsDeed()
+        {
+            var sim = new VillageSimulation(World());
+            Assert.IsNull(OfflineVillageBrain.NewestDeed(sim, out _), "nothing done yet: nothing to ask about");
+            Assert.IsNull(OfflineVillageBrain.Meaning(sim, Temper.Dreamy, 0));
+            sim.RecordPlayerAction("The giant's lowered hand brought rain to the Farm.");
+            Assert.AreEqual("rain", OfflineVillageBrain.NewestDeed(sim, out var where));
+            Assert.AreEqual("farm", where?.id);
+            sim.Villagers[0].Say = OfflineVillageBrain.AskWhatItMeans("Bo");
+            sim.Villagers[0].Action = VillageVocabulary.Talk;
+            var r = new OfflineVillageBrain().Decide(sim);
+            var bo = r.intents.Find(i => i.villagerId == "b");
+            Assert.AreEqual(VillageVocabulary.Talk, bo.action);
+            Assert.AreEqual("a", bo.target, "Bo turns to Ada, who asked");
+            Assert.IsNotNull(bo.say);
+            StringAssert.Contains("giant", bo.say);
+            StringAssert.Contains("rain", bo.say);
+            foreach (Temper t in System.Enum.GetValues(typeof(Temper)))
+                for (var pick = 0; pick < 2; pick++)
+                {
+                    var line = OfflineVillageBrain.Meaning(sim, t, pick);
+                    StringAssert.Contains("giant", line);
+                    Assert.LessOrEqual(line.Length, OfflineVillageBrain.MaxSay, line);
+                }
+            // A rarer deed in the same turn is the one named.
+            sim.RecordPlayerAction("The giant left a gift by the Well.");
+            Assert.AreEqual("gift", OfflineVillageBrain.NewestDeed(sim, out _));
+            var long_ = new VillageSimulation(World());
+            long_.World.structures[2].name = "Very Long Terraces Of The Old Ash Mountain Folk";
+            long_.RecordPlayerAction("The giant's lowered hand brought rain to the Very Long Terraces Of The Old Ash Mountain Folk.");
+            foreach (Temper t in System.Enum.GetValues(typeof(Temper)))
+                Assert.LessOrEqual(OfflineVillageBrain.Meaning(long_, t, 1).Length, OfflineVillageBrain.MaxSay);
+        }
+
+        [Test]
+        public void TheVillageKeepsItsFaithInStepWithItsTurns()
+        {
+            var sim = new VillageSimulation(World());
+            var f = new Worldsmith.Core.Room.Faith();
+            sim.Faith = f;
+            Assert.AreEqual(sim.Turn, f.Turn);
+            sim.ApplyTick(new OfflineVillageBrain().Decide(sim));
+            Assert.AreEqual(1, sim.Turn);
+            Assert.AreEqual(sim.Turn, f.Turn);
+        }
+
+        [Test]
         public void RainAndRainbowCallsNeverOpenAlike()
         {
             var place = new StructurePlan { id = "farm", kind = "farm", name = "Ash Terraces" };

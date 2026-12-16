@@ -131,10 +131,41 @@ namespace Worldsmith.Core.Chronicle
                 groups.Insert(0, group);
             }
 
+            if (want > 0 && groups.Count > 1) BringTenetToLastPage(groups, room, stretch, ref lastRoom);
+
             var pages = new List<ChroniclePage>();
             for (var g = 0; g < groups.Count; g++) pages.AddRange(Layout(groups[g], g == groups.Count - 1 ? lastRoom : room));
             if (pages.Count == 0) pages.Add(new ChroniclePage());
             return pages;
+        }
+
+        /// <summary>
+        /// The newest tenet ("It is written: ..."), in red, goes on the page the chronicle opens on even when it is older
+        /// than the entries there: it is put first on that page, and the oldest of that page's other entries go back to
+        /// the page before (the newest stay) until the page fits its stretched budget again.
+        /// </summary>
+        private void BringTenetToLastPage(List<List<ChronicleEntry>> groups, int room, int stretch, ref int lastRoom)
+        {
+            ChronicleEntry tenet = null;
+            for (var i = _entries.Count - 1; i >= 0 && tenet == null; i--)
+                if (IsTenet(_entries[i].Text) && Wrap(_entries[i].Text, CharsPerLine).Count > 0) tenet = _entries[i];
+            var last = groups[groups.Count - 1];
+            if (tenet == null || last.Contains(tenet)) return;
+            for (var g = 0; g < groups.Count - 1; g++)
+            {
+                if (!groups[g].Remove(tenet)) continue;
+                if (groups[g].Count == 0) groups.RemoveAt(g);
+                break;
+            }
+            last.Insert(0, tenet);
+            while (last.Count > 2 && Cost(last) > stretch)
+            {
+                var older = last[1];
+                last.RemoveAt(1);
+                if (groups.Count < 2) groups.Insert(0, new List<ChronicleEntry>());
+                groups[groups.Count - 2].Add(older); // newer than all of that page, so it goes last there
+            }
+            lastRoom = Math.Max(room, Math.Min(stretch, Cost(last)));
         }
 
         /// <summary>

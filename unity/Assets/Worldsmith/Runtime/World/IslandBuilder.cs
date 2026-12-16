@@ -49,6 +49,9 @@ namespace Worldsmith.World
         private const float PlinthThickness = 0.002f;
         // Rock, grass and paths stack on the plinth, each one sheet thick.
         private const float LayerThickness = 0.004f;
+        // Ink on the island: the stroke round the top of each paper sheet's coast (a contour on a map) and how high it
+        // stands, the rim round each sheet's silhouette, and the rim round a building's walls and roof (metres).
+        private const float CoastStroke = 0.0007f, CoastStrokeHeight = 0.0003f, CoastRim = 0.0006f, BuildingLine = 0.00045f;
         private const float LayerBase = PlinthBottom + PlinthThickness; // bottom of the rock sheet
         // Lanterns: the walls only warm a little at night, the windows carry the light.
         private const float WindowGlow = 2f;
@@ -177,6 +180,23 @@ namespace Worldsmith.World
             return true;
         }
 
+        /// <summary>
+        /// The island's tall landmark (a volcano, a peak or a stand of crystals) as a box in this transform's space,
+        /// metres, so a speech slip can keep clear of it; false when the island has none.
+        /// </summary>
+        public bool LandmarkBox(out Bounds box)
+        {
+            box = default;
+            if (Shape == null || !(Shape.Landmark == Landmark.Volcano || Shape.Landmark == Landmark.Peak || Shape.Landmark == Landmark.Crystals)) return false;
+            var r = Shape.LandmarkRadius * islandSize;
+            if (!(r > 1e-5f) || float.IsInfinity(r)) return false;
+            var x = Shape.LandmarkX * islandSize;
+            var z = Shape.LandmarkZ * islandSize;
+            var h = Mathf.Max(BiomeDressing.LandmarkHeightAt(Shape, islandSize, x, z), r * 0.8f);
+            box = new Bounds(new Vector3(x, TopY + h * 0.5f, z), new Vector3(r * 2f, h, r * 2f));
+            return true;
+        }
+
         public Transform FindStructure(string id) => id != null && _structures.TryGetValue(id, out var t) ? t : null;
 
         /// <summary>
@@ -253,7 +273,7 @@ namespace Worldsmith.World
                 var at = FindStructure(id);
                 if (at == null) continue;
                 var p = at.localPosition;
-                spots.Add(new Vector3(p.x, 0f, p.z - CellSize * 0.9f));
+                spots.Add(new Vector3(p.x, 0f, p.z - CellSize * (0.9f + Shrine.RadiusInCells)));
             }
             if (spots.Count == 0) spots.Add(Vector3.zero);
             return spots;
@@ -261,13 +281,20 @@ namespace Worldsmith.World
 
         private void BuildShrine(Transform shrine, float u, ShrinePose pose)
         {
-            // The plinth: a wide stone step, a narrower one, and the seal on the front of the upper.
-            Part("Step", shrine, PaperMeshes.Box, new Vector3(1.9f * u, 0.28f * u, 1.9f * u), new Vector3(0f, 0.14f * u, 0f), FolioPalette.PaperShade, castShadows: true);
-            Part("Step", shrine, PaperMeshes.Box, new Vector3(1.3f * u, 0.24f * u, 1.3f * u), new Vector3(0f, 0.4f * u, 0f), FolioPalette.Paper, castShadows: true);
-            var seal = Part("Seal", shrine, PaperMeshes.Box, new Vector3(0.34f * u, 0.34f * u, 0.03f * u), new Vector3(0f, 0.4f * u, -0.665f * u), FolioPalette.Accent, castShadows: false);
-            Lantern(seal.gameObject, 0.5f);
-            var top = 0.52f * u;
-
+            // The plinth: a wide stone step and a narrower one, both inked, with a vermilion band round the top of the
+            // upper step and a vermilion seal ("It is written") on each of its faces, so it reads from any side.
+            var line = Mathf.Max(0.00025f, 0.035f * u);
+            InkBox(Part("Step", shrine, PaperMeshes.Box, new Vector3(1.9f * u, 0.28f * u, 1.9f * u), new Vector3(0f, 0.14f * u, 0f), FolioPalette.PaperShade, castShadows: true), line);
+            InkBox(Part("Step", shrine, PaperMeshes.Box, new Vector3(1.3f * u, 0.24f * u, 1.3f * u), new Vector3(0f, 0.4f * u, 0f), FolioPalette.Paper, castShadows: true), line);
+            InkBox(Part("Band", shrine, PaperMeshes.Box, new Vector3(1.34f * u, 0.06f * u, 1.34f * u), new Vector3(0f, 0.55f * u, 0f), FolioPalette.Accent, castShadows: false), line);
+            for (var face = 0; face < 4; face++)
+            {
+                var turnFace = Quaternion.Euler(0f, 90f * face, 0f);
+                var seal = Part("Seal", shrine, PaperMeshes.Box, new Vector3(0.34f * u, 0.16f * u, 0.03f * u), turnFace * new Vector3(0f, 0.4f * u, -0.665f * u), FolioPalette.Accent, castShadows: false);
+                seal.localRotation = turnFace;
+                Lantern(seal.gameObject, 0.5f);
+            }
+            var top = 0.58f * u;
             Quaternion turn;
             float[] curl, yaw;
             float thumbCurl, thumbYaw;
@@ -300,10 +327,13 @@ namespace Worldsmith.World
                     break;
             }
 
-            // A hand held flat stands on a short post; an upright one stands on its own wrist.
-            var rise = upright ? 0.4f * u : 0.6f * u;
-            if (!upright)
-                Part("Post", shrine, PaperMeshes.Box, new Vector3(0.32f * u, rise, 0.32f * u), new Vector3(0f, top + 0.5f * rise, 0.2f * u), FolioPalette.PaperShade, castShadows: true);
+            // The hand stands high on an inked column with a vermilion cap, over the heads of the villagers round it: a
+            // hand held flat a little higher (it is shallower), an upright one on its own wrist on the cap.
+            var rise = upright ? 0.95f * u : 1.25f * u;
+            var postZ = upright ? 0f : 0.2f * u;
+            const float cap = 0.1f;
+            InkBox(Part("Post", shrine, PaperMeshes.Box, new Vector3(0.36f * u, rise - cap * u, 0.36f * u), new Vector3(0f, top + 0.5f * (rise - cap * u), postZ), FolioPalette.PaperShade, castShadows: true), line);
+            InkBox(Part("Cap", shrine, PaperMeshes.Box, new Vector3(0.52f * u, cap * u, 0.52f * u), new Vector3(0f, top + rise - 0.5f * cap * u, postZ), FolioPalette.Accent, castShadows: true), line);
 
             // The hand is built flat, palm up (+y), fingers along +z from the wrist at its origin, then turned.
             var hand = new GameObject("Hand").transform;
@@ -328,6 +358,48 @@ namespace Worldsmith.World
             thumb.localPosition = new Vector3(-0.38f * u, 0f, 0.3f * u);
             thumb.localRotation = Quaternion.Euler(-thumbCurl, thumbYaw, 0f);
             HandPiece(thumb, "Thumb", 0.2f * u, 0.48f * u, 0.15f * u, 0.1f * u, new Vector3(0f, 0f, 0.24f * u), paper, u);
+        }
+
+        /// <summary>
+        /// An ink line round a box piece of the shrine (in metres, this builder's space): a back-face copy of the box,
+        /// <paramref name="line"/> larger on every side, in ink. Named like a hover shell, so the hover outline skips it.
+        /// </summary>
+        private void InkBox(Transform piece, float line)
+        {
+            var material = FolioMaterials.BackFaces;
+            var mf = piece != null ? piece.GetComponent<MeshFilter>() : null;
+            if (material == null || mf == null || mf.sharedMesh == null) return;
+            var size = Vector3.Scale(mf.sharedMesh.bounds.size, piece.localScale);
+            if (size.x <= 1e-5f || size.y <= 1e-5f || size.z <= 1e-5f) return;
+            var shell = new GameObject(PaperDoll.OutlineShellName);
+            shell.transform.SetParent(piece, false);
+            var centre = mf.sharedMesh.bounds.center;
+            var grow = new Vector3(1f + 2f * line / size.x, 1f + 2f * line / size.y, 1f + 2f * line / size.z);
+            shell.transform.localPosition = centre - Vector3.Scale(centre, grow);
+            shell.transform.localScale = grow;
+            shell.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+            var r = shell.AddComponent<MeshRenderer>();
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            Tint(shell, FolioPalette.Ink); // the ink colour (Tint also sets the paper material) ...
+            r.sharedMaterial = material;   // ... drawn by the back faces only
+        }
+
+        /// <summary>
+        /// The ink of a paper sheet's coast: a fine stroke round the edge of its top, like a contour on a map, and an ink
+        /// rim round its silhouette (InkBox), so each sheet of the island is drawn and not only lit.
+        /// </summary>
+        private void CoastInk(Transform layer, int key, float[] ring)
+        {
+            if (layer == null || ring == null || ring.Length == 0) return;
+            var mean = 0f;
+            for (var k = 0; k < ring.Length; k++) mean += ring[k];
+            var radius = mean / ring.Length * islandSize;
+            if (!(radius > 0.002f)) return;
+            var height = CoastStrokeHeight / LayerThickness; // in the sheet's own units (its mesh is one unit high)
+            Part("Coast ink", layer, PaperMeshes.ContourOutline(key, CoastWobble, 1f - CoastStroke / radius),
+                 new Vector3(1f, height, 1f), new Vector3(0f, 0.5f + 0.5f * height, 0f), FolioPalette.Ink, castShadows: false);
+            InkBox(layer, CoastRim);
         }
 
         /// <summary>A rounded paper piece of the shrine's hand with a thin ink rim behind it (a back-face copy grown all round).</summary>
@@ -402,7 +474,7 @@ namespace Worldsmith.World
             {
                 if (shrine == null) continue;
                 var p = shrine.localPosition;
-                _footprints.Add(Footprint.Circle(p.x, p.z, CellSize * Shrine.RadiusInCells));
+                _footprints.Add(Footprint.Circle(p.x, p.z, CellSize * Shrine.KeepOffInCells));
             }
         }
 
@@ -497,6 +569,7 @@ namespace Worldsmith.World
                                  new Vector3(islandSize, LayerThickness, islandSize),
                                  new Vector3(0f, LayerThickness * 0.5f, -back), layerColours[i], castShadows: true);
                 Backing(layer.gameObject);
+                CoastInk(layer, coast + i * 7919, ring);
                 if (i == 0)
                 {
                     // The ground target spans the whole island's height, so a pinch on any sheet lands on it.
@@ -1065,6 +1138,7 @@ namespace Worldsmith.World
             var content = MakeHinge(holder, w, out var hinge);
 
             var body = Part("Body", content, PaperMeshes.Box, new Vector3(w, h, w), new Vector3(0f, h * 0.5f, 0f), FolioPalette.Paper, castShadows: true);
+            InkBox(body, BuildingLine);
             // A slightly generous box: buildings are small and fingertips are not precise.
             var hit = body.gameObject.AddComponent<BoxCollider>();
             hit.center = new Vector3(0f, 0.05f, 0f);
@@ -1078,6 +1152,7 @@ namespace Worldsmith.World
             // A folded paper gable with a slight overhang, like a pop-up book roof, in one of the world's washes.
             var roofColour = Color.Lerp(wash[(2 + index) % wash.Count], FolioPalette.Ink, 0.12f);
             var roof = Part("Roof", content, PaperMeshes.GableRoof, new Vector3(w * 1.25f, w * 0.9f, w * 1.12f), new Vector3(0f, h, 0f), roofColour, castShadows: true);
+            InkBox(roof, BuildingLine);
             var turned = index % 2 == 1;
             roof.localRotation = Quaternion.Euler(0f, turned ? 90f : 0f, 0f); // ridges vary, like a real village
 
@@ -1103,6 +1178,7 @@ namespace Worldsmith.World
             var lighthouse = Shape != null && Shape.Shore == Shore.Sea && Shape.Boats > 0;
 
             var body = Part("Body", content, PaperMeshes.Box, new Vector3(w, h, w), new Vector3(0f, h * 0.5f, 0f), FolioPalette.Paper, castShadows: true);
+            InkBox(body, BuildingLine);
             var hit = body.gameObject.AddComponent<BoxCollider>();
             hit.center = new Vector3(0f, 0.05f, 0f);
             hit.size = new Vector3(1.4f, 1.1f, 1.4f);
@@ -1137,14 +1213,14 @@ namespace Worldsmith.World
                                 FolioPalette.Glow, castShadows: false);
                 Lantern(lamp.gameObject, 2f);
                 Emit(lamp.gameObject, 0.45f);
-                Part("Cap", top, PaperMeshes.PyramidRoof, new Vector3(w * 0.85f, w * 0.5f, w * 0.85f), new Vector3(0f, 0.0016f + w * 0.55f, 0f), band, castShadows: true);
+                InkBox(Part("Cap", top, PaperMeshes.PyramidRoof, new Vector3(w * 0.85f, w * 0.5f, w * 0.85f), new Vector3(0f, 0.0016f + w * 0.55f, 0f), band, castShadows: true), BuildingLine);
             }
             else
             {
                 // A lookout band under the eaves and a steep paper pyramid roof.
                 Part("Lookout", top, PaperMeshes.Box, new Vector3(w * 1.14f, w * 0.14f, w * 1.14f), new Vector3(0f, -w * 0.07f, 0f),
                      Color.Lerp(roofColour, FolioPalette.Paper, 0.35f), castShadows: false);
-                Part("Pyramid", top, PaperMeshes.PyramidRoof, new Vector3(w * 1.3f, w * 1.05f, w * 1.3f), Vector3.zero, roofColour, castShadows: true);
+                InkBox(Part("Pyramid", top, PaperMeshes.PyramidRoof, new Vector3(w * 1.3f, w * 1.05f, w * 1.3f), Vector3.zero, roofColour, castShadows: true), BuildingLine);
             }
             // The footprint is the widest thing up the shaft: the lighthouse's gallery, or the plain tower's pyramid roof.
             var half = w * (lighthouse ? 1.35f : 1.3f) * 0.5f;

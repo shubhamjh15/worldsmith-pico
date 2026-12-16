@@ -44,6 +44,71 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void ASpeakerInFrontOfTheArcNeverCoversMuchOfIt()
+        {
+            // Round 7's film: the speaker stood in front of the arc's middle, and the slip, hung above the head on either
+            // side, covered 85% of it. Now the slip is a rectangle against the half ring, and some spot leaves 75% clear,
+            // whatever the slip's size and however high the speaker's head comes up the arc.
+            var arc = new SlipSide.Arc(0f, 0f, 1f, 0.7f);
+            foreach (var width in new[] { 0.8f, 1.6f, 3f, 4.6f })
+                foreach (var height in new[] { 0.4f, 0.8f, 1.4f, 2.2f })
+                    foreach (var headY in new[] { -0.6f, -0.2f, 0.1f, 0.3f, 0.6f, 0.9f })
+                        foreach (var usual in new[] { -1f, 1f })
+                        {
+                            var slip = new SlipSide.Slip(width, height, 0.05f, 0.04f, 0.12f, 3f);
+                            var spot = SlipSide.Place(usual, 0f, headY, slip, arc, null);
+                            var covered = SlipSide.ArcCovered(SlipSide.Rect(spot, 0f, headY, slip, arc), arc);
+                            Assert.LessOrEqual(covered, SlipSide.ArcClear, $"{width} x {height}, head at {headY}: {spot} covers {covered:P0}");
+                        }
+            // Above the head on either side, the film's slip covered most of the arc; the spot taken does not.
+            var big = new SlipSide.Slip(4.6f, 2.2f, 0.05f, 0.04f, 0.12f, 3f);
+            Assert.Greater(SlipSide.ArcCovered(SlipSide.Rect(new SlipSide.Spot(-1f, SlipSide.Hang.Above), 0f, 0.3f, big), arc), 0.3f);
+            Assert.Greater(SlipSide.ArcCovered(SlipSide.Rect(new SlipSide.Spot(1f, SlipSide.Hang.Above), 0f, 0.3f, big), arc), 0.3f);
+        }
+
+        [Test]
+        public void ASlipKeepsClearOfTheLandmarkItNames()
+        {
+            var slip = new SlipSide.Slip(0.6f, 0.3f, 0.02f, 0.02f, 0.06f, 0.2f);
+            // Nothing in the way: above the head, on the usual side.
+            Assert.AreEqual(new SlipSide.Spot(-1f, SlipSide.Hang.Above), SlipSide.Place(-1f, 0f, 0f, slip, null, null));
+            // The volcano it names stands up and to the left: the slip goes right.
+            var volcano = new[] { new SlipSide.Box(-0.7f, -0.2f, -0.1f, 0.4f) };
+            var spot = SlipSide.Place(-1f, 0f, 0f, slip, null, volcano);
+            Assert.AreEqual(1f, spot.Side);
+            Assert.AreEqual(0f, SlipSide.BoxCovered(SlipSide.Rect(spot, 0f, 0f, slip), volcano[0]), 1e-6f);
+            // With a landmark on both sides above, it hangs low beside the shoulders.
+            var both = new[] { volcano[0], new SlipSide.Box(0.1f, 0.05f, 0.7f, 0.5f) };
+            Assert.AreEqual(SlipSide.Hang.Low, SlipSide.Place(-1f, 0f, 0f, slip, null, both).Hang);
+            // No arc: it never climbs over nothing.
+            Assert.AreNotEqual(SlipSide.Hang.Over, SlipSide.Place(-1f, 0f, 0f, slip, null, both).Hang);
+            Assert.AreEqual(0f, SlipSide.BoxCovered(SlipSide.Rect(new SlipSide.Spot(1f, SlipSide.Hang.Above), 0f, 0f, slip), new SlipSide.Box(float.NaN, 0f, 1f, 1f)));
+        }
+
+        [Test]
+        public void ASlipShowingStaysPutUnlessAnotherSpotIsClearlyBetter()
+        {
+            var arc = new SlipSide.Arc(0f, 0f, 1f, 0.7f);
+            var slip = new SlipSide.Slip(1f, 0.5f, 0.05f, 0.04f, 0.12f, 1f);
+            // Far to the right of the arc: the usual side (left) would cover its right leg, so it hangs right.
+            var right = SlipSide.Place(-1f, 1.3f, 0.2f, slip, arc, null);
+            Assert.AreEqual(1f, right.Side);
+            // Walking a hair, it keeps its spot rather than flicking between two that are nearly as good.
+            var current = new SlipSide.Spot(-1f, SlipSide.Hang.Low);
+            var a = SlipSide.Cost(current, -1f, 1.3f, -0.4f, slip, arc, null);
+            var b = SlipSide.Cost(SlipSide.Place(-1f, 1.3f, -0.4f, slip, arc, null), -1f, 1.3f, -0.4f, slip, arc, null);
+            Assert.LessOrEqual(a, b + SlipSide.Hysteresis);
+            Assert.AreEqual(current, SlipSide.Place(-1f, 1.3f, -0.4f, slip, arc, null, current));
+            // Covering the arc badly, it moves.
+            var bad = new SlipSide.Spot(-1f, SlipSide.Hang.Above);
+            Assert.AreNotEqual(bad, SlipSide.Place(-1f, 0.2f, 0.2f, new SlipSide.Slip(2f, 1f, 0.05f, 0.04f, 0.12f, 2f), arc, null, bad));
+            // Nothing that isn't a number moves it.
+            Assert.AreEqual(bad, SlipSide.Place(-1f, float.NaN, 0f, slip, arc, null, bad));
+            Assert.AreEqual(0f, SlipSide.ArcCovered(new SlipSide.Box(-5f, -5f, 5f, 5f), new SlipSide.Arc(0f, 0f, float.NaN, 0f)));
+            Assert.AreEqual(1f, SlipSide.ArcCovered(new SlipSide.Box(-5f, -5f, 5f, 5f), arc), 1e-6f);
+        }
+
+        [Test]
         public void ALanternPoolFadesFromTheMiddleOut()
         {
             const int n = 6;
@@ -106,6 +171,9 @@ namespace Worldsmith.Tests
             Assert.AreEqual(ShrinePose.Point, Shrine.PoseFor(IntentKind.Watch));
             Assert.AreEqual(ShrinePose.Cupped, Shrine.PoseFor(IntentKind.Whisper));
             Assert.AreEqual(ShrinePose.Spread, Shrine.PoseFor(IntentKind.TimeScrub));
+            // About two cells across, and villagers keep a ring further off, so it stands clear of the crowd.
+            Assert.GreaterOrEqual(Shrine.RadiusInCells, 0.75f);
+            Assert.Greater(Shrine.KeepOffInCells, Shrine.RadiusInCells);
         }
 
         [Test]

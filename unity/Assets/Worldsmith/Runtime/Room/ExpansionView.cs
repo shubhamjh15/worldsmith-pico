@@ -35,6 +35,11 @@ namespace Worldsmith.World
         [Tooltip("Seconds the village's paper table takes to rise from the floor before the bridge starts.")]
         public float tableSeconds = 1.4f;
 
+        /// <summary>A plank of a bridge has just gone down, at this world point (FolioAudio knocks it).</summary>
+        public static event System.Action<Vector3> PlankLaid;
+        /// <summary>The settlers' flag has just been planted at an outpost, at this world point (FolioAudio snaps it, and the settlers cheer).</summary>
+        public static event System.Action<Vector3> FlagRaised;
+
         private readonly Dictionary<Expansion, Crossing> _crossings = new Dictionary<Expansion, Crossing>();
         // The crossings still moving (table rising, planks going in, porter walking, outpost unfolding). Update
         // touches only these, and switches itself off when there are none, so a settled village costs nothing.
@@ -68,8 +73,11 @@ namespace Worldsmith.World
         // Where the dolls go on the far side, in the outpost's frame (x to the right, z into the new ground, from the
         // bridge head): through a point just off the bridge, between its far posts, to a spot of their own, clear of the
         // crate, the tent and the hut.
-        private static readonly Vector3[] FlagWay = { new Vector3(0.004f, 0f, 0.013f), new Vector3(0.028f, 0f, 0.024f) };
-        private static readonly Vector3[] CrateWay = { new Vector3(-0.004f, 0f, 0.012f), new Vector3(-0.02f, 0f, 0.021f) };
+        // Each spot is at least 2 cm from the bridge's far posts and the sign's stake, so no post stands across a doll.
+        private static readonly Vector3[] FlagWay = { new Vector3(0.004f, 0f, 0.013f), new Vector3(0.03f, 0f, 0.026f) };
+        private static readonly Vector3[] CrateWay = { new Vector3(-0.004f, 0f, 0.012f), new Vector3(-0.019f, 0f, 0.026f) };
+        // Where the flag bearer plants the flag: at its outer side (away from the bridge), never in front of it.
+        private static readonly Vector3 FlagAt = new Vector3(0.042f, 0f, 0.03f);
         private static readonly Vector3[] PorterWay = { new Vector3(0.01f, 0f, 0.014f), new Vector3(0.012f, 0f, 0.052f) };
         // The crate already at the outpost (its foot, in the outpost's frame) and its size, and the size of the one carried over.
         private static readonly Vector3 CrateAt = new Vector3(-0.006f, 0f, 0.03f);
@@ -106,6 +114,7 @@ namespace Worldsmith.World
             public Vector3 Scale, Position, From;
             public int Axis;
             public float At;
+            public bool Knock;   // a plank: it knocks (PlankLaid) as it goes down
         }
 
         private sealed class Crossing
@@ -123,7 +132,7 @@ namespace Worldsmith.World
             public List<Walker> Settlers; // the flag bearer and the crate carrier, once the bridge is laid
             public Transform Flag, Crate, SetDown;
             public float FlagPlanted = -1f, CrateStacked = -1f, PlankDown = -1f;
-            public Vector3 FlagFrom, CrateFrom;
+            public Vector3 FlagFrom, FlagTo, CrateFrom;
             public Quaternion CrateTurn;
             public Vector3 A, B;          // world-space ends
             public float Started;
@@ -319,6 +328,13 @@ namespace Worldsmith.World
                 if (bit.T == null) continue;
                 var s = PlankPop <= 0f ? (c.Built >= bit.At ? 1f : 0f) : Mathf.Clamp01((c.Built - bit.At) / PlankPop);
                 var k = CubicBezier.EaseOut.Evaluate(s);
+                if (s > 0f && bit.Knock)
+                {
+                    // Once, as it starts down; a plank made late (the build ran ahead of the time budget) goes in quietly.
+                    bit.Knock = false;
+                    c.Bits[i] = bit;
+                    if (c.Built - bit.At < PlankPop * 2f) PlankLaid?.Invoke(bit.T.position);
+                }
                 if (s <= 0f) bit.T.localScale = Vector3.one * 0.0001f;
                 else if (bit.Axis < 0)
                 {
@@ -631,7 +647,7 @@ namespace Worldsmith.World
                 var plank = new Vector3(length, PlankThick, pitch * 0.74f);
                 var tone = Color.Lerp(FolioPalette.Paper, FolioPalette.PaperShade, 0.35f + 0.5f * h);
                 var centre = new Vector3((Hash(seed + i * 13) - 0.5f) * 0.003f, y - PlankThick * 0.5f, t * c.Length);
-                LaterBit(c, deck, plank, centre, tone, rot, at, true, null, -1);
+                LaterBit(c, deck, plank, centre, tone, rot, at, true, null, -1, knock: true);
                 // An ink line under each plank, a hair larger, so the planks are drawn, not just lit.
                 LaterBit(c, deck, new Vector3(length + 0.0016f, 0.0012f, plank.z + 0.0016f), centre + rot * new Vector3(0f, -PlankThick * 0.5f - 0.0004f, 0f),
                          FolioPalette.Ink, rot, at, false, null, -1);
@@ -691,13 +707,13 @@ namespace Worldsmith.World
         /// grown and lowered into place (axis -1), or drawn out from <paramref name="from"/> along its local axis 1 or 2.
         /// </summary>
         private void LaterBit(Crossing c, Transform parent, Vector3 size, Vector3 localPos, Color colour, Quaternion rotation, float at, bool? shadows,
-                              Vector3? from, int axis)
+                              Vector3? from, int axis, bool knock = false)
         {
             _pending.Enqueue(() =>
             {
                 if (parent == null) return;
                 var t = Piece(parent, size, localPos, colour, rotation, shadows);
-                c.Bits.Add(new Bit { T = t, Scale = size, Position = localPos, From = from ?? localPos, Axis = axis, At = at });
+                c.Bits.Add(new Bit { T = t, Scale = size, Position = localPos, From = from ?? localPos, Axis = axis, At = at, Knock = knock });
                 // Sorted by when they appear, so AnimateBits can skip the finished front of the list.
                 var i = c.Bits.Count - 1;
                 while (i > 0 && c.Bits[i - 1].At > at) { var tmp = c.Bits[i - 1]; c.Bits[i - 1] = c.Bits[i]; c.Bits[i] = tmp; i--; }
@@ -1171,6 +1187,8 @@ namespace Worldsmith.World
                 if (Time.time < Mathf.Max(w.Arrived, c.Founded) + 0.2f) return;
                 c.FlagPlanted = Time.time;
                 c.FlagFrom = c.Flag.position;
+                c.FlagTo = OutpostPoint(c, FlagAt);
+                FlagRaised?.Invoke(c.FlagTo + Vector3.up * (FlagPole * 0.8f));
             }
             var since = Time.time - c.FlagPlanted;
             w.Carry = since < 0.35f ? 2 : since < 2.8f ? 4 : 0;
@@ -1213,11 +1231,12 @@ namespace Worldsmith.World
                 }
                 else
                 {
-                    // Pushed into the ground at the doll's side, and left there.
+                    // Swung out to the doll's outer side and pushed into the ground there, and left there.
                     var k = CubicBezier.EaseOut.Evaluate(Mathf.Clamp01((Time.time - c.FlagPlanted) / 0.35f));
                     var ground = w.Root.position.y - 0.004f;
                     var from = c.FlagFrom;
-                    c.Flag.position = new Vector3(from.x, Mathf.Lerp(from.y, ground, k), from.z);
+                    var to = c.FlagTo;
+                    c.Flag.position = new Vector3(Mathf.Lerp(from.x, to.x, k), Mathf.Lerp(from.y, ground, k), Mathf.Lerp(from.z, to.z, k));
                 }
             }
             if (index == 1 && c.Crate != null)

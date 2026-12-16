@@ -1,7 +1,8 @@
 // The paper shrine a village raises when one of the giant's deeds becomes a tenet (Faith.TenetRaised): a small open
-// hand of folded card on a two-step plinth, posed as the deed was done (a lowered palm for rain, an open palm turned
+// hand of folded card, high on an inked column with a vermilion cap over an inked two-step plinth (taller than a
+// villager, and kept clear of them, so it never hides in the crowd), posed as the deed was done (a lowered palm for rain, an open palm turned
 // up for sun, a pinch for a gift, a pointing finger for a long look, a cupped hand for a whisper, a hand spread wide
-// for torn time), with a vermilion seal for "It is written". This decides what it shows and where on the island it
+// for torn time), with a vermilion seal for "It is written" on every face. This decides what it shows and where on the island it
 // stands; IslandBuilder folds it up. Engine-free and tested.
 using System;
 using System.Collections.Generic;
@@ -18,8 +19,17 @@ namespace Worldsmith.Core.Room
         /// <summary>The words the shrine's seal stands for, as the chronicle writes them.</summary>
         public const string Inscription = "It is written";
 
-        /// <summary>The shrine's footprint radius as a share of an island cell: it takes about one cell.</summary>
-        public const float RadiusInCells = 0.42f;
+        /// <summary>
+        /// The shrine's footprint radius as a share of an island cell: it takes about two cells, and stands taller than a
+        /// villager, so it reads as the village's monument rather than one more figure in the crowd.
+        /// </summary>
+        public const float RadiusInCells = 0.8f;
+
+        /// <summary>Villagers keep this much further off (a share of a cell), so they never crowd round and hide it.</summary>
+        public const float ClearInCells = 0.3f;
+
+        /// <summary>Where nobody may stand round a shrine, as a share of an island cell.</summary>
+        public static float KeepOffInCells => RadiusInCells + ClearInCells;
 
         /// <summary>Rings of spots tried round the preferred one, and spots on each ring.</summary>
         public const int Rings = 10, PerRing = 12;

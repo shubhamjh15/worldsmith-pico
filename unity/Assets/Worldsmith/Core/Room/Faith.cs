@@ -4,7 +4,8 @@
 // Summary() (stance and tenets) as the tick request's optional "faith" field, so the village mind has the
 // villagers talk about you the way their own history says they should.
 // A deed becomes a tenet the third time the giant does it, or at once when it works a wonder the whole village saw
-// (Wonder): sun that stands a rainbow over the rain, rain that breaks a drought. So a habit takes a while to be written,
+// (Wonder): sun that stands a rainbow over the rain, rain that breaks a drought. A wonder is tied to the village turn it
+// was seen in (Turn), and only that turn's deed is written for it. So a habit takes a while to be written,
 // but a single astonishing deed is written the day it happens, and a short session can see a shrine rise.
 // When a deed becomes a tenet, Faith raises TenetRaised (the deed, the words, where it happened and the day), so the
 // world can mark it: IslandBuilder raises a small paper shrine for it on the island (see Shrine).
@@ -50,8 +51,15 @@ namespace Worldsmith.Core.Room
         private readonly Dictionary<IntentKind, string> _notes = new Dictionary<IntentKind, string>();
         private readonly List<string> _tenets = new List<string>();
         private readonly List<Tenet> _raised = new List<Tenet>();
-        private readonly HashSet<IntentKind> _wonders = new HashSet<IntentKind>();
+        private readonly Dictionary<IntentKind, int> _wonders = new Dictionary<IntentKind, int>(); // deed -> the turn it was seen
         private readonly HashSet<IntentKind> _written = new HashSet<IntentKind>();
+
+        /// <summary>
+        /// The village turn now (VillageSimulation keeps it in step with its own Turn). A wonder belongs to the turn it
+        /// was seen in: only a deed recorded in that same turn is the one that worked it, so a wonder left waiting (its
+        /// deed never recorded) is never pinned on a later deed of the same kind.
+        /// </summary>
+        public int Turn { get; set; }
 
         public int Count(IntentKind deed) => _counts.TryGetValue(deed, out var n) ? n : 0;
 
@@ -75,11 +83,11 @@ namespace Worldsmith.Core.Room
         {
             if (!Weight(deed, out _)) return;
             Note(deed, what);
-            _wonders.Add(deed);
+            _wonders[deed] = Turn;
         }
 
-        /// <summary>True while a wonder waits for its deed to be recorded.</summary>
-        public bool WonderPending(IntentKind deed) => _wonders.Contains(deed);
+        /// <summary>True while a wonder seen this turn waits for its deed to be recorded.</summary>
+        public bool WonderPending(IntentKind deed) => _wonders.TryGetValue(deed, out var turn) && turn == Turn;
 
         /// <summary>The newest note for a deed, or null.</summary>
         public string NoteFor(IntentKind deed) => _notes.TryGetValue(deed, out var n) ? n : null;
@@ -92,7 +100,9 @@ namespace Worldsmith.Core.Room
         public string Record(IntentKind deed, int day)
         {
             if (!Weight(deed, out var weight)) return null;
-            var wonder = _wonders.Remove(deed);
+            // A wonder counts only for the deed recorded in the turn it was seen; a stale one is dropped.
+            var wonder = _wonders.TryGetValue(deed, out var seen) && seen == Turn;
+            _wonders.Remove(deed);
             Devotion = Math.Max(-10, Math.Min(20, Devotion + weight + (wonder ? 1 : 0)));
             var n = Count(deed) + 1;
             _counts[deed] = n;

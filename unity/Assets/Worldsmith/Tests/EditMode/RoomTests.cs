@@ -287,5 +287,26 @@ namespace Worldsmith.Tests
             Assert.IsFalse(f.WonderPending(IntentKind.OpenChronicle));
             Assert.IsNull(f.Record(IntentKind.Rain, 2));
         }
+
+        [Test]
+        public void AWonderBelongsToTheTurnItWasSeenIn()
+        {
+            var f = new Faith { Turn = 4 };
+            f.Wonder(IntentKind.Rain, "the Ash Terraces, and broke the drought");
+            Assert.IsTrue(f.WonderPending(IntentKind.Rain));
+            // Its rain was never recorded; a turn passes, and a later, ordinary rain is not written for it.
+            f.Turn = 5;
+            Assert.IsFalse(f.WonderPending(IntentKind.Rain));
+            Assert.IsNull(f.Record(IntentKind.Rain, 2));
+            Assert.AreEqual(0, f.Tenets.Count);
+            // The stale wonder is gone even if the turn number came round again.
+            f.Turn = 4;
+            Assert.IsNull(f.Record(IntentKind.Rain, 2));
+            // Seen and recorded in the same turn, it is written at once.
+            f.Turn = 6;
+            f.Wonder(IntentKind.Sun, "the Ash Terraces and raised a rainbow");
+            Assert.IsNotNull(f.Record(IntentKind.Sun, 3));
+            Assert.AreEqual(1, f.Tenets.Count);
+        }
     }
 }
