@@ -665,7 +665,14 @@ namespace Worldsmith.Tests
                 ? $"{_faithAsker ?? "someone"} asked {_faithAskedOf}; {(_faithAnswerer != null ? $"{_faithAnswerer.name} answered" : "no answer came")}, " +
                   $"seen whole for {_faithSeen / (float)Fps:F1} s{(faithMore > 0 ? $" (the night ran {faithMore / (float)Fps:F1} s on for it)" : "")}"
                 : "the faith question was never asked";
-            if (!_faithAsked) Debug.LogWarning($"[DemoCapture] Faith: {faithNote}.");
+            // Round 9 judged the night silent: the question was chance, and "never asked" only warned. The offline brain now
+            // asks it on the first turn after the rainbow, so a film without it fails. The live relay words its own lines and
+            // may never say the offline brain's sentence, so with it the miss only warns.
+            if (!_faithAsked)
+            {
+                Debug.LogWarning($"[DemoCapture] Faith: {faithNote}.");
+                if (!_liveBrain) _subjectFailures.Add($"faith: {faithNote}, so it was never answered on screen");
+            }
             else if (_faithSeen < faithFrames)
             {
                 Debug.LogWarning($"[DemoCapture] Faith: {faithNote}, under {FaithAnswerSeconds:F1} s.");
