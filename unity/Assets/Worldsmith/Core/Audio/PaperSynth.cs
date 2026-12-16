@@ -1,6 +1,6 @@
 // Every sound in Worldsmith is made from numbers at start-up, so the app ships no audio files and
 // every sound fits the paper world: a quill scratch, paper folding up, a soft pop as a building
-// unfolds, rain on a page, and a small chime when the villagers wave. Same seed, same sound.
+// unfolds, rain pattering on paper, and a small chime when the villagers wave. Same seed, same sound.
 using System;
 
 namespace Worldsmith.Core.Audio
@@ -12,6 +12,42 @@ namespace Worldsmith.Core.Audio
         public const int SampleRate = 44100;
         public const float Peak = 0.8f;
 
+        /// <summary>
+        /// The rain loop's length: long, and not a round number of seconds, so its pattern isn't heard coming round
+        /// (a 3 s loop of the same ticks was heard repeating on film).
+        /// </summary>
+        public const float RainSeconds = 7.3f;
+        /// <summary>Drops a second in the rain: heavy ones that pat the paper, and the light patter between them.</summary>
+        public const float HeavyDrops = 38f, LightDrops = 150f;
+
+        /// <summary>The rain bed swells in over this long when a shower starts.</summary>
+        public const float RainFadeIn = 1f;
+        /// <summary>It fades out over this long when a shower ends by itself, as its cloud folds away.</summary>
+        public const float RainFadeOut = 0.5f;
+        /// <summary>
+        /// And over this long when the rain is cleared at once (WeatherView.ClearRain): the streaks are gone, so the
+        /// sound goes with them, quickly but never with a click.
+        /// </summary>
+        public const float RainCut = 0.15f;
+
+        /// <summary>
+        /// The rain bed's level after <paramref name="dt"/> seconds: rising toward <paramref name="full"/> while it
+        /// rains, falling to silence when it stops, over RainFadeIn, RainFadeOut or (when <paramref name="cleared"/>)
+        /// RainCut. Always a finite number between 0 and the larger of full and the level it had.
+        /// </summary>
+        public static float RainLevel(float level, bool raining, bool cleared, float dt, float full)
+        {
+            if (float.IsNaN(full) || float.IsInfinity(full) || full < 0f) full = 0f;
+            if (float.IsNaN(level) || float.IsInfinity(level) || level < 0f) level = 0f;
+            var top = Math.Max(full, level);
+            if (float.IsNaN(dt) || !(dt > 0f)) return level;
+            var target = raining && !cleared ? full : 0f;
+            var seconds = target > level ? RainFadeIn : cleared ? RainCut : RainFadeOut;
+            var step = top * dt / seconds;
+            var next = target > level ? Math.Min(target, level + step) : Math.Max(target, level - step);
+            return Math.Max(0f, Math.Min(top, next));
+        }
+
         public static float Seconds(PaperSound sound)
         {
             switch (sound)
@@ -20,12 +56,12 @@ namespace Worldsmith.Core.Audio
                 case PaperSound.Fold: return 0.35f;
                 case PaperSound.Pop: return 0.18f;
                 case PaperSound.Chime: return 1.4f;
-                case PaperSound.Rain: return 3f;
+                case PaperSound.Rain: return RainSeconds;
                 default: throw new ArgumentOutOfRangeException(nameof(sound));
             }
         }
 
-        /// <summary>Mono samples in [-Peak, Peak]. Rain loops without a click; the rest fade to silence.</summary>
+        /// <summary>Mono samples in [-Peak, Peak], every one a finite number. Rain loops without a click; the rest fade to silence.</summary>
         public static float[] Make(PaperSound sound, int seed = 1, int sampleRate = SampleRate)
         {
             var n = Math.Max(1, (int)(Seconds(sound) * sampleRate));
@@ -112,25 +148,111 @@ namespace Worldsmith.Core.Audio
             return s;
         }
 
-        // Soft pink-ish noise with scattered drops; the end is crossfaded into the start so it loops cleanly.
+        // Rain on paper: hundreds of separate drops, each a short burst of noise (decaying over 1.5 to 4 ms) rung
+        // through its own band-pass (1.2 to 4.8 kHz, rolled off above 4.5 kHz) with a soft attack, the heavier ones with
+        // a small low "pat" of the paper giving under them; at random times, sizes and pitches, under a quiet, slowly
+        // breathing wash of far-off patter. No drop is a bare one-sample impulse, so it reads as rain, not crackle or a
+        // hiss. Drops that run past the end wrap round to the start and the wash is crossfaded into itself, so the loop
+        // has no seam. Soft-limited and normalised, so the loudest drop sits at Peak and the patter stays close under it.
         private static float[] Rain(int n, int rate, Random rng)
         {
-            int fade = Math.Min(n / 4, rate / 4);
-            var raw = new float[n + fade];
-            var lp = new LowPass(2200f, rate);
-            for (int i = 0; i < raw.Length; i++)
-            {
-                float drop = rng.NextDouble() < 0.0015 ? (float)(rng.NextDouble() * 2 - 1) * 3f : 0f;
-                raw[i] = lp.Next(Noise(rng)) * 0.7f + drop;
-            }
             var s = new float[n];
-            Array.Copy(raw, s, n);
-            for (int i = 0; i < fade; i++)
+            var seconds = (float)n / rate;
+            AddDrops(s, rate, rng, (int)(HeavyDrops * seconds), 0.55f, 1f, 0.0025f, 0.004f, 1200f, 3200f, true);
+            AddDrops(s, rate, rng, (int)(LightDrops * seconds), 0.12f, 0.4f, 0.0015f, 0.0028f, 2000f, 4800f, false);
+
+            // The wash: band-limited noise (about 0.6 to 3 kHz) breathing slowly, well under the drops.
+            var fade = Math.Min(n / 4, rate / 4);
+            var wash = new float[n + fade];
+            var lp = new LowPass(3000f, rate);
+            var hp = new HighPass(600f, rate);
+            var breathe = 2.0 * Math.PI * 3.0 / seconds; // three slow breaths a loop, so the loop point matches
+            for (var i = 0; i < wash.Length; i++)
             {
-                float w = (float)i / fade;
-                s[i] = raw[n + i] * (1f - w) + raw[i] * w;
+                var swell = 0.75f + 0.25f * (float)Math.Sin(breathe * i / rate);
+                wash[i] = hp.Next(lp.Next(Noise(rng))) * swell;
             }
+            var washLevel = 0.09f;
+            for (var i = 0; i < n; i++)
+            {
+                var w = i < fade ? wash[n + i] * (1f - (float)i / fade) + wash[i] * ((float)i / fade) : wash[i];
+                s[i] += w * washLevel;
+            }
+
+            // Paper, not glass: the air above about 6 kHz is rolled off (round the loop, so the seam stays clean), and a
+            // soft limit rounds off the odd pile-up of drops instead of letting it stand out as a click.
+            LowPassLoop(s, rate, RainTop);
+            for (var i = 0; i < n; i++) s[i] = (float)Math.Tanh(s[i] * 1.6f);
             return s;
+        }
+
+        /// <summary>The rain's top: two one-pole low-passes here (12 dB an octave above it).</summary>
+        private const float RainTop = 4500f;
+
+        /// <summary>
+        /// Two one-pole low-passes in place, each run once round the loop to settle before the pass that is kept, so
+        /// the filter state at the loop point is the one it would have coming round again and the loop has no seam.
+        /// </summary>
+        private static void LowPassLoop(float[] s, int rate, float cutoff)
+        {
+            if (s == null || s.Length < 2) return;
+            var a = 1f - (float)Math.Exp(-2.0 * Math.PI * cutoff / rate);
+            for (var stage = 0; stage < 2; stage++)
+            {
+                var y = 0f;
+                for (var i = 0; i < s.Length; i++) y += a * (s[i] - y);
+                for (var i = 0; i < s.Length; i++)
+                {
+                    y += a * (s[i] - y);
+                    s[i] = y;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Adds <paramref name="count"/> drops at random times round the loop: amplitude between the two levels,
+        /// a decay between the two times (seconds), a band-pass centre between the two frequencies; with
+        /// <paramref name="pat"/>, a damped low tone (350 to 900 Hz) under each, the paper giving.
+        /// </summary>
+        private static void AddDrops(float[] s, int rate, Random rng, int count, float quiet, float loud,
+                                     float shortest, float longest, float lowHz, float highHz, bool pat)
+        {
+            var n = s.Length;
+            var attack = Math.Max(1f, 0.0004f * rate); // 0.4 ms: soft enough that no drop starts with a step
+            for (var d = 0; d < count; d++)
+            {
+                var start = rng.Next(n);
+                var amp = quiet + (loud - quiet) * (float)Math.Pow(rng.NextDouble(), 1.8); // mostly small, a few big
+                var decay = shortest + (longest - shortest) * (float)rng.NextDouble();
+                var centre = lowHz * (float)Math.Pow(highHz / lowHz, rng.NextDouble()); // even across octaves
+                var bp = new BandPass(centre, 2.2f + 1.6f * (float)rng.NextDouble(), rate);
+                var patHz = 350f + 550f * (float)rng.NextDouble();
+                var patDecay = 0.004f + 0.004f * (float)rng.NextDouble();
+                var patAmp = pat ? (0.35f + 0.3f * (float)rng.NextDouble()) * amp : 0f;
+                // Long enough for the burst and the pat to die away (e^-6), so no drop is cut off with a step.
+                var length = Math.Min(n, (int)(Math.Max(decay, pat ? patDecay : 0f) * 6f * rate) + 1);
+                // A band-pass of white noise is quieter than the noise: lift it so the drop, not the wash, carries.
+                var lift = 3f * amp;
+                // Decays and the pat's tone are stepped sample by sample (no exp or sin per sample: this runs at start-up).
+                var fall = (float)Math.Exp(-1.0 / (decay * rate));
+                var patFall = (float)Math.Exp(-1.0 / (patDecay * rate));
+                var w = 2.0 * Math.PI * patHz / rate;
+                var turn = (float)(2.0 * Math.Cos(w));
+                float tone1 = 0f, tone2 = -(float)Math.Sin(w); // sin(0) now, sin(-w) a step before
+                float env = 1f, patEnv = 1f;
+                for (var i = 0; i < length; i++)
+                {
+                    var rise = i < attack ? i / attack : 1f;
+                    var v = bp.Next(Noise(rng) * env * rise) * lift;
+                    if (patAmp > 0f) v += patAmp * rise * patEnv * tone1;
+                    s[(start + i) % n] += v;
+                    env *= fall;
+                    patEnv *= patFall;
+                    var next = turn * tone1 - tone2;
+                    tone2 = tone1;
+                    tone1 = next;
+                }
+            }
         }
 
         private static float Noise(Random rng) => (float)(rng.NextDouble() * 2 - 1);

@@ -79,11 +79,18 @@ namespace Worldsmith.World
             if (!_rain.isPlaying) _rain.Play();
         }
 
-        /// <summary>Ends any shower now and clears every streak and ring still falling or spreading.</summary>
+        /// <summary>
+        /// Raised when a shower is cleared at once (ClearRain), so its sound can stop with the streaks: FolioAudio
+        /// fades the rain out over PaperSynth.RainCut instead of letting it ring on into the next shot.
+        /// </summary>
+        public static event System.Action RainCleared;
+
+        /// <summary>Ends any shower now, clears every streak and ring still falling or spreading, and stops its sound.</summary>
         public void ClearRain()
         {
             _rainUntil = -1f;
             Dry();
+            RainCleared?.Invoke();
         }
 
         private void Dry()

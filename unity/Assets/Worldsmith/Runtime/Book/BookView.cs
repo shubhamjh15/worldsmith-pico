@@ -40,6 +40,15 @@ namespace Worldsmith.Book
 
         /// <summary>A chronicle page has started to turn (the leaf lifts). Hook a page sound here if the caller doesn't play one.</summary>
         public event System.Action PageTurned;
+
+        /// <summary>
+        /// True while a book is showing its chronicle. The coach's hint slip (CoachView) stays down while it is, so no
+        /// leftover hint ghosts on the page the player is reading.
+        /// </summary>
+        public static bool ChronicleOpen { get; private set; }
+
+        /// <summary>Raised when a chronicle opens or turns a page: anything lying over the pages should clear away.</summary>
+        public static event System.Action ChronicleShown;
         /// <summary>How long a note from ShowNote stays in the footer before it fades.</summary>
         public const float NoteSeconds = 6f;
 
@@ -395,7 +404,11 @@ namespace Worldsmith.Book
             if (_comfortLabel != null) _comfortLabel.text = ComfortTag(on);
         }
 
-        private void OnDestroy() => Comfort.Changed -= OnComfortChanged;
+        private void OnDestroy()
+        {
+            Comfort.Changed -= OnComfortChanged;
+            if (_reading) ChronicleOpen = false;
+        }
 
         /// <summary>The world position of a ribbon's paper tag (NewPageId, ChronicleId or ComfortId), for pointing at it.</summary>
         public bool TryGetRibbon(string id, out Vector3 at)
@@ -425,6 +438,7 @@ namespace Worldsmith.Book
             _leftFooter.text = "";
             SetFolio("");
             _help.text = "";
+            SetReading(false);
             SetDay(0);
             ClearCards();
             StopTurn();
@@ -449,6 +463,7 @@ namespace Worldsmith.Book
             _openTarget = 1f;
             _isThinking = false;
             _pages = null;
+            SetReading(false);
             _inkKeyed = false; // the last world's coast is gone with it
             SetInk(0f);
             SetDay(0);
@@ -479,6 +494,7 @@ namespace Worldsmith.Book
             _thinkingInk = 0f;
             _thinkingLetters = 0;
             _leftFooter.text = "The ink is finding its shape…";
+            SetReading(false);
             SetFolio("");
             _help.text = "";
             StopTurn();
@@ -514,6 +530,7 @@ namespace Worldsmith.Book
             _left.maxVisibleCharacters = 99999;
             _leftFooter.text = string.IsNullOrEmpty(title) ? "" : title;
             SetFolio("");
+            SetReading(false);
             _help.text = "Pinch the Chronicle ribbon to read what they wrote.";
             ClearCards();
             StopTurn();
@@ -521,12 +538,16 @@ namespace Worldsmith.Book
             DryInk();
         }
 
+        /// <summary>The chronicle opens on a page with at least this many of the newest entries.</summary>
+        public const int NewestOnChroniclePage = 3;
+
         public void ShowChronicle(ChronicleBook book)
         {
-            _pages = book.Paginate();
+            _pages = book.Paginate(NewestOnChroniclePage); // opens on the latest three entries, the giant's deed among them
             _page = Mathf.Max(0, _pages.Count - 1); // open on the newest page
             StopTurn();
             SetLiving(true); // the world still stands on the right page
+            SetReading(true);
             RenderPage();
         }
 
@@ -550,6 +571,7 @@ namespace Worldsmith.Book
                 _leafPivot.gameObject.SetActive(true);
             }
             PageTurned?.Invoke();
+            ChronicleShown?.Invoke();
         }
 
         /// <summary>Rotation of the leaf about the spine at eased progress e: turning back lifts the left
@@ -591,12 +613,40 @@ namespace Worldsmith.Book
             _noteUntil = Time.time + NoteSeconds;
         }
 
-        /// <summary>The village day in the footer ("Day 2"). 0 or less hides it.</summary>
+        /// <summary>
+        /// The village day in the footer ("Day 2"). 0 or less hides it. While the chronicle is open the footer day is
+        /// kept back: every chronicle page opens on its own day heading, and a second "Day 3" under it reads as a
+        /// mistake. It comes back when the chronicle closes.
+        /// </summary>
         public void SetDay(int day)
         {
+            _dayShown = day;
+            ApplyDay();
+        }
+
+        private int _dayShown;
+        private bool _reading, _readingSet;
+
+        private void ApplyDay()
+        {
             if (_day == null) return;
-            var text = day > 0 ? $"Day {day}" : "";
+            var text = _dayShown > 0 && !_reading ? $"Day {_dayShown}" : "";
             if (_day.text != text) _day.text = text;
+        }
+
+        /// <summary>The chronicle opened (true) or closed (false): the footer day steps aside, the coach's slip clears.</summary>
+        private void SetReading(bool reading)
+        {
+            var opened = reading && !_reading;
+            var changed = reading != _reading || !_readingSet;
+            _reading = reading;
+            _readingSet = true;
+            ChronicleOpen = reading;
+            // The chronicle's last page may hold a little more than a page (the newest three entries together), so
+            // its text may shrink further; every other page keeps the usual limit.
+            if (changed && _left != null) _left.FitInside(reading ? ChronicleBook.LastPageScale : 0.7f);
+            ApplyDay();
+            if (opened) ChronicleShown?.Invoke();
         }
 
         private void RenderPage()

@@ -169,5 +169,71 @@ namespace Worldsmith.Tests
                 Assert.IsTrue(pages.Any(p => string.Join("\n", p.Lines).Contains(joined)), "split entry: " + e.Text);
             }
         }
+
+        [Test]
+        public void TheLastPageHoldsTheNewestEntriesAndTheGiantsDeedInRed()
+        {
+            var b = new ChronicleBook();
+            for (var day = 1; day <= 3; day++)
+                for (var i = 0; i < 4; i++)
+                    b.Add(day, $"Entry {day}.{i}: the village went about its business near the well and the pier.");
+            b.Add(3, "Day 3. It is written: the giant's open palm parted the clouds over the Ash Terraces and raised a rainbow.");
+            var pages = b.Paginate();
+            var last = pages[pages.Count - 1];
+            var text = string.Join(" ", last.Lines);
+            StringAssert.Contains("It is written", text);
+            StringAssert.Contains("Entry 3.3", text);
+            StringAssert.Contains("Entry 3.2", text);
+            Assert.IsTrue(last.AccentLines.Count > 0, "the giant's deed is inked in red");
+            foreach (var at in last.AccentLines)
+                Assert.IsTrue("It is written: the giant's open palm parted the clouds over the Ash Terraces and raised a rainbow.".Contains(last.Lines[at].Trim()), last.Lines[at]);
+            Assert.LessOrEqual(last.Used, b.LinesPerPage);
+            // Nothing lost: every entry is on some page.
+            var all = string.Join(" ", pages.SelectMany(p => p.Lines));
+            for (var day = 1; day <= 3; day++) StringAssert.Contains($"Entry {day}.0", all);
+        }
+
+
+        [Test]
+        public void TheChronicleOpensOnTheNewestThreeEntriesWithTheGiantsDeed()
+        {
+            // The book's own page size: 20 characters a line, 9 lines a page.
+            var b = new ChronicleBook(charsPerLine: 20, linesPerPage: 9);
+            b.Add(1, "The village woke under the sleeping volcano.");
+            b.Add(2, "Clouds parted over the Ash Terraces.", byPlayer: true);
+            b.Add(3, "Day 3. It is written: the giant's open palm parted the clouds over the Ash Terraces.");
+            b.Add(3, "Tobin and Pell set out to build a bridge.");
+            b.Add(3, "The bridge held. They named the new ground Far Table.");
+            var plain = b.Paginate();
+            var pages = b.Paginate(3);
+            var last = pages[pages.Count - 1];
+            var text = string.Join(" ", last.Lines);
+            StringAssert.Contains("It is written", text);
+            StringAssert.Contains("set out to", text);
+            StringAssert.Contains("Far Table", text);
+            Assert.IsTrue(last.AccentLines.Count > 0, "the giant's deed is in the red ink");
+            Assert.LessOrEqual(last.Used, (int)(b.LinesPerPage * ChronicleBook.LastPageStretch));
+            // Only the day heading names the day: the tenet's own "Day 3." is not printed again under it.
+            Assert.AreEqual(1, last.Lines.Count(l => l.Contains("Day 3")));
+            // Every other page keeps to the budget, and nothing is lost.
+            for (var i = 0; i < pages.Count - 1; i++) Assert.LessOrEqual(pages[i].Used, b.LinesPerPage);
+            var all = string.Join(" ", pages.SelectMany(p => p.Lines));
+            StringAssert.Contains("sleeping", all);
+            StringAssert.Contains("Clouds parted", all);
+            // Without asking for the newest three, the book keeps its strict page budget.
+            foreach (var p in plain) Assert.LessOrEqual(p.Used, b.LinesPerPage);
+        }
+
+        [Test]
+        public void ATenetIsInkedInRed()
+        {
+            var b = new ChronicleBook();
+            b.Add(2, "Day 2. It is written: the giant's lowered hand brings rain.");
+            b.Add(2, "Mara went fishing.");
+            Assert.IsTrue(b.Entries[0].ByPlayer);
+            Assert.IsFalse(b.Entries[1].ByPlayer);
+            Assert.IsTrue(ChronicleBook.IsTenet("It is written: x"));
+            Assert.IsFalse(ChronicleBook.IsTenet(null));
+        }
     }
 }

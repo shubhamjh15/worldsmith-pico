@@ -95,6 +95,7 @@ namespace Worldsmith.World
         private AudioClip[] _bird;
         private AudioClip[] _shimmer;
         private float _rainUntil;
+        private bool _rainCleared; // the weather cleared the shower at once: the rain fades out over PaperSynth.RainCut
         private float _nextBird = -1f;
         private static readonly int NightId = Shader.PropertyToID("_WorldsmithNight");
         private CreationSequence _seq;
@@ -136,11 +137,20 @@ namespace Worldsmith.World
         private void OnEnable()
         {
             if (director != null) director.CreationProgress += OnCreation;
+            WeatherView.RainCleared += StopRain;
         }
 
         private void OnDisable()
         {
             if (director != null) director.CreationProgress -= OnCreation;
+            WeatherView.RainCleared -= StopRain;
+        }
+
+        /// <summary>The shower was cleared: the rain fades out over PaperSynth.RainCut rather than ringing on.</summary>
+        public void StopRain()
+        {
+            _rainUntil = -1f;
+            _rainCleared = true;
         }
 
         private void OnCreation(CreationSequence seq, float t)
@@ -186,6 +196,7 @@ namespace Worldsmith.World
         {
             _rain.transform.position = at;
             _rainUntil = Time.time + seconds;
+            _rainCleared = false;
             if (!_rain.isPlaying) _rain.Play();
         }
 
@@ -252,9 +263,13 @@ namespace Worldsmith.World
             FadeBed(_cricketBed, alive ? volume * 0.07f * Mathf.Clamp01((night - 0.3f) / 0.5f) : 0f, dt * 0.04f);
             Birds(alive && !raining && night < 0.25f);
 
-            if (_rainBed == null) return;
-            var target = raining ? volume * 0.6f : 0f;
-            FadeBed(_rainBed, target, dt * 0.6f);
+            if (_rainBed == null || _rainBed.Source == null) return;
+            // Swells in with the shower; fades with its cloud when it ends, and quickly (never a click) when cleared.
+            var full = volume * 0.6f * BedLift;
+            _rainBed.Level = PaperSynth.RainLevel(_rainBed.Level, raining, _rainCleared, dt, full);
+            _rainBed.Source.volume = _rainBed.Level;
+            if (_rainBed.Level > 0f && !_rainBed.Source.isPlaying) _rainBed.Source.Play();
+            else if (_rainBed.Level <= 0f && !raining && _rainBed.Source.isPlaying) _rainBed.Source.Stop();
         }
 
         /// <summary>Now and then, while it is light and dry, a small bird calls from somewhere on the island.</summary>

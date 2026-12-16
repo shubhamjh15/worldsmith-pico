@@ -167,6 +167,8 @@ namespace Worldsmith.Core
 
         public event Action<WorldEvent> ScheduledEventStarted;
         public event Action<VillagerState> VillagerSpoke;
+        /// <summary>The last line any villager said aloud, so the next one can open differently.</summary>
+        public string LastSaid;
         /// <summary>A villager reached a goal. The same value is added to GoalsCompleted.</summary>
         public event Action<GoalCompletion> GoalCompleted;
 
@@ -401,7 +403,7 @@ namespace Worldsmith.Core
             QueueChronicle(VillageStory.DroughtBroken);
             Remember("Village: " + VillageStory.DroughtBroken);
             foreach (var v in _villagers) AddMemory(v, $"Day {Day}: the giant's rain broke the drought.", true);
-            Faith?.Note(IntentKind.Rain, $"{where}, and broke the drought");
+            Faith?.Wonder(IntentKind.Rain, $"{where}, and broke the drought"); // the whole village saw it: written at once
         }
 
         private void Shone(StructurePlan place)
@@ -416,6 +418,8 @@ namespace Worldsmith.Core
             RainbowPlace = over;
             RainbowTurn = Turn;
             QueueChronicle(VillageStory.RainbowLine(RainbowPlace));
+            // Sun that stands a rainbow over the giant's own rain is a wonder the whole village saw: written at once.
+            Faith?.Wonder(IntentKind.Sun, $"{(over != null ? VillageText.Place(over) : "the whole village")} and raised a rainbow");
         }
 
         private void LeaveGift(StructurePlan place, Cell? at)
@@ -504,7 +508,7 @@ namespace Worldsmith.Core
                 if (v.Action == VillageVocabulary.Talk && Find(intent.target) is VillagerState other && other != v) Bond(v, other);
 
                 if (routine) AddMemory(v, MemoryLine(v, intent.target, Day), false, Deed(v, intent.target));
-                if (v.Say != null) VillagerSpoke?.Invoke(v);
+                if (v.Say != null) { LastSaid = v.Say; VillagerSpoke?.Invoke(v); }
             }
             if (Gift != null && (Gift.FoundTurn >= 0 && Gift.FoundTurn < Turn + 1 || Turn - Gift.Turn > Agenda.Lifetime)) Gift = null;
 

@@ -10,7 +10,8 @@ namespace Worldsmith.Book
     /// seed cards and the island leave clear), tilted up toward the player, with the hint in italic ink. It slides
     /// in and fades in when there is a hint and fades away when the player acts. Text sits on paper, on the book,
     /// never hanging past its edge over nothing. Beside it, a ghost hand (Demonstrate) acts out the gesture where it
-    /// should be made.
+    /// should be made. While the chronicle is open the slip and the ghost hand stay down: a hint left over from the
+    /// last gesture is cleared when the chronicle opens or turns a page, so nothing ghosts over the page being read.
     /// </summary>
     public sealed class CoachView : MonoBehaviour
     {
@@ -30,7 +31,9 @@ namespace Worldsmith.Book
 
         public void Show(string hint)
         {
-            if (string.IsNullOrEmpty(hint)) { _target = 0f; StopDemonstrating(); return; }
+            if (string.IsNullOrEmpty(hint)) { _target = 0f; _next = null; StopDemonstrating(); return; }
+            // Reading the chronicle: no hint over the page. The coach sends its next hint when the reader acts again.
+            if (BookView.ChronicleOpen) { ClearHint(); return; }
             if (_shown > 0.01f && _text.text != hint) { _next = hint; _target = 0f; return; }
             _text.text = hint;
             _target = 1f;
@@ -47,6 +50,23 @@ namespace Worldsmith.Book
         {
             var ghost = GhostHand.Current;
             if (ghost != null) ghost.Hide();
+        }
+
+        private void OnEnable() => BookView.ChronicleShown += ClearHint;
+
+        private void OnDisable() => BookView.ChronicleShown -= ClearHint;
+
+        /// <summary>
+        /// The chronicle opened or turned a page: the hint and its ghost hand clear away at once, with no fade left
+        /// greying over the page being read.
+        /// </summary>
+        private void ClearHint()
+        {
+            _target = 0f;
+            _next = null;
+            _shown = 0f;
+            if (_slip != null) Apply(0f);
+            StopDemonstrating();
         }
 
         private void Awake()
@@ -83,6 +103,7 @@ namespace Worldsmith.Book
         private void Update()
         {
             var dt = Mathf.Min(Time.deltaTime, CoreMotion.MaxDeltaTime);
+            if (BookView.ChronicleOpen && (_target > 0f || _next != null)) ClearHint(); // (re)enabled while reading
             _shown = CoreMotion.Damp(_shown, _target, _target > _shown ? 7f : 11f, dt); // exits are quicker
             if (_next != null && _shown < 0.02f)
             {

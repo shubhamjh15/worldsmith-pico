@@ -57,6 +57,11 @@ namespace Worldsmith.World
         private const float SlipLift = 0.012f;
         // ... and its near edge this far to the side of the villager's middle, so it never covers the head.
         private const float SlipAside = 0.008f;
+        // A slip closes over this many seconds: its words fade out over the first part (a above WordsGoneAt), then
+        // the empty paper rolls up, pinching in from the sides over the last SlipPinchFrom of the roll.
+        private const float SlipCloseSeconds = 0.6f;
+        private const float WordsGoneAt = 0.5f;
+        private const float SlipPinchFrom = 0.25f;
         // A target a fingertip (or an eye) can find: 4 x 5 x 4 cm, whatever the figure's own size.
         private static readonly Vector3 HitSize = new Vector3(0.04f, 0.05f, 0.04f);
         // The hop when the giant is noticed: in the air, then a short squash on landing.
@@ -93,7 +98,7 @@ namespace Worldsmith.World
         private float _speechSide = 1f; // +1: the slip hangs to the player's right of the villager, -1: to the left
         private bool _captionShown = true;
         private float _bob;
-        private float _stand = 1f;
+        private float _stand; // flat in the ink until the creation stands them up (SetStandUp)
         private float _speechUntil;
         private float _waveUntil;
         private float _glanceUntil;
@@ -204,6 +209,9 @@ namespace Worldsmith.World
             view._outline = root.AddComponent<OutlineShell>();
 
             root.transform.localPosition = island.CellToLocal(state.Cell) + Vector3.up * island.TopY;
+            // Born lying flat and hidden: a doll made while the island is still ink must not stand on the blank page
+            // for the frame before its first Update (the creation stands it up with the timeline, SetStandUp).
+            view.ApplyStand();
             return view;
         }
 
@@ -353,7 +361,25 @@ namespace Worldsmith.World
         public Vector3 SpeechCentre => Speaking && _slip != null ? _slip.position : HeadTop;
 
         /// <summary>0 = flat on the page, 1 = standing. Driven by the creation sequence.</summary>
-        public void SetStandUp(float k) => _stand = Mathf.Clamp01(k);
+        public void SetStandUp(float k)
+        {
+            _stand = Mathf.Clamp01(k);
+            ApplyStand();
+        }
+
+        /// <summary>
+        /// Writes the stand-up height and shows or hides the doll at once, not at the next Update, so a villager made
+        /// or laid flat this frame is never drawn standing. Still lying flat in the ink, nothing shows (a flattened hat
+        /// or rod reads as a stray speck on the page), and nobody shows before the island itself has begun to rise.
+        /// </summary>
+        private void ApplyStand()
+        {
+            var stand = Mathf.Max(0.001f, _stand);
+            if (stand != _standSet) { transform.localScale = new Vector3(1f, stand, 1f); _standSet = stand; }
+            var bodyShown = _stand > 0.03f && (_island == null || _island.Lift > 0f);
+            if (_body != null && bodyShown != _bodyShown) { _body.gameObject.SetActive(bodyShown); _bodyShown = bodyShown; }
+            if (!bodyShown && _caption != null) ShowCaption(false);
+        }
 
         /// <summary>A vermilion outline around the figure while true (e.g. while the pointer rests on it).</summary>
         public void SetOutline(bool on)
@@ -616,28 +642,33 @@ namespace Worldsmith.World
                     _bodySquashSet = shape;
                 }
             }
-            var stand = Mathf.Max(0.001f, _stand);
-            if (stand != _standSet) { transform.localScale = new Vector3(1f, stand, 1f); _standSet = stand; }
-            // Still lying flat in the ink: nothing shows (a flattened hat or rod reads as a stray speck on the page).
-            var bodyShown = _stand > 0.03f;
-            if (_body != null && bodyShown != _bodyShown) { _body.gameObject.SetActive(bodyShown); _bodyShown = bodyShown; }
-            if (bodyShown) PoseLimbs(_bob, moving ? 1f : 0f, Time.time < _waveUntil ? 1f : 0f);
+            ApplyStand();
+            if (_bodyShown) PoseLimbs(_bob, moving ? 1f : 0f, Time.time < _waveUntil ? 1f : 0f);
 
             UpdateExclaim(cam, dt);
 
             if (_caption != null)
             {
-                var visible = Time.time < _speechUntil && _stand > 0.99f;
-                var a = visible ? Mathf.Clamp01((_speechUntil - Time.time) / 0.5f) : 0f;
+                var visible = Time.time < _speechUntil && _stand > 0.99f && _bodyShown;
+                var a = visible ? Mathf.Clamp01((_speechUntil - Time.time) / SlipCloseSeconds) : 0f;
                 ShowCaption(a > 0f);
                 if (a > 0f)
                 {
-                    if (Mathf.Abs(a - _alphaSet) > 0.004f || (a >= 1f && _alphaSet < 1f)) { _caption.alpha = a; _alphaSet = a; }
-                    // The slip can't fade (it is opaque paper), so it rolls up as the words fade.
-                    var roll = Mathf.SmoothStep(0f, 1f, a * 2f);
+                    // The words fade out first, on flat paper; only then does the slip roll up, empty. Words never
+                    // show on a slip that has begun to roll, so they are never left hanging over shrinking paper.
+                    var roll = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(a / WordsGoneAt));
+                    var words = roll < 1f ? 0f : Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((a - WordsGoneAt) / (1f - WordsGoneAt)));
+                    if (Mathf.Abs(words - _alphaSet) > 0.004f || (words >= 1f && _alphaSet < 1f) || (words <= 0f && _alphaSet > 0f))
+                    {
+                        _caption.alpha = words;
+                        _alphaSet = words;
+                    }
+                    // The slip can't fade (it is opaque paper), so it rolls up; over the last of the roll it also
+                    // pinches in from the sides, so it ends as nothing rather than a bare white bar.
                     if (_slip != null && roll != _slipRollSet)
                     {
-                        _slip.localScale = new Vector3(_slipSize.x, _slipSize.y * roll, _slipSize.z);
+                        var pinch = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(roll / SlipPinchFrom));
+                        _slip.localScale = new Vector3(_slipSize.x * Mathf.Max(0.001f, pinch), _slipSize.y * Mathf.Max(0.001f, roll), _slipSize.z);
                         _slipRollSet = roll;
                     }
                     if (cam != null) PlaceSpeech(cam);

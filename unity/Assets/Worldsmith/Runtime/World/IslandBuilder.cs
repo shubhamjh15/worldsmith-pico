@@ -208,13 +208,29 @@ namespace Worldsmith.World
         /// </summary>
         public void RaiseShrine(Tenet tenet)
         {
-            if (tenet == null || _root == null || Shape == null) return;
-            var radius = CellSize * Shrine.RadiusInCells;
-            var prefer = ShrineSpot(tenet);
-            var margin = radius + CellSize * 0.3f;
-            if (!Shrine.Place(prefer.x, prefer.z, radius, CellSize * 0.6f, Footprints,
-                              (x, z) => Shape.OnLand(x / islandSize, z / islandSize, margin / islandSize), out var px, out var pz))
+            if (tenet == null) return;
+            if (_root == null || Shape == null)
+            {
+                Debug.LogWarning($"[Worldsmith] No island stands to raise a shrine on for the tenet \"{tenet.Text}\".");
                 return;
+            }
+            var radius = CellSize * Shrine.RadiusInCells;
+            var margin = radius + CellSize * 0.3f;
+            System.Func<float, float, bool> onLand = (x, z) => Shape.OnLand(x / islandSize, z / islandSize, margin / islandSize);
+            // In front of the place the tenet names; failing that, in front of the gathering place; failing that,
+            // anywhere clear near the middle with a looser search. A tenet is always marked on the island.
+            var placed = false;
+            float px = 0f, pz = 0f;
+            foreach (var prefer in ShrineSpots(tenet))
+            {
+                if (Shrine.Place(prefer.x, prefer.z, radius, CellSize * 0.6f, Footprints, onLand, out px, out pz)) { placed = true; break; }
+            }
+            if (!placed) placed = Shrine.Place(0f, 0f, radius, CellSize, Footprints, onLand, out px, out pz);
+            if (!placed)
+            {
+                Debug.LogWarning($"[Worldsmith] No clear land for the shrine of \"{tenet.Text}\".");
+                return;
+            }
 
             var shrine = new GameObject("Shrine (" + tenet.Deed + ")").transform;
             shrine.SetParent(_root, false);
@@ -222,17 +238,25 @@ namespace Worldsmith.World
             BuildShrine(shrine, radius, Shrine.PoseFor(tenet.Deed));
             _shrines.Add(shrine);
             _footprintsDirty = true;
-            StartCoroutine(PopShrine(shrine, _buildId));
+            if (isActiveAndEnabled) StartCoroutine(PopShrine(shrine, _buildId));
+            Debug.Log($"[Worldsmith] A shrine rises for the tenet \"{tenet.Text}\" at ({px:F3}, {pz:F3}) m on the island.");
         }
 
-        /// <summary>In front of the structure the deed's note names, else in front of the gathering place, else the middle.</summary>
-        private Vector3 ShrineSpot(Tenet tenet)
+        /// <summary>The spots a shrine prefers, best first: in front of the structure the deed's note names, then in front of the gathering place.</summary>
+        private List<Vector3> ShrineSpots(Tenet tenet)
         {
+            var spots = new List<Vector3>(2);
             var named = VillagePlaces.Named(_world, tenet.Note) ?? VillagePlaces.Named(_world, tenet.Text);
-            var at = FindStructure(named != null ? named.id : VillagePlaces.Gathering(_world));
-            if (at == null) return Vector3.zero;
-            var p = at.localPosition;
-            return new Vector3(p.x, 0f, p.z - CellSize * 0.9f);
+            var gathering = VillagePlaces.Gathering(_world);
+            foreach (var id in new[] { named != null ? named.id : null, gathering })
+            {
+                var at = FindStructure(id);
+                if (at == null) continue;
+                var p = at.localPosition;
+                spots.Add(new Vector3(p.x, 0f, p.z - CellSize * 0.9f));
+            }
+            if (spots.Count == 0) spots.Add(Vector3.zero);
+            return spots;
         }
 
         private void BuildShrine(Transform shrine, float u, ShrinePose pose)

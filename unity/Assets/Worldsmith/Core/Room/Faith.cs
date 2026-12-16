@@ -3,6 +3,9 @@
 // toward the giant drifts with them. Attach a Faith to VillageSimulation.Faith and TickRequestJson sends
 // Summary() (stance and tenets) as the tick request's optional "faith" field, so the village mind has the
 // villagers talk about you the way their own history says they should.
+// A deed becomes a tenet the third time the giant does it, or at once when it works a wonder the whole village saw
+// (Wonder): sun that stands a rainbow over the rain, rain that breaks a drought. So a habit takes a while to be written,
+// but a single astonishing deed is written the day it happens, and a short session can see a shrine rise.
 // When a deed becomes a tenet, Faith raises TenetRaised (the deed, the words, where it happened and the day), so the
 // world can mark it: IslandBuilder raises a small paper shrine for it on the island (see Shrine).
 using System;
@@ -28,7 +31,7 @@ namespace Worldsmith.Core.Room
 
     public sealed class Faith
     {
-        /// <summary>A deed becomes a tenet the third time the giant does it.</summary>
+        /// <summary>A deed becomes a tenet the third time the giant does it (or at once, as a Wonder).</summary>
         public const int TenetAfter = 3;
 
         public IReadOnlyList<string> Tenets => _tenets;
@@ -36,7 +39,7 @@ namespace Worldsmith.Core.Room
         /// <summary>Every tenet raised so far, with its deed, note and day, oldest first.</summary>
         public IReadOnlyList<Tenet> Raised => _raised;
 
-        /// <summary>A deed has just become a tenet (once per deed, the TenetAfter-th time it is done).</summary>
+        /// <summary>A deed has just become a tenet (once per deed: the TenetAfter-th time it is done, or its first wonder).</summary>
         public event Action<Tenet> TenetRaised;
         public int Devotion { get; private set; }
 
@@ -47,6 +50,8 @@ namespace Worldsmith.Core.Room
         private readonly Dictionary<IntentKind, string> _notes = new Dictionary<IntentKind, string>();
         private readonly List<string> _tenets = new List<string>();
         private readonly List<Tenet> _raised = new List<Tenet>();
+        private readonly HashSet<IntentKind> _wonders = new HashSet<IntentKind>();
+        private readonly HashSet<IntentKind> _written = new HashSet<IntentKind>();
 
         public int Count(IntentKind deed) => _counts.TryGetValue(deed, out var n) ? n : 0;
 
@@ -61,21 +66,38 @@ namespace Worldsmith.Core.Room
             _notes[deed] = VillageText.Clean(what);
         }
 
+        /// <summary>
+        /// The next time <paramref name="deed"/> is recorded it worked a wonder the whole village saw (the sun stood a
+        /// rainbow over the rain; the rain broke a drought), noted as <paramref name="what"/>: it becomes a tenet at once,
+        /// however few times it has been done. VillageSimulation marks wonders as it sees them happen.
+        /// </summary>
+        public void Wonder(IntentKind deed, string what)
+        {
+            if (!Weight(deed, out _)) return;
+            Note(deed, what);
+            _wonders.Add(deed);
+        }
+
+        /// <summary>True while a wonder waits for its deed to be recorded.</summary>
+        public bool WonderPending(IntentKind deed) => _wonders.Contains(deed);
+
         /// <summary>The newest note for a deed, or null.</summary>
         public string NoteFor(IntentKind deed) => _notes.TryGetValue(deed, out var n) ? n : null;
 
         /// <summary>
         /// Record a deed done by the player's hands. Returns a chronicle line ("Day 3. It is written: ...")
-        /// when this deed just became a tenet, or null. Deeds that are not acts of the giant
-        /// (opening the book, picking a card) are ignored.
+        /// when this deed just became a tenet (its TenetAfter-th time, or a wonder), or null. A deed is written once.
+        /// Deeds that are not acts of the giant (opening the book, picking a card) are ignored.
         /// </summary>
         public string Record(IntentKind deed, int day)
         {
             if (!Weight(deed, out var weight)) return null;
-            Devotion = Math.Max(-10, Math.Min(20, Devotion + weight));
+            var wonder = _wonders.Remove(deed);
+            Devotion = Math.Max(-10, Math.Min(20, Devotion + weight + (wonder ? 1 : 0)));
             var n = Count(deed) + 1;
             _counts[deed] = n;
-            if (n != TenetAfter) return null;
+            if (_written.Contains(deed) || (n < TenetAfter && !wonder)) return null;
+            _written.Add(deed);
             var note = NoteFor(deed);
             var tenet = TenetFor(deed, note);
             _tenets.Add(tenet);

@@ -137,7 +137,8 @@ namespace Worldsmith.Core
                 var t = (int)Temper * 2;
                 if (pairs.Length < 10) return pairs[Math.Min(pairs.Length - 1, (int)Temper)];
                 var pick = pairs[t + Rng.Next(2)];
-                return pick == State.Say ? pairs[t + (pick == pairs[t] ? 1 : 0)] : pick;
+                var other = pairs[t + (pick == pairs[t] ? 1 : 0)];
+                return Fresh(pick, other, Sim.LastSaid, State.Say);
             }
         }
 
@@ -369,8 +370,8 @@ namespace Worldsmith.Core
                 switch (temper)
                 {
                     case Temper.Bold: line = second ? "Everyone! A rainbow, over the bay!" : "A rainbow over the bay! I saw it first!"; break;
-                    case Temper.Gentle: line = second ? "Oh... a rainbow, out over the bay." : "Look, over the bay. A rainbow."; break;
-                    case Temper.Wry: line = second ? "A rainbow over the bay. Showing off." : "Rain, sun, rainbow. Over the bay, of course."; break;
+                    case Temper.Gentle: line = second ? "A rainbow, out over the bay. So pretty." : "Look, over the bay. A rainbow."; break;
+                    case Temper.Wry: line = second ? "A rainbow over the bay. Showing off." : "Now a rainbow. Over the bay, of course."; break;
                     case Temper.Dreamy: line = second ? "The rainbow came down in the bay!" : "A rainbow over the bay. Make a wish!"; break;
                     default: line = second ? "Look, a rainbow over the bay." : "A rainbow, out over the bay. Well, well."; break;
                 }
@@ -379,12 +380,47 @@ namespace Worldsmith.Core
             switch (temper)
             {
                 case Temper.Bold: line = second ? $"Everyone! A rainbow, behind {p}!" : $"A rainbow behind {p}! I saw it first!"; break;
-                case Temper.Gentle: line = second ? $"Look, just behind {p}. A rainbow." : $"Oh... a rainbow, behind {p}."; break;
-                case Temper.Wry: line = second ? $"A rainbow behind {p}. Showing off." : $"Rain, sun, rainbow. Behind {p}, of course."; break;
+                case Temper.Gentle: line = second ? $"Look, just behind {p}. A rainbow." : $"A rainbow, behind {p}. So pretty."; break;
+                case Temper.Wry: line = second ? $"A rainbow behind {p}. Showing off." : $"Now a rainbow. Behind {p}, of course."; break;
                 case Temper.Dreamy: line = second ? $"The rainbow came down behind {p}!" : $"A rainbow behind {p}. Make a wish!"; break;
                 default: line = second ? $"Look, a rainbow behind {p}." : $"A rainbow, behind {p}. Well, well."; break;
             }
             return line.Length <= MaxSay ? line : RainbowCall(temper, null, pick);
+        }
+
+        /// <summary>
+        /// The rainbow call, but never opening with the same word as <paramref name="lastSaid"/> (the line the village
+        /// heard just before) when the other call for this temper opens differently.
+        /// </summary>
+        public static string RainbowCall(Temper temper, StructurePlan place, int pick, string lastSaid) =>
+            Fresh(RainbowCall(temper, place, pick), RainbowCall(temper, place, pick + 1), lastSaid, null);
+
+        /// <summary>What a villager calls out when the giant's hand brings rain: two lines per temper, in Temper order.</summary>
+        public static readonly string[] RainCalls =
+        {
+            "Rain, from the sky's hand!", "Rain on us. Thank you.",
+            "The giant brought rain!", "Get the pots out, it's rain!",
+            "Feel that? Rain.", "Listen. Rain on the roofs.",
+            "Rain. Lovely. My hair.", "Wet again. Thank you, sky.",
+            "Rain from a hand! Did you see?", "Rain tastes different today.",
+        };
+
+        /// <summary>The first word of a line, lower case, without its punctuation: "oh" for "Oh... rain.".</summary>
+        public static string Opener(string line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) return "";
+            var s = line.TrimStart();
+            var end = 0;
+            while (end < s.Length && (char.IsLetterOrDigit(s[end]) || s[end] == '\'')) end++;
+            return s.Substring(0, end).ToLowerInvariant();
+        }
+
+        /// <summary><paramref name="pick"/>, unless it opens like a line just said and <paramref name="other"/> does not.</summary>
+        private static string Fresh(string pick, string other, string lastSaid, string ownLast)
+        {
+            if (other == null || other == pick) return pick;
+            bool Stale(string line) => line == ownLast || (lastSaid != null && Opener(line) == Opener(lastSaid));
+            return Stale(pick) && !Stale(other) ? other : pick;
         }
 
         private static VillagerIntent AnswerVisit(Who w)
@@ -398,8 +434,83 @@ namespace Worldsmith.Core
 
         private static VillagerIntent Celebrate(Who w)
         {
-            var say = w.ByTemper("It's done. Come and see.", "I did it! Everyone, come look!", "It's finished... it's really finished.", "Told you. Well, I told me.", "Look! Look what I made!");
+            var say = CelebrateCall(w.Temper, w.State.CompletedGoal);
             return Intent(w, V.Celebrate, w.State.GoalPlace, w.Pick(V.Joyful, V.Proud), Choose(w, CelebrateLines(w)), say);
+        }
+
+        /// <summary>
+        /// What a villager says on finishing a goal. A goal to make something ("Forge a bell loud enough...") gets a line
+        /// that names the thing made ("Look what I made! My bell!"), so the words always have something to point at;
+        /// "Look what I made!" is never said bare, and never for a goal that made nothing (reading the mountain's moods).
+        /// </summary>
+        public static string CelebrateCall(Temper temper, string goal)
+        {
+            var thing = MadeThing(goal);
+            if (thing != null)
+            {
+                switch (temper)
+                {
+                    case Temper.Bold: return $"My {thing}! Everyone, come look!";
+                    case Temper.Gentle: return $"My {thing}... finished, at last.";
+                    case Temper.Wry: return $"Told you. The {thing}, done.";
+                    case Temper.Dreamy: return TrueMaking(goal) ? $"Look what I made! My {thing}!" : $"Look! My {thing}! It's done!";
+                    default: return $"Done: the {thing}. Come and see.";
+                }
+            }
+            switch (temper)
+            {
+                case Temper.Bold: return "I did it! I really did it!";
+                case Temper.Gentle: return "I did it... I really did.";
+                case Temper.Wry: return "Told you. Well, I told me.";
+                case Temper.Dreamy: return "It happened! It really happened!";
+                default: return "It's done. At last.";
+            }
+        }
+
+        // Goals that leave a thing behind to be seen; the first group makes it new, the second works on what was there.
+        private static readonly string[] MakingVerbs =
+        {
+            "build", "forge", "make", "carve", "finish carving", "weave", "sew", "craft", "raise", "paint", "bake", "brew",
+            "cast", "sculpt", "knit", "put up", "set up",
+        };
+        private static readonly string[] WorkingVerbs = { "mend", "fix", "repair", "plant", "dig", "light", "hang", "grind" };
+
+        // Words that can follow a making verb but are not the thing made.
+        private static readonly string[] NotThings =
+        {
+            "a", "an", "the", "my", "our", "his", "her", "their", "new", "big", "small", "little", "great", "proper", "first",
+            "to", "for", "with", "of", "in", "on", "at", "up", "out", "and", "it", "them", "something", "every", "each", "some",
+        };
+
+        /// <summary>True when the goal ("Forge a bell loud enough...") was to make or mend a thing that now stands to be seen.</summary>
+        public static bool MadeSomething(string goal) => MadeThing(goal) != null;
+
+        /// <summary>The thing a making goal made, one word: "bell" for "Forge a bell loud enough to warn the whole cove". Null when the goal made nothing.</summary>
+        public static string MadeThing(string goal)
+        {
+            if (string.IsNullOrWhiteSpace(goal)) return null;
+            var g = VillageText.GoalFragment(goal).Trim().ToLowerInvariant();
+            var rest = AfterVerb(g, MakingVerbs) ?? AfterVerb(g, WorkingVerbs);
+            if (rest == null) return null;
+            foreach (var raw in rest.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var word = raw.Trim('.', ',', ';', ':', '!', '?', '"', '\'');
+                if (word.Length == 0 || Array.IndexOf(NotThings, word) >= 0) continue;
+                if (word.EndsWith("'s", StringComparison.Ordinal)) continue; // "Tam's boat": the boat, not Tam
+                foreach (var c in word) if (!char.IsLetter(c) && c != '-') return null;
+                return word;
+            }
+            return null;
+        }
+
+        private static bool TrueMaking(string goal) =>
+            goal != null && AfterVerb(VillageText.GoalFragment(goal).Trim().ToLowerInvariant(), MakingVerbs) != null;
+
+        private static string AfterVerb(string g, string[] verbs)
+        {
+            foreach (var verb in verbs)
+                if (g.StartsWith(verb + " ", StringComparison.Ordinal)) return g.Substring(verb.Length + 1);
+            return null;
         }
 
         private static VillagerIntent SeekGift(Who w)
@@ -483,8 +594,7 @@ namespace Worldsmith.Core
                         var w = At(who);
                         if (sim.DroughtBrokenTurn == sim.Turn) { intent = DroughtOver(w, place); return who; }
                         intent = Intent(w, V.Gather, place?.id, w.Pick(V.Joyful, V.Curious), Choose(w, RainLines(w, place)),
-                            w.SayByTemper("Rain, from the sky's hand!", "Rain on us. Thank you.", "The giant brought rain!", "Get the pots out, it's rain!",
-                                "Oh... rain.", "Feel that? Rain.", "Rain. Lovely. My hair.", "Rain, indoors would be nice.", "Rain from a hand! Did you see?", "Rain tastes different today."));
+                            w.SayByTemper(RainCalls));
                         return who;
                     }
 
@@ -496,7 +606,7 @@ namespace Worldsmith.Core
                         var who = place != null ? NearestIndex(sim, place.cell, pick) : pick;
                         var w = At(who);
                         intent = rainbow
-                            ? Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, RainbowLines(w, place)), RainbowCall(w.Temper, place, w.Rng.Next(2)))
+                            ? Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, RainbowLines(w, place)), RainbowCall(w.Temper, place, w.Rng.Next(2), w.Sim.LastSaid))
                             : Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, SunLines(w, place)), w.Pick("The clouds opened for us!", "Sun! The giant's own sun!", "Look up! Sun!", "It's warm! Feel it!", "The giant parted the sky!"));
                         return who;
                     }
