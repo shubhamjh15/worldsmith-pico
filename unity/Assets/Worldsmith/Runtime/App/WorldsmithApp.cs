@@ -309,7 +309,7 @@ namespace Worldsmith.App
             {
                 Comfort.Enabled = !Comfort.Enabled;
                 book.ShowNote(Comfort.Enabled ? AppNotes.ComfortOn : AppNotes.ComfortOff);
-                if (sound != null) sound.Tick(book.transform.position);
+                if (sound != null) sound.RibbonTick(book.transform.position);
                 return;
             }
 
@@ -354,7 +354,7 @@ namespace Worldsmith.App
             if (!_newPage.Press(Time.unscaledTime))
             {
                 book.ShowNote(gestures.UsingControllers ? AppNotes.NewPageControllers : AppNotes.NewPage);
-                if (sound != null) sound.Tick(book.transform.position);
+                if (sound != null) sound.RibbonTick(book.transform.position);
                 return;
             }
             var day = director.Simulation != null ? director.Simulation.Day : 1;

@@ -9,7 +9,7 @@ using System;
 
 namespace Worldsmith.Core.Audio
 {
-    public enum FolioSound { PageTurn, Tick, Whisper, Bird, Shimmer, Ambience, Sea, Wind, Crickets }
+    public enum FolioSound { PageTurn, Tick, Whisper, Bird, Shimmer, Ambience, Sea, Wind, Crickets, Owl }
 
     public static class FolioSynth
     {
@@ -28,6 +28,7 @@ namespace Worldsmith.Core.Audio
                 case FolioSound.Tick:
                 case FolioSound.Whisper: return 2;
                 case FolioSound.Bird: return 3;
+                case FolioSound.Owl: return 2;
                 case FolioSound.Ambience:
                 case FolioSound.Sea:
                 case FolioSound.Wind:
@@ -66,6 +67,7 @@ namespace Worldsmith.Core.Audio
                 case FolioSound.Sea: return Shore(sea: true, Side(seed));
                 case FolioSound.Wind: return Shore(sea: false, Side(seed));
                 case FolioSound.Crickets: return Crickets(Side(seed));
+                case FolioSound.Owl: return Owl(seed);
                 default: throw new ArgumentOutOfRangeException(nameof(sound));
             }
         }
@@ -266,6 +268,57 @@ namespace Worldsmith.Core.Audio
                 }
             }
             Fade(s, rate, 0.002f, 0.02f);
+            Normalize(s, 0.5f);
+            return s;
+        }
+
+        /// <summary>
+        /// A distant owl at night, about 1.6 s: a soft "hoo ... hoo-hoooo", each hoot a low sine (about 390 Hz) that
+        /// leans up into its note and sags at its end, with a little warble, a breath of its second harmonic and a hush of
+        /// low noise, every note swelling in rather than struck. Take 2 is a little lower and slower.
+        /// </summary>
+        public static float[] Owl(int seed)
+        {
+            var rate = SampleRate;
+            var rng = new Random(seed * 7919 + 61);
+            var low = Math.Abs(seed) % 2 == 0;
+            var baseHz = low ? 360f : 392f;
+            var slow = low ? 1.1f : 1f;
+            // Each hoot: when it starts, how long it lasts, how loud, its pitch against the base.
+            (float at, float len, float amp, float pitch)[] hoots =
+            {
+                (0.02f, 0.30f, 0.85f, 1f),
+                (0.62f, 0.16f, 0.6f, 1.02f),
+                (0.84f, 0.62f, 1f, 1f),
+            };
+            var n = (int)((hoots[2].at + hoots[2].len) * slow * rate + 0.08f * rate);
+            var s = new float[n];
+            float noise = 0f;
+            var nA = Exp(-2f * Pi * 700f / rate);
+            foreach (var h in hoots)
+            {
+                var start = (int)(h.at * slow * rate);
+                var len = (int)(h.len * slow * rate);
+                var phase = 0.0;
+                for (var i = 0; i < len && start + i < n; i++)
+                {
+                    var t = (float)i / len;
+                    // Leans up a little into the note, holds, and sags at the end.
+                    var bend = 0.94f + 0.06f * Clamp01(t / 0.18f) - 0.05f * Clamp01((t - 0.7f) / 0.3f);
+                    var warble = 1f + 0.006f * Sin(2f * Pi * 5.5f * i / rate);
+                    var hz = baseHz * h.pitch * bend * warble;
+                    phase += 2.0 * Math.PI * hz / rate;
+                    // Swells in over its first fifth and dies away over its last third: never a struck onset.
+                    var env = Sin(0.5f * Pi * Clamp01(t / 0.2f)) * Sin(0.5f * Pi * Clamp01((1f - t) / 0.35f));
+                    env *= env;
+                    var white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                    noise = nA * noise + (1f - nA) * white;
+                    var v = (float)Math.Sin(phase) + 0.18f * (float)Math.Sin(2.0 * phase) + 0.9f * noise;
+                    s[start + i] += v * env * h.amp;
+                }
+            }
+            LowPass(s, rate, 2400f);
+            Fade(s, rate, 0.01f, 0.06f);
             Normalize(s, 0.5f);
             return s;
         }

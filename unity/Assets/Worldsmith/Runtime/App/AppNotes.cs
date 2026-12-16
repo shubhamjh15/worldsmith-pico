@@ -13,6 +13,8 @@ namespace Worldsmith.App
         public const string ComfortOff = "Comfort off: worlds rise in full.";
         /// <summary>The guided tour began (launched with the "tour" extra or -tour).</summary>
         public const string TourStarted = "A guided tour: the book plays itself for a minute. Pinch anything to take over.";
+        /// <summary>The guided tour began locked (the "tourLock" extra or -tourLock): the player's gestures don't stop it.</summary>
+        public const string TourLocked = "A guided tour: the book plays itself for a minute.";
         /// <summary>The player made a gesture of their own during the tour.</summary>
         public const string TourStopped = "Tour stopped. The book is yours.";
         /// <summary>The tour made its last move.</summary>

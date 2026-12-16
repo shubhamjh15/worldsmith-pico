@@ -285,6 +285,98 @@ namespace Worldsmith.Tests
             Assert.Less(a[last * 2], 0.02f, "ends on silence");
         }
 
+        /// <summary>The RMS of each channel of a stereo buffer's loudest window of <paramref name="seconds"/>.</summary>
+        private static double LoudestWindow(float[] stereo, double seconds)
+        {
+            var window = (int)(seconds * Rate);
+            var frames = stereo.Length / 2;
+            double sum = 0, most = 0;
+            for (var i = 0; i < frames; i++)
+            {
+                sum += stereo[i * 2] * (double)stereo[i * 2] + stereo[i * 2 + 1] * (double)stereo[i * 2 + 1];
+                if (i >= window) sum -= stereo[(i - window) * 2] * (double)stereo[(i - window) * 2] + stereo[(i - window) * 2 + 1] * (double)stereo[(i - window) * 2 + 1];
+                if (i >= window - 1) most = Math.Max(most, sum);
+            }
+            return Math.Sqrt(most / (2.0 * window));
+        }
+
+        /// <summary>
+        /// One second of a steady bed, then a one-shot (or none) over a second more: what the one-shot added, and the bed's
+        /// level, each channel's RMS. Mixed twice, with and without the one-shot, so the difference is the one-shot alone.
+        /// </summary>
+        private static (float[] added, double bed, int held) OverABed(float[] shot, float gain, float bedLevel)
+        {
+            var bed = Noise(2, 0.3f, 31).Where((v, i) => i % 2 == 0).ToArray();
+            var with = new FilmMix(Rate);
+            var without = new FilmMix(Rate);
+            for (var frame = 0; frame < 30; frame++)
+                foreach (var m in new[] { with, without })
+                {
+                    m.Bed("air", bed, Rate, bedLevel, 0f);
+                    m.Render(Rate / 30);
+                }
+            var level = with.BedLevel;
+            if (shot != null) with.Play(shot, Rate, gain, 1f, 0.3f);
+            var added = new float[Rate * 2];
+            for (var frame = 0; frame < 30; frame++)
+            {
+                with.Bed("air", bed, Rate, bedLevel, 0f);
+                without.Bed("air", bed, Rate, bedLevel, 0f);
+                var a = with.Render(Rate / 30);
+                var b = without.Render(Rate / 30);
+                for (var i = 0; i < a.Length; i++) added[frame * a.Length + i] = a[i] - b[i];
+            }
+            return (added, level, with.Held);
+        }
+
+        [Test]
+        public void NoOneShotRisesMoreThanSevenDbOverTheBed()
+        {
+            // Round 11: the notice and stare chimes stood 10.5 and 10.8 dB over the film's median. A loud chime over a
+            // quiet bed is held to the ceiling, the whole sound and no more.
+            var chime = Sine(1800, 0.9f, 0.5, 1);
+            var (added, bed, held) = OverABed(chime, 1f, 0.2f);
+            Assert.Greater(bed, 0.01, "the bed is measured");
+            Assert.AreEqual(1, held);
+            var over = 20.0 * Math.Log10(LoudestWindow(added, FilmMix.LevelWindowSeconds) / bed);
+            Assert.AreEqual(FilmMix.CeilingDb, over, 0.3, "held to the ceiling, not under it");
+
+            // A soft one under the ceiling plays as set.
+            var (soft, bed2, heldSoft) = OverABed(chime, 0.02f, 0.2f);
+            Assert.AreEqual(0, heldSoft);
+            // The sine's RMS at its gain, each channel's share of an equal-power pan (√½ on average).
+            var expected = 0.9 / Math.Sqrt(2) * 0.02 * Math.Sqrt(0.5);
+            Assert.AreEqual(expected, LoudestWindow(soft, FilmMix.LevelWindowSeconds), expected * 0.03);
+            Assert.Less(20.0 * Math.Log10(LoudestWindow(soft, 0.1) / bed2), FilmMix.CeilingDb);
+
+            // With no bed sounding there is nothing to measure against: the one-shot plays as set.
+            var (alone, none, heldAlone) = OverABed(chime, 1f, 0f);
+            Assert.AreEqual(0.0, none, 1e-9);
+            Assert.AreEqual(0, heldAlone);
+            Assert.Greater(LoudestWindow(alone, 0.1), 0.4);
+        }
+
+        [Test]
+        public void ASoundCutIntoMidWayRampsInOverThirtyMs()
+        {
+            // Round 11, 1:29.67 and 1:33.8: a rise skipped unheard with the unfilmed frames came in mid-sound at the cut,
+            // a 0.41 step. At a cut what is already sounding ramps back in.
+            var mix = new FilmMix(Rate);
+            mix.Play(Enumerable.Repeat(1f, Rate).ToArray(), Rate, 1f, 1f, -1f);
+            mix.Render(Rate / 5);   // unheard frames: the sound is well under way
+            mix.Cut();
+            var fresh = Enumerable.Repeat(1f, Rate).ToArray();
+            mix.Play(fresh, Rate, 1f, 1f, 1f); // started on the cut's own frame, all right: not touched by the cut
+            var a = mix.Render(Rate / 10);
+            var fade = (int)(FilmMix.CutFadeSeconds * Rate);
+            Assert.Less(a[0], 0.01f, "no hard onset at the cut");
+            for (var i = 1; i < fade; i++) Assert.GreaterOrEqual(a[i * 2], a[(i - 1) * 2], "ramps in smoothly");
+            Assert.AreEqual(0.5f, a[(fade / 2) * 2], 0.01f, "halfway in at 15 ms");
+            Assert.AreEqual(1f, a[(fade + 10) * 2], 1e-4f, "fully in after 30 ms");
+            var edge = (int)(FilmMix.EdgeSeconds * Rate);
+            Assert.AreEqual(1f, a[(edge + 2) * 2 + 1], 1e-4f, "a sound starting at the cut keeps its own 2 ms edge only");
+        }
+
         [Test]
         public void ANonNumberInAClipIsSilenceAndTheRestOfTheMixPlaysOn()
         {

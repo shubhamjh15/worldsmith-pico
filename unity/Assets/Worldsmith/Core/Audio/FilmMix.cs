@@ -7,6 +7,12 @@
 // level set every frame, ramped across the frame so a fade has no steps. A sample that isn't a number is heard as
 // silence: one broken clip must not turn everything sounding with it into NaN (round 5's chronicle cut lost half a
 // second of the whole mix to one NaN page turn).
+// Two things keep the one-shots in proportion with the film. A ceiling: no one-shot is heard more than CeilingDb over
+// the beds' level across the last second (its loudest tenth of a second is measured once per clip; one over the line is
+// played that much quieter, the whole sound, so nothing pumps), so a close-up chime can't be the loudest moment of the
+// film again (round 11: +10.5 and +10.8 dB). And a cut: the film's unheard frames are mixed too, to keep every sound in
+// step, so a sound that started in them would come in mid-way, with a hard onset, on the first heard frame; Cut ramps
+// every one-shot already sounding back in over CutFadeSeconds there instead.
 using System;
 using System.Collections.Generic;
 
@@ -19,8 +25,27 @@ namespace Worldsmith.Core.Audio
         /// <summary>Seconds over which a one-shot is ramped in at its start and out at its end.</summary>
         public const double EdgeSeconds = 0.002;
 
+        /// <summary>The most a one-shot may be heard over the beds' level (dB): its loudest 0.1 s against the last 1 s of beds.</summary>
+        public const double CeilingDb = 7.0;
+
+        /// <summary>Seconds of beds the ceiling is measured against.</summary>
+        public const double BedWindowSeconds = 1.0;
+
+        /// <summary>Seconds over which a one-shot's loudest moment is measured.</summary>
+        public const double LevelWindowSeconds = 0.1;
+
+        /// <summary>Beds quieter than this (RMS, each channel) are no measure: before any bed sounds the one-shots play as set.</summary>
+        public const double QuietBed = 1e-4;
+
+        /// <summary>Seconds over which a one-shot already sounding is ramped back in at a cut (Cut).</summary>
+        public const double CutFadeSeconds = 0.03;
+
         private readonly List<Voice> _voices = new List<Voice>();
         private readonly Dictionary<string, Voice> _beds = new Dictionary<string, Voice>();
+        private readonly Queue<(double energy, int frames)> _bedChunks = new Queue<(double, int)>();
+        private double _bedEnergy;   // sum of the squares of both channels of the beds over _bedChunks
+        private int _bedFrames;
+        private readonly Dictionary<float[], double> _loudest = new Dictionary<float[], double>();
 
         public FilmMix(int sampleRate)
         {
@@ -31,17 +56,76 @@ namespace Worldsmith.Core.Audio
         /// <summary>One-shots still sounding (beds not counted).</summary>
         public int Playing => _voices.Count;
 
+        /// <summary>One-shots the ceiling has held down so far.</summary>
+        public int Held { get; private set; }
+
+        /// <summary>The beds' level over the last BedWindowSeconds mixed: RMS of each channel, 0 before any.</summary>
+        public double BedLevel => _bedFrames > 0 ? Math.Sqrt(_bedEnergy / (2.0 * _bedFrames)) : 0.0;
+
         /// <summary>
         /// Starts a one-shot: mono samples at their own rate, played back faster for pitch above 1, at the given
-        /// gain and pan (-1 left, 0 centre, 1 right, equal-power).
+        /// gain and pan (-1 left, 0 centre, 1 right, equal-power). It is held to the ceiling: if its loudest moment would
+        /// be heard more than CeilingDb over the beds of the last second, it plays that much quieter.
         /// </summary>
         public void Play(float[] samples, int rate, float gain, float pitch, float pan)
         {
             if (samples == null || samples.Length == 0 || rate <= 0 || gain <= 0f || pitch <= 0f) return;
             var (l, r) = Pan(pan, gain);
+            var bed = BedLevel;
+            if (bed > QuietBed)
+            {
+                var heard = Loudest(samples, rate) * Math.Sqrt((l * (double)l + r * (double)r) / 2.0);
+                var ceiling = bed * Math.Pow(10.0, CeilingDb / 20.0);
+                if (heard > ceiling)
+                {
+                    var hold = (float)(ceiling / heard);
+                    l *= hold;
+                    r *= hold;
+                    Held++;
+                }
+            }
             var edge = Math.Max(1.0, EdgeSeconds * SampleRate);
             _voices.Add(new Voice { Samples = samples, Step = pitch * rate / (double)SampleRate, L = l, R = r, ToL = l, ToR = r, Edge = edge });
         }
+
+        /// <summary>
+        /// The film cuts here: the frames mixed since the last one kept were not heard. Every one-shot already sounding is
+        /// ramped back in over CutFadeSeconds from the next sample, so one that started (or rang on) in the unheard frames
+        /// enters on a short fade rather than mid-sound with a hard onset. Sounds started after this are not touched.
+        /// </summary>
+        public void Cut()
+        {
+            var fade = Math.Max(1.0, CutFadeSeconds * SampleRate);
+            foreach (var v in _voices)
+            {
+                if (v.Played <= 0) continue;
+                v.CutAt = v.Played;
+                v.CutFade = fade;
+            }
+        }
+
+        /// <summary>
+        /// A clip's loudest moment: the RMS of its loudest LevelWindowSeconds (the whole clip if shorter), worked out once
+        /// per clip. Samples that aren't numbers count as silence, as they are heard.
+        /// </summary>
+        public double Loudest(float[] samples, int rate)
+        {
+            if (samples == null || samples.Length == 0 || rate <= 0) return 0.0;
+            if (_loudest.TryGetValue(samples, out var known)) return known;
+            var window = Math.Max(1, Math.Min(samples.Length, (int)Math.Round(LevelWindowSeconds * rate)));
+            double sum = 0.0, most = 0.0;
+            for (var i = 0; i < samples.Length; i++)
+            {
+                sum += Square(samples[i]);
+                if (i >= window) sum -= Square(samples[i - window]);
+                if (i >= window - 1) most = Math.Max(most, sum);
+            }
+            var level = Math.Sqrt(Math.Max(0.0, most) / window);
+            _loudest[samples] = level;
+            return level;
+        }
+
+        private static double Square(float v) => float.IsNaN(v) || float.IsInfinity(v) ? 0.0 : v * (double)v;
 
         /// <summary>
         /// Sets a looping bed's level and pan for the frame about to be mixed. A bed keeps its place in its loop
@@ -67,9 +151,28 @@ namespace Worldsmith.Core.Audio
             var output = new float[Math.Max(0, frames) * 2];
             if (frames <= 0) return output;
             foreach (var bed in _beds.Values) Mix(bed, output, frames);
+            NoteBeds(output, frames);
             for (var i = _voices.Count - 1; i >= 0; i--)
                 if (!Mix(_voices[i], output, frames)) _voices.RemoveAt(i);
             return output;
+        }
+
+        /// <summary>Adds the beds just mixed (all the buffer holds so far) to the last second the ceiling measures against.</summary>
+        private void NoteBeds(float[] output, int frames)
+        {
+            var energy = 0.0;
+            for (var i = 0; i < frames * 2; i++) energy += Square(output[i]);
+            _bedChunks.Enqueue((energy, frames));
+            _bedEnergy += energy;
+            _bedFrames += frames;
+            var window = Math.Max(1, (int)Math.Round(BedWindowSeconds * SampleRate));
+            while (_bedChunks.Count > 1 && _bedFrames - _bedChunks.Peek().frames >= window)
+            {
+                var old = _bedChunks.Dequeue();
+                _bedEnergy -= old.energy;
+                _bedFrames -= old.frames;
+            }
+            if (_bedEnergy < 0.0) _bedEnergy = 0.0; // rounding
         }
 
         /// <summary>Equal-power pan of a gain: pan -1 is all left, 1 all right, 0 both at 0.707 of it.</summary>
@@ -121,6 +224,13 @@ namespace Worldsmith.Core.Audio
                         // a pitched-up take ramps over the same time).
                         var left = (n - 1 - v.Position) / v.Step;
                         var edge = Math.Min(1.0, Math.Min((v.Played + 1) / v.Edge, left / v.Edge));
+                        // Back in over CutFade at a cut (Cut), from where it was then.
+                        if (v.CutFade > 0.0)
+                        {
+                            var since = v.Played - v.CutAt + 1;
+                            if (since >= v.CutFade) v.CutFade = 0.0;
+                            else edge = Math.Min(edge, since / v.CutFade);
+                        }
                         s *= (float)Math.Max(0.0, edge);
                     }
                     output[i * 2] += s * l;
@@ -142,6 +252,8 @@ namespace Worldsmith.Core.Audio
             public double Step;
             public double Edge = 1.0;  // output samples a one-shot is ramped over at each end
             public long Played;        // output samples rendered so far
+            public long CutAt;         // Played when the film last cut while this sounded
+            public double CutFade;     // output samples it is ramped back in over from CutAt; 0 once in
             public float L, R, ToL, ToR;
             public bool Loop;
         }
