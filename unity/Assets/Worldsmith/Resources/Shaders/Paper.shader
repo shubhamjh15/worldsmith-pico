@@ -41,6 +41,24 @@
 // the page doesn't: words stay on plain paper at every hour.
 // Dusk (_WorldsmithDusk, the sun's warmth) is kept off the page the same way the night is: the island glows gold at
 // sunset while the atlas and its cards stay near-neutral paper instead of washing peach.
+// _InkMarks (per instance, one half4 so the instancing buffer grows by one slot, not three) carries three marks of ink:
+// _InkMarks.x (0 = none): hachures, the ink strokes an old map draws down a hillside. They run straight down the
+// slope round the piece's own vertical axis (a landmark's tiers are built round theirs, so on a cone they fan out like a
+// map's), one every _HatchSpacing to twice that, thicker on the side away from the light and in shadow, all but gone on
+// the lit side and on level ground. They darken the paper itself (toward ink, never lighter), so the night grade dims
+// them with it. Where strokes would crowd closer than about a pixel they melt into their average tone instead of
+// shimmering. Pieces that leave it at 0 skip the branch.
+// _InkMarks.y (0 = none): the folds of a folded-paper piece drawn as thin ink lines, _CreaseWidth wide in the
+// world, along every edge where two of its faces meet (a house's wall corners and ground line, a roof's ridge, eaves and
+// gable edges), so a building reads as folded card and not as a lit block. The value names the piece's shape, whose
+// faces the shader knows in object space: 1 PaperMeshes.Box, 2 PaperMeshes.GableRoof, 3 PaperMeshes.PyramidRoof. A fold
+// is found as the nearest of the piece's other face planes, measured in metres with the piece's scale (so the line keeps
+// its width as the piece stretches and unfolds). A line thinner than a pixel fades rather than breaking up. Like the
+// hachures it is ink in the paper, so it shades, and dims at night, with the piece (and lanterns don't light it).
+// _InkMarks.z (1 = whole) draws a stroke along its length like a pen: a mesh that carries the share of its
+// length as uv.y (IslandBuilder's coastline stroke) shows only up to that share of it, the last few millimetres wet and dark
+// at the pen's tip. It clips, so a traced piece must use the see-through material (the depth prepass, which can't clip,
+// skips the Transparent queue). Everything else leaves it at 1 and skips the branch.
 Shader "Worldsmith/Paper"
 {
     Properties
@@ -61,6 +79,9 @@ Shader "Worldsmith/Paper"
         _Emission ("Self light (day and night)", Range(0, 3)) = 0
         _BackColor ("Paper back", Color) = (0.965, 0.945, 0.902, 1)
         _RoomLight ("Lit as the room (no island night or dusk)", Range(0, 1)) = 0
+        _InkMarks ("Ink marks: hachures, fold lines (1 box, 2 gable, 3 pyramid), drawn length", Vector) = (0, 0, 1, 0)
+        _HatchSpacing ("Hachure spacing (metres)", Float) = 0.0026
+        _CreaseWidth ("Fold line width (metres)", Float) = 0.0005
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
         [HideInInspector] _SrcBlendAlpha ("Source blend (alpha)", Float) = 1
@@ -106,6 +127,7 @@ Shader "Worldsmith/Paper"
                 UNITY_DEFINE_INSTANCED_PROP(half, _Backing)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Emission)
                 UNITY_DEFINE_INSTANCED_PROP(half, _RoomLight)
+                UNITY_DEFINE_INSTANCED_PROP(half4, _InkMarks)
             UNITY_INSTANCING_BUFFER_END(PaperPerInstance)
 
             CBUFFER_START(UnityPerMaterial)
@@ -118,6 +140,8 @@ Shader "Worldsmith/Paper"
                 half _Translucency;
                 half4 _GlowColor;
                 half4 _BackColor;
+                float _HatchSpacing;
+                float _CreaseWidth;
             CBUFFER_END
 
             // Set once per frame by DayCycleView: 0 by day, 1 at night. Only lanterns (_Glow > 0) light up.
@@ -149,6 +173,7 @@ Shader "Worldsmith/Paper"
                 float4 shadowCoord : TEXCOORD4;
             #endif
                 float4 reveal : TEXCOORD5;   // object-space x, z and the cap's radius (uv.x), for _Reveal; w: how much this face is a sheet's back
+                float3 hatch : TEXCOORD6;    // xy: object-space x, z in metres (the object's scale applied), for hachures; z: uv.y, for a traced stroke
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -172,6 +197,7 @@ Shader "Worldsmith/Paper"
                                         length(float3(m[0].z, m[1].z, m[2].z)));
                 // Stretched along the sheet's own x axis, so the grain reads as fibres.
                 o.fibrePos = v.positionOS.xyz * scaleOS * _FibreScale * float3(0.3, 1.0, 1.0);
+                o.hatch = float3(v.positionOS.xz * scaleOS.xz, v.uv.y);
                 o.ambient = SampleSH(n);
                 // A face is the sheet's back where its own (object-space) normal points down, so a sheet keeps its
                 // back as it turns: a layer standing on its hinge shows white card, not a dark coloured wall.
@@ -203,10 +229,100 @@ Shader "Worldsmith/Paper"
                 return lerp(a, b, f.z);
             }
 
+            // How much ink the hachures lay at a point (0..1): p is the object-space x, z in metres, fw its screen-space
+            // derivative (taken outside any branch), n the world normal.
+            half Hachure(float2 p, float2 fw, half3 n, half ndl, half shadow)
+            {
+                // Only on slopes, and mostly on the side away from the light or in shadow.
+                half steep = saturate((1.0h - abs(n.y)) * 2.5h - 0.2h);
+                half tone = max(saturate(0.42h - 0.75h * ndl), (1.0h - shadow) * 0.75h);
+                half weight = steep * tone;
+                if (weight < 0.01h) return 0.0h;
+                float r = max(length(p), 1e-5);
+                float turns = atan2(p.y, p.x) * 0.15915494; // -0.5..0.5 round the axis
+                // Strokes per turn: a power of two that keeps them _HatchSpacing to twice that apart. The next power's extra
+                // strokes (every other one) fade in as the slope widens, the way a map adds hachures, so none ever jumps.
+                float level = log2(max(6.2831853 * r / max(_HatchSpacing, 1e-4), 2.0));
+                float k = floor(level);
+                float count = exp2(k + 1.0);
+                float s = turns * count;
+                float idx = floor(s + 0.5);
+                half dist = (half)abs(s - idx);                  // 0 on a stroke, 0.5 halfway to the next
+                half odd = (half)step(0.25, frac(idx * 0.5));
+                half strokeWeight = lerp(1.0h, (half)(level - k), odd);
+                // Widths in metres (a share of the spacing would jump as strokes are added): hairlines on the half-lit
+                // side, about a quarter of the spacing in full shade.
+                float perMetre = count / (6.2831853 * r);       // strokes per metre round the slope here
+                // Never more than two fifths of the spacing, even where strokes crowd toward a spire's point.
+                half halfWidth = (half)min(_HatchSpacing * (0.04 + 0.1 * weight) * perMetre, 0.2);
+                // A pixel's width in strokes, from the position's derivative (atan2's seam would spoil fwidth of s).
+                half px = (half)clamp(length(fw) * perMetre, 1e-3, 64.0);
+                half ink = 1.0h - smoothstep(halfWidth - 0.5h * px, halfWidth + 0.5h * px, dist);
+                // Strokes closer than about a pixel: their average cover, so they never shimmer.
+                ink = lerp(ink, saturate(2.0h * halfWidth), smoothstep(0.3h, 0.7h, px));
+                return ink * strokeWeight * weight;
+            }
+
+            // One face plane of a creased piece, dot(pn, p) = c in object space with pn pointing out: lowers d, the distance in
+            // metres to the nearest fold, unless it is the face the point lies on (its normal nOS).
+            void FoldPlane(float3 pn, float c, float3 pOS, float3 nOS, float3 invScale, inout float d)
+            {
+                if (dot(normalize(pn), nOS) > 0.9) return;
+                d = min(d, (c - dot(pn, pOS)) / length(pn * invScale));
+            }
+
+            // Distance in metres from a point on a creased piece (kind as _InkMarks.y) to its nearest fold; smallest is the
+            // piece's least scale, metres (a unit mesh's extent), so a piece squashed flat mid-fold isn't all fold line.
+            float FoldDistance(half kind, float3 positionWS, half3 n, out float smallest)
+            {
+                float4x4 m = GetObjectToWorldMatrix();
+                float3 scaleOS = float3(length(float3(m[0].x, m[1].x, m[2].x)),
+                                        length(float3(m[0].y, m[1].y, m[2].y)),
+                                        length(float3(m[0].z, m[1].z, m[2].z)));
+                float3 invScale = 1.0 / max(scaleOS, 1e-6);
+                smallest = min(scaleOS.x, min(scaleOS.y, scaleOS.z));
+                float3 p = TransformWorldToObject(positionWS);
+                // A world normal back in object space: the transpose of the object-to-world matrix undoes its inverse transpose.
+                float3 no = normalize(mul((float3)n, (float3x3)m));
+                float d = 1e5;
+                if (kind < 1.5h)
+                {
+                    // PaperMeshes.Box: the unit cube.
+                    FoldPlane(float3(1, 0, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(-1, 0, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 1, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, -1, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 0, 1), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 0, -1), 0.5, p, no, invScale, d);
+                }
+                else if (kind < 2.5h)
+                {
+                    // PaperMeshes.GableRoof: the triangle (-0.5, 0), (0.5, 0), (0, 0.6) in x, y, from z -0.5 to 0.5.
+                    FoldPlane(float3(-0.6, 0.5, 0), 0.3, p, no, invScale, d);
+                    FoldPlane(float3(0.6, 0.5, 0), 0.3, p, no, invScale, d);
+                    FoldPlane(float3(0, -1, 0), 0.0, p, no, invScale, d);
+                    FoldPlane(float3(0, 0, 1), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 0, -1), 0.5, p, no, invScale, d);
+                }
+                else
+                {
+                    // PaperMeshes.PyramidRoof: a square base from -0.5 to 0.5 rising to a point at y = 1.
+                    FoldPlane(float3(1, 0.5, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(-1, 0.5, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 0.5, 1), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 0.5, -1), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, -1, 0), 0.0, p, no, invScale, d);
+                }
+                return d;
+            }
+
             half4 Frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                // Screen-space derivatives first, before any clip and outside every branch.
+                float2 hatchFw = fwidth(i.hatch.xy);
+                float pixelWS = length(fwidth(i.positionWS)) * 0.6; // about a pixel's footprint, metres
 
                 half4 tint = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _BaseColor);
                 half under = (half)i.reveal.w;
@@ -246,6 +362,18 @@ Shader "Worldsmith/Paper"
                     clip(alpha - 0.004h);
                 }
 
+                // A stroke drawn along its length: nothing past the pen, and wet, dark ink just behind its tip (gone as it closes).
+                half4 marks = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _InkMarks);
+                half traced = marks.z;
+                UNITY_BRANCH
+                if (traced < 0.999h)
+                {
+                    float behind = (float)traced - i.hatch.z; // > 0 where the pen has been
+                    clip(behind);
+                    half tip = (half)(1.0 - smoothstep(0.0, 0.012, behind)) * (1.0h - smoothstep(0.97h, 0.999h, traced));
+                    wetEdge = max(wetEdge, tip);
+                }
+
                 half3 n = normalize(i.normalWS);
                 half3 viewDir = (half3)GetWorldSpaceNormalizeViewDir(i.positionWS);
 
@@ -263,6 +391,33 @@ Shader "Worldsmith/Paper"
                 half lit = smoothstep(-_BandSoftness, _BandSoftness, ndl) * (half)light.shadowAttenuation;
                 // The back of a sheet faces the page or the reader, away from the sun: keep it in soft, even light.
                 lit = lerp(lit, max(lit, 0.75h), under);
+                // Hachures and fold lines: ink in the paper itself (toward ink, never lighter), so it shades and dims at
+                // night with it; inked keeps lantern light off it.
+                half inked = 0.0h;
+                half hatch = marks.x;
+                UNITY_BRANCH
+                if (hatch > 0.001h)
+                {
+                    half hachure = Hachure(i.hatch.xy, hatchFw, n, ndl, (half)light.shadowAttenuation) * saturate(hatch);
+                    baseColor = lerp(baseColor, min(baseColor, _InkColor.rgb), hachure);
+                    inked = hachure;
+                }
+                half creaseKind = marks.y;
+                UNITY_BRANCH
+                if (creaseKind > 0.5h)
+                {
+                    float smallest;
+                    float d = FoldDistance(creaseKind, i.positionWS, n, smallest);
+                    // Half the line lies on each of the two faces. Never drawn thinner than about a pixel: a line that would
+                    // be fades instead, so it neither breaks up nor crawls as the head moves.
+                    float px = max(pixelWS, 1e-6);
+                    float cw = max(_CreaseWidth, 1e-5);
+                    float w = max(0.5 * cw, 0.5 * px);
+                    half cover = (half)(saturate(cw / px) * saturate(smallest / (2.0 * cw) - 1.0));
+                    half fold = (half)(1.0 - smoothstep(w - 0.5 * px, w + 0.5 * px, d)) * cover;
+                    baseColor = lerp(baseColor, min(baseColor, _InkColor.rgb), fold);
+                    inked = max(inked, fold);
+                }
                 half3 paper = baseColor * lerp(_ShadeRatio.rgb, half3(1.0h, 1.0h, 1.0h), lit);
 
                 // How much of the night this piece takes: all of it from 2 cm above the page (the island), none on the page,
@@ -325,7 +480,7 @@ Shader "Worldsmith/Paper"
                 half emission = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Emission);
                 // Lanterns: lit paper takes on the glow's own warm colour (it saturates toward it rather than adding past
                 // white, which read pale), with a little extra brightness past full, so windows are plainly warm at night.
-                half lantern = glow * nightAll * flicker;
+                half lantern = glow * nightAll * flicker * (1.0h - inked);
                 paper += baseColor * lightColor * back * 0.5h;
                 paper = lerp(paper, _GlowColor.rgb, saturate(lantern * 0.85h)) + _GlowColor.rgb * (0.25h * saturate(lantern - 0.6h));
                 // Self light (lava): its own colour, brighter than any lit paper, day or night.

@@ -23,8 +23,9 @@ namespace Worldsmith.Tests
     /// Films the real app, not a mock-up: loads the Worldsmith scene in play mode, runs the same demo a
     /// judge would (open the atlas, pick a Showcase seed, watch the island fold up, look at a villager,
     /// whisper to them, rain over a building, sun, night, day 2 and 3 with the bridge and the outpost,
-    /// the chronicle) and writes every frame from a slow camera move to disk, plus 4K stills at the key
-    /// moments. Pinches and palms go in through GestureInput.Inject, the same path a tracked hand takes,
+    /// the chronicle, then a new page and two more Showcase worlds rising in turn) and writes every frame
+    /// from a slow camera move to disk, plus 4K stills at the key moments. Pinches and palms go in through
+    /// GestureInput.Inject, the same path a tracked hand takes,
     /// and the gaze comes from a tiny "viewer" camera that GazeInput reads as the player's head.
     /// Time is locked to 30 frames a second, so the footage is smooth however slow the machine renders, and the
     /// sound is recorded in step with it (FilmSound): capture/audio.wav, which the workflow lays under the video.
@@ -92,6 +93,8 @@ namespace Worldsmith.Tests
             // Frames take far longer than real time on a software renderer, and the creation watchdog counts
             // real time: give it room, or it calls a healthy creation stuck and closes the world mid-shot.
             app.creationWatchdogSeconds = 3600f;
+            // The villagers' brain: offline, as in CI, or the live relay when RELAY_URL is set (ChooseBrain).
+            ChooseBrain(app.director);
 
             // The day clock. At the app's pace (half an hour a second) the village reaches dusk before the
             // rain shot, so the light is held at late morning for every shot but the night one, and the
@@ -167,6 +170,7 @@ namespace Worldsmith.Tests
             Debug.Log($"[DemoCapture] Seed: {pinchNote}; pushed in to {Vector3.Distance(seedNear, seedAim):F2} m from the cards.");
             if (!pressed && app.sound != null) app.sound.Tick(app.book.transform.position);
             submit.Invoke(app, new object[] { Seed });
+            UseLiveBrain(app.director);
 
             // 3. The island folds up out of the page. Aimed a little left of the spine and from higher up, so the
             //    seed sentence, the island's name and the hint on the left page stay inside the frame.
@@ -710,19 +714,49 @@ namespace Worldsmith.Tests
             // A ribbon hidden from this angle is opened the way the ribbon would open it, page sound and all.
             if (app.Flow.State != ExperienceState.Reading && app.Flow.OpenChronicle() && app.sound != null)
                 app.sound.PageTurn(app.book.transform.position);
-            //     The film ends here on a fade to black over its last FilmFade.FadeOutSeconds, the sound with it (FilmSound),
-            //     rather than a hard stop mid-orbit; the shot runs a second longer so the page is read whole before it goes.
-            var chronicleFrames = Mathf.RoundToInt(ChronicleSeconds * Fps);
-            yield return Shot(ChronicleSeconds, t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f), at: 3.5f, still: "13-chronicle",
-                              mark: "chronicle", fit: true,
-                              afterFrame: i => _fadeLevel = FilmFade.Level((chronicleFrames - 1 - i) / (double)Fps));
+            //     Long enough that the page is read whole before the film turns to a new page.
+            Action<float> chronicleCamera = t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f);
+            yield return Shot(ChronicleSeconds, chronicleCamera, at: 3.5f, still: "13-chronicle", mark: "chronicle", fit: true);
+
+            // 12. More worlds: the same book makes more than one. Round 13's judges saw only Ember Cove ("One world"). The
+            //     New page ribbon turns the page (two pinches, the page turn heard) and two other Showcase worlds rise in
+            //     turn, each in about three seconds: its seed sentence written, its island folding up and its name on the
+            //     page (FilmAnotherWorld), framed as the first world's creation was.
+            var newPage = typeof(WorldsmithApp).GetMethod("RequestNewPage", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.IsNotNull(newPage, "WorldsmithApp.RequestNewPage was renamed; update the capture.");
+            var others = MoreShowcaseWorlds(MoreWorldCount);
+            if (others.Count < MoreWorldCount)
+                _subjectFailures.Add($"more worlds: only {others.Count} other Showcase worlds to film, not {MoreWorldCount}");
+            Action<float> closing = _ => chronicleCamera(1f);
+            for (var k = 0; k < others.Count; k++)
+            {
+                var world = new MoreWorld
+                {
+                    Mark = MoreWorldMarks[k], Still = MoreWorldStills[k],
+                    Title = others[k].title.Trim(), Seed = others[k].seed,
+                };
+                _moreWorlds.Add(world);
+                var yawFrom = MoreWorldYaws[k].start;
+                var yawTo = MoreWorldYaws[k].end;
+                Action<float> worldCamera = t => OrbitAt(OnBook(-0.03f, 0.03f, -0.01f), Mathf.Lerp(yawFrom, yawTo, Ease(t)), 0.88f - 0.05f * t, 0.5f);
+                yield return FilmAnotherWorld(world, submit, newPage, worldCamera);
+                if (world.Filmed) closing = _ => worldCamera(1f);
+            }
+
+            //     The film ends on a fade to black over FilmFade.FadeOutSeconds, the sound with it (FilmSound), held on the last
+            //     world's name rather than a hard stop mid-orbit. The fade comes last, after every world.
+            var fadeFrames = Mathf.RoundToInt(FilmFade.FadeOutSeconds * Fps);
+            yield return Shot(FilmFade.FadeOutSeconds, closing, fit: true, continues: true,
+                              afterFrame: i => _fadeLevel = FilmFade.Level((fadeFrames - 1 - i) / (double)Fps));
             _fadeLevel = 1f;
+            _moreNow = null;
 
             LogTextCheck();
             LogSubjects();
             VillagerView.SlipCamera = null;
             GhostHand.ViewCamera = null;
             Time.captureFramerate = 0;
+            Time.timeScale = 1f;
             // The soundtrack is written even when it is flawed (to listen to); then a flawed one fails the test here.
             var wav = _sound.Finish(Path.Combine(root, "audio.wav"), _frame);
             Debug.Log($"[DemoCapture] Wrote {_frame} frames to {_frames}, stills to {_stills} and the soundtrack to {wav ?? "nowhere"}.");
@@ -1384,12 +1418,24 @@ namespace Worldsmith.Tests
         }
 
         /// <summary>The seed sentence on the left page (its words are the seed) or the world's name under it.</summary>
-        private static bool FitSubject(TMP_Text t) => SeedLine(t) || NameLine(t);
+        private bool FitSubject(TMP_Text t) => SeedLine(t) || NameLine(t);
 
-        private static bool SeedLine(TMP_Text t) =>
-            t != null && t.name == "Left text" && t.text != null && t.text.IndexOf(Seed, StringComparison.OrdinalIgnoreCase) >= 0;
+        /// <summary>The seed sentence of the world on the page now: Seed, then each of the more worlds' own (FilmAnotherWorld).</summary>
+        private string _seedNow = Seed;
+
+        private bool SeedLine(TMP_Text t) =>
+            t != null && t.name == "Left text" && t.text != null && t.text.IndexOf(_seedNow, StringComparison.OrdinalIgnoreCase) >= 0;
 
         private static bool NameLine(TMP_Text t) => t != null && t.name == "Left footer" && !string.IsNullOrWhiteSpace(t.text);
+
+        /// <summary>The eight corners of a box in a transform's own space, in world space.</summary>
+        private static void AddCorners(Bounds local, Transform t, List<Vector3> into)
+        {
+            var c = local.center;
+            var e = local.extents;
+            for (var k = 0; k < 8; k++)
+                into.Add(t.TransformPoint(c + new Vector3((k & 1) == 0 ? -e.x : e.x, (k & 2) == 0 ? -e.y : e.y, (k & 4) == 0 ? -e.z : e.z)));
+        }
 
         private static void AddCorners(Bounds b, List<Vector3> into)
         {
@@ -1693,6 +1739,14 @@ namespace Worldsmith.Tests
                 if (!t.isActiveAndEnabled) continue;
                 var r = t.GetComponent<Renderer>();
                 var whole = Showing(t) && r != null && r.enabled && ScreenRect(t, out var rect) && Inside(rect, 0f);
+                if (_moreNow != null)
+                {
+                    // One of the more worlds: counted as its own, and its name only once its own title is in the footer
+                    // (not the thinking line, not an empty footer while the island rises).
+                    if (seed) { _moreNow.SeedFrames++; if (whole) _moreNow.SeedShown++; }
+                    else if (t.text.IndexOf(_moreNow.Title, StringComparison.Ordinal) >= 0) { _moreNow.NameFrames++; if (whole) _moreNow.NameShown++; }
+                    continue;
+                }
                 if (seed) { _seedFrames++; if (whole) _seedShown++; }
                 else { _nameFrames++; if (whole) _nameShown++; }
             }
@@ -1708,6 +1762,197 @@ namespace Worldsmith.Tests
                 if (shown < SubjectShare * of)
                     _subjectFailures.Add($"{what.ToLowerInvariant()}: on screen {shown / (float)Fps:F1} s of {of / (float)Fps:F1} s, under {SubjectShare:P0}");
             }
+            // The more worlds, each on its own: its seed sentence and its name whole in the frame on SubjectShare of the frames
+            // with them on the page, and the name for at least MoreWorldNameLeast. A world whose page never turned has
+            // already failed the film (FilmAnotherWorld).
+            foreach (var w in _moreWorlds)
+            {
+                if (!w.Filmed) continue;
+                foreach (var (what, shown, of) in new[] { ("seed sentence", w.SeedShown, w.SeedFrames), ("name", w.NameShown, w.NameFrames) })
+                {
+                    var line = $"{w.Mark} \"{w.Title}\": {what} on screen {shown / (float)Fps:F1} s of {of / (float)Fps:F1} s with it on the page";
+                    if (of == 0)
+                    {
+                        Debug.LogWarning($"[DemoCapture] Subjects: {line}.");
+                        _subjectFailures.Add($"{w.Mark}: the {what} of {w.Title} never reached the page");
+                        continue;
+                    }
+                    Debug.Log($"[DemoCapture] Subjects: {line} ({shown / (float)of:P0}).");
+                    if (shown < SubjectShare * of)
+                        _subjectFailures.Add($"{w.Mark}: the {what} of {w.Title} on screen {shown / (float)Fps:F1} s of {of / (float)Fps:F1} s, under {SubjectShare:P0}");
+                }
+                if (w.NameFrames > 0 && w.NameShown < Mathf.RoundToInt(MoreWorldNameLeast * Fps))
+                    _subjectFailures.Add($"{w.Mark}: the name {w.Title} was read whole for {w.NameShown / (float)Fps:F1} s, under {MoreWorldNameLeast:F1} s");
+            }
+        }
+
+        // ---- more worlds: a new page, and two other Showcase worlds rising in turn ----------------------------------
+        // Round 13's film showed one world only. After the chronicle the New page ribbon turns the page and two other
+        // Showcase worlds rise, each in about three seconds: the ink-to-island moment plays MoreWorldsPace times faster than
+        // the first world's (its sounds all heard, closer together), then the world's name is read whole on the page.
+
+        private const int MoreWorldCount = 2;
+        private static readonly string[] MoreWorldMarks = { "second-world", "third-world" };
+        private static readonly string[] MoreWorldStills = { "14a-second-world", "14b-third-world" };
+        // Each world's camera drifts across the same arc the first world's creation was filmed on (-20 to -6 degrees), the
+        // second one way and the third the other, so the seed sentence, the name and the island stay in the frame.
+        private static readonly (float start, float end)[] MoreWorldYaws = { (-20f, -12f), (-8f, -16f) };
+        /// <summary>
+        /// How much faster than the film's clock the more worlds' creation plays: about 6.2 s of ink to island in about
+        /// 2.2 s. Under 3, since the director steps the moment by at most Motion.MaxDeltaTime (0.1 s) a frame.
+        /// </summary>
+        private const float MoreWorldsPace = 2.8f;
+        private const float MoreWorldRiseSeconds = 2.3f;   // the paced creation, until the villagers stand and the name lands
+        private const float MoreWorldNameSeconds = 1.0f;   // then the name, read whole on the page
+        private const float MoreWorldMoreSeconds = 1.5f;   // the most a world's shot runs on (held) waiting for its name
+        private const float MoreWorldStillAfter = 0.5f;    // its still: this long after the name is first whole in the frame
+        /// <summary>The least time a more world's name must be whole in the frame, or the film fails.</summary>
+        private const float MoreWorldNameLeast = 0.8f;
+
+        /// <summary>One of the more worlds: what it is, and its subject counts (NoteSubjects) while it is filmed.</summary>
+        private sealed class MoreWorld
+        {
+            public string Mark, Still, Title;
+            public string Seed;      // as the Showcase file has it, so the app finds it among its own
+            public int SeedFrames, SeedShown, NameFrames, NameShown;
+            public bool Filmed;      // the page turned and its seed was given
+            public bool StillTaken;
+        }
+
+        private readonly List<MoreWorld> _moreWorlds = new List<MoreWorld>();
+        private MoreWorld _moreNow;  // the more world being filmed, whose subjects NoteSubjects counts; null for the first world
+
+        /// <summary>
+        /// Other Showcase worlds to film after the first: the app's own Showcase list (loaded from StreamingAssets/Showcase,
+        /// the files ShowcaseWorlds reads for the EditMode tests, which this PlayMode assembly cannot reference), in the
+        /// app's order, those of another biome than the first world's first (another climate and landmark: crystal, dunes),
+        /// then any other seed.
+        /// </summary>
+        private List<Worldsmith.Core.WorldSpec> MoreShowcaseWorlds(int count)
+        {
+            var field = typeof(WorldsmithApp).GetField("_showcase", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.IsNotNull(field, "WorldsmithApp._showcase was renamed; update the capture.");
+            var all = field.GetValue(_app) as List<Worldsmith.Core.WorldSpec>;
+            var picked = new List<Worldsmith.Core.WorldSpec>();
+            if (all == null) return picked;
+            var first = all.Find(w => w != null && w.seed == Seed);
+            var firstBiome = first != null ? first.biome : null;
+            foreach (var w in all)
+                if (picked.Count < count && OtherWorld(w) && !string.Equals(w.biome, firstBiome, StringComparison.OrdinalIgnoreCase)) picked.Add(w);
+            foreach (var w in all)
+                if (picked.Count < count && OtherWorld(w) && !picked.Contains(w)) picked.Add(w);
+            var names = new List<string>();
+            foreach (var w in picked) names.Add($"{w.title} ({w.biome})");
+            Debug.Log($"[DemoCapture] More worlds: {(names.Count > 0 ? string.Join(", ", names) : "none")} after {(first != null ? first.title : "the first world")} ({firstBiome ?? "no biome"}).");
+            return picked;
+        }
+
+        private static bool OtherWorld(Worldsmith.Core.WorldSpec w) =>
+            w != null && !string.IsNullOrWhiteSpace(w.seed) && !string.IsNullOrWhiteSpace(w.title) && w.seed.Trim() != Seed;
+
+        /// <summary>
+        /// Turns to a new page and films one more world rising on it (about MoreWorldRiseSeconds + MoreWorldNameSeconds):
+        /// two pinches on the New page ribbon (the first arms it, the second turns the page with its sound; the ribbon's
+        /// own call when no pinch reaches it from here), the world's seed given as a picked card gives it, and one shot,
+        /// cut in on <paramref name="camera"/>, while the sentence is written, the island folds up and the name lands;
+        /// held at its end (at most MoreWorldMoreSeconds) until the name has been whole in the frame MoreWorldNameSeconds.
+        /// </summary>
+        private IEnumerator FilmAnotherWorld(MoreWorld w, MethodInfo submit, MethodInfo newPage, Action<float> camera)
+        {
+            var app = _app;
+            var ribbon = Ribbon(BookView.NewPageId);
+            for (var press = 0; press < 2 && ribbon != null && app.Flow.State != ExperienceState.Open; press++)
+                Tap(ribbon.transform, fromAbove: false);
+            var turnedBy = "two pinches on the New page ribbon";
+            for (var press = 0; press < 2 && app.Flow.State != ExperienceState.Open; press++)
+            {
+                newPage.Invoke(app, null);
+                turnedBy = "the ribbon's own call (no clear pinch on it from here)";
+            }
+            if (app.Flow.State != ExperienceState.Open)
+            {
+                Debug.LogWarning($"[DemoCapture] {w.Mark}: the page did not turn (state {app.Flow.State}), so {w.Title} is not filmed.");
+                _subjectFailures.Add($"{w.Mark}: the page did not turn for {w.Title} (state {app.Flow.State})");
+                yield break;
+            }
+            // The first pinch's note ("pinch the ribbon again") has done its work; left up, it would lie over the new name.
+            app.book.ShowNote("");
+            submit.Invoke(app, new object[] { w.Seed });
+            UseLiveBrain(app.director);
+            if (app.Flow.State == ExperienceState.Open)
+            {
+                Debug.LogWarning($"[DemoCapture] {w.Mark}: the seed \"{w.Seed}\" was refused ({app.Flow.LastError}).");
+                _subjectFailures.Add($"{w.Mark}: the seed of {w.Title} was refused");
+                yield break;
+            }
+            w.Filmed = true;
+            _seedNow = w.Seed.Trim();
+            _moreNow = w;
+            var start = _frame;
+            var landed = -1;
+            Time.timeScale = MoreWorldsPace;
+            Action<int> watch = i =>
+            {
+                // Once the world lives the clock goes back to the film's pace, for the name and the villagers.
+                if (landed < 0 && app.Flow.State == ExperienceState.Living) { landed = _frame; Time.timeScale = 1f; }
+                if (!w.StillTaken && w.NameShown >= Mathf.RoundToInt(MoreWorldStillAfter * Fps)) { w.StillTaken = true; Still(w.Still); }
+            };
+            yield return Shot(MoreWorldRiseSeconds + MoreWorldNameSeconds, camera, mark: w.Mark, fit: true, afterFrame: watch);
+            var nameFrames = Mathf.RoundToInt(MoreWorldNameSeconds * Fps);
+            var held = 0;
+            while (w.NameShown < nameFrames && held < Mathf.RoundToInt(MoreWorldMoreSeconds * Fps))
+            {
+                yield return Shot(1f / Fps, _ => camera(1f), fit: true, continues: true, afterFrame: watch);
+                held++;
+            }
+            Time.timeScale = 1f;
+            if (!w.StillTaken) { w.StillTaken = true; Still(w.Still); }
+            var rose = landed >= 0 ? $"rose and was named {(landed - start) / (float)Fps:F1} s in" : "never finished rising";
+            Debug.Log($"[DemoCapture] {w.Mark}: {w.Title} (\"{w.Seed}\"), the page turned by {turnedBy}; it {rose}, its name whole " +
+                      $"{w.NameShown / (float)Fps:F1} s{(held > 0 ? $" (held {held / (float)Fps:F1} s more for it)" : "")}.");
+        }
+
+        // ---- the villagers' brain: offline, or the live relay with RELAY_URL ---------------------------------------
+        // With RELAY_URL set in the environment the villagers' turns go to the live relay at that address (its client key,
+        // if any, from RELAY_CLIENT_KEY), for every world filmed; the worlds themselves stay the Showcase ones, so the film
+        // keeps its shots. Unset (as in CI), nothing changes: the offline brain decides, as the app does with no relay. A
+        // relay turn that fails falls back to the offline brain, as it does in the app. Nothing of either is kept in the repo.
+        private const string RelayUrlVariable = "RELAY_URL", RelayKeyVariable = "RELAY_CLIENT_KEY";
+        private bool _liveBrain;
+
+        /// <summary>Points the director at the live relay when RELAY_URL is set, and logs which brain the villagers use.</summary>
+        private void ChooseBrain(WorldDirector director)
+        {
+            var url = Environment.GetEnvironmentVariable(RelayUrlVariable);
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                Debug.Log($"[DemoCapture] Brain: the offline brain (OfflineVillageBrain); {RelayUrlVariable} is not set.");
+                return;
+            }
+            var settings = ScriptableObject.CreateInstance<Worldsmith.Net.RelaySettings>();
+            settings.baseUrl = url.Trim();
+            settings.clientKey = Environment.GetEnvironmentVariable(RelayKeyVariable) ?? "";
+            director.relaySettings = settings;
+            // The director makes its relay client once, from the settings it had then: give it one for these.
+            var relay = typeof(WorldDirector).GetField("_relay", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.IsNotNull(relay, "WorldDirector._relay was renamed; update the capture.");
+            relay.SetValue(director, new Worldsmith.Net.RelayClient(settings));
+            _liveBrain = true;
+            Debug.Log($"[DemoCapture] Brain: the live relay at the address in {RelayUrlVariable} " +
+                      $"(client key {(settings.clientKey.Length > 0 ? "from " + RelayKeyVariable : "not set")}); a turn it fails falls back to the offline brain.");
+        }
+
+        /// <summary>
+        /// After a seed is given: a Showcase world starts on the offline brain (StartFromShowcase), so with the live relay
+        /// chosen the director is told to use it for this world's turns.
+        /// </summary>
+        private void UseLiveBrain(WorldDirector director)
+        {
+            if (!_liveBrain || director == null) return;
+            var usingRelay = typeof(WorldDirector).GetProperty("UsingRelay", BindingFlags.Public | BindingFlags.Instance);
+            var set = usingRelay != null ? usingRelay.GetSetMethod(true) : null;
+            Assert.IsNotNull(set, "WorldDirector.UsingRelay was renamed; update the capture.");
+            set.Invoke(director, new object[] { true });
         }
 
         /// <summary>The bookmark (ribbon, tag and label) a tab label belongs to, or null for any other text.</summary>
@@ -2721,7 +2966,12 @@ namespace Worldsmith.Tests
             {
                 if (r == null || !r.enabled || r.bounds.size.sqrMagnitude < 1e-8f) continue;
                 _handCorners.Clear();
-                AddCorners(r.bounds, _handCorners);
+                // The piece's own box, turned with it (its mesh's bounds through its transform), not the world-aligned box
+                // round it: a finger lying across the view has a world box far bigger than the finger, and round 13 failed a
+                // card whose corner the fingers held because that empty box lay over its words.
+                var mf = r.GetComponent<MeshFilter>();
+                if (mf != null && mf.sharedMesh != null) AddCorners(mf.sharedMesh.bounds, r.transform, _handCorners);
+                else AddCorners(r.bounds, _handCorners);
                 if (ViewRect(_handCorners, out var rect)) into.Add(rect);
             }
         }
@@ -2969,8 +3219,8 @@ namespace Worldsmith.Tests
 
         private void Still(string name) => Write(_stillRt, _stillTex, Path.Combine(_stills, name + ".png"), jpg: false);
 
-        /// <summary>The chronicle shot's length: its last FilmFade.FadeOutSeconds fade the film out.</summary>
-        private const float ChronicleSeconds = 6f;
+        /// <summary>The chronicle shot's length (round 13's 6 s less the fade, which now closes the film after the more worlds).</summary>
+        private const float ChronicleSeconds = 4.5f;
         /// <summary>How much of the picture a written frame keeps (1 but in the closing fade); stills are never faded.</summary>
         private float _fadeLevel = 1f;
 

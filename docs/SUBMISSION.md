@@ -74,7 +74,7 @@ on real tables and floors from PICO's scene capture, or on paper plateaus beside
 ## Status
 > **Verified**
 > - The v0.2.0 APK (arm64, 47 MB) builds in the cloud from a clean checkout and is published as a GitHub release.
-> - 382 Core tests and 47 relay tests pass; CI runs them on every push that touches them.
+> - 387 Core tests and 47 relay tests pass; CI runs them on every push that touches them.
 > - An early build launched in the PICO Emulator on the developer's laptop on Dec 13. Its screenshots showed text
 >   errors and layout problems, which were fixed.
 > - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough. The longer capture passed
@@ -102,7 +102,7 @@ table that have a life of their own. We wanted both, in paper.
 
 ![Worldsmith architecture: headset app, Core simulation, offline brain, optional relay to Claude, CI](media/architecture.svg)
 
-**Worldsmith.Core.** Plain C# with no Unity references, so its 382 tests run in Unity and on .NET 8 in CI: the
+**Worldsmith.Core.** Plain C# with no Unity references, so its 387 tests run in Unity and on .NET 8 in CI: the
 simulation and village story, the ink-to-island timeline, gestures, the room expansion, faith and gaze. **The AI
 proposes, the simulation decides:** Claude says *"Mara walks to the Long Pier"*; the simulation checks the pier
 exists, plans the path and runs the clock. Bad output is repaired or dropped, never fatal.
@@ -146,7 +146,7 @@ In the app, Claude Sonnet (worlds) and Claude Haiku (village turns) run through 
 ## Accomplishments that we're proud of
 - The ink-to-island moment: a sentence becomes a place in about nine seconds, picture and sound on one timeline.
 - A village that acts on your whispers, leaves the book and turns what you do into scripture.
-- No art pipeline: every mesh, the shader and every sound come from code, and 429 tests cover the logic.
+- No art pipeline: every mesh, the shader and every sound come from code, and 434 tests cover the logic.
 
 ## What we learned
 - Give a frontier model a strict schema and a simulation the last word, and it can drive something live safely.
