@@ -63,10 +63,13 @@ namespace Worldsmith.World
         private const float SlipOverClimb = 0.08f;
         // How often a slip that shows checks again where it should hang, seconds.
         private const float SpotEvery = 0.25f;
-        // A slip closes over this many seconds: its words fade out over the first part (a above WordsGoneAt), then
-        // the empty paper rolls up, pinching in from the sides over the last SlipPinchFrom of the roll.
+        // A slip closes over this many seconds (a runs from 1 down to 0): its words stay whole until WordsFadeFrom, fade
+        // out quickly by WordsGoneAt, and the paper starts to roll up on that very frame, at full pace, pinching in from
+        // the sides over the last SlipPinchFrom of the roll. Words never show on rolling paper, and full-size paper never
+        // shows without them: a slip is never seen as an empty card.
         private const float SlipCloseSeconds = 0.6f;
-        private const float WordsGoneAt = 0.5f;
+        private const float WordsFadeFrom = 0.8f;
+        private const float WordsGoneAt = 0.55f;
         private const float SlipPinchFrom = 0.25f;
         // A target a fingertip (or an eye) can find: 4 x 5 x 4 cm, whatever the figure's own size.
         private static readonly Vector3 HitSize = new Vector3(0.04f, 0.05f, 0.04f);
@@ -935,10 +938,15 @@ namespace Worldsmith.World
                 ShowCaption(a > 0f);
                 if (a > 0f)
                 {
-                    // The words fade out first, on flat paper; only then does the slip roll up, empty. Words never
-                    // show on a slip that has begun to roll, so they are never left hanging over shrinking paper.
-                    var roll = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(a / WordsGoneAt));
-                    var words = roll < 1f ? 0f : Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((a - WordsGoneAt) / (1f - WordsGoneAt)));
+                    // The words fade out first, on flat paper, and the slip rolls up the moment they are gone. Words
+                    // never show on a slip that has begun to roll, so they are never left hanging over shrinking
+                    // paper. The fade eases out (readable for most of it, faint only at its very end) and the roll
+                    // starts at full pace (x * x, steepest at x = 1), so there is no frame of a bare full-size card,
+                    // as SmoothStep's slow start on both gave (round 10's blank slips).
+                    var x = Mathf.Clamp01(a / WordsGoneAt);
+                    var roll = x * x;
+                    var t = Mathf.Clamp01((a - WordsGoneAt) / (WordsFadeFrom - WordsGoneAt));
+                    var words = roll < 1f ? 0f : t * (2f - t);
                     if (Mathf.Abs(words - _alphaSet) > 0.004f || (words >= 1f && _alphaSet < 1f) || (words <= 0f && _alphaSet > 0f))
                     {
                         _caption.alpha = words;
