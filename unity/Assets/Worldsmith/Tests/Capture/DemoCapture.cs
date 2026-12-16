@@ -3113,8 +3113,12 @@ namespace Worldsmith.Tests
             if (_faithClosing && _faithAskedInClose && FaithQuestionUp && SlipWhole(_faithAskerView)) _faithQuestionSeen++;
             // The slip must carry the answer, not an older line: it went up at or after the answer was given.
             if (!FaithAnswerUp) return;
+            // A soft owl under the answer, once, so the night's payoff has a sound of its own (FolioAudio.NightCall).
+            if (_faithClosing && !_faithOwl && _app != null && _app.sound != null) _faithOwl = _app.sound.NightCall();
             if (SlipWhole(_faithAnswerer)) _faithSeen++;
         }
+
+        private bool _faithOwl;
 
         /// <summary>Whether the asker's slip is up now with the question's words, as the close asked it.</summary>
         private bool FaithQuestionUp =>
