@@ -99,15 +99,28 @@ jobs:
           n=$(ls capture/frames | wc -l)
           if [ "$n" -lt 300 ]; then echo "::error::Only $n frames were written"; exit 1; fi
           # DemoCapture writes capture/audio.wav, frame-locked to the frames, mastered to about -16 LUFS with a true-peak
-          # ceiling of -1.5 dBTP (256 kbps AAC keeps the encoder's overshoot inside the 0.5 dB left for it). Audio
-          # is not disabled for this run (no -noaudio, and AudioManager's Disable Unity Audio is off); if the wav is
-          # missing anyway, the same video settings still give a silent cut instead of no cut.
+          # ceiling of -3 dBTP, leaving 2 dB under the -1 dBTP gate for 256 kbps AAC to ring into (round 10 mastered to
+          # -1.54 dBTP and came out at +0.3). As a backstop the sound is encoded once on its own and measured as the
+          # films will carry it: if the encoder still overshoots past -1.5 dBTP, the films' audio is gained down by the
+          # overshoot and half a dB more (at most 3 times, each measured again), never up. Audio is not disabled for
+          # this run (no -noaudio, and AudioManager's Disable Unity Audio is off); if the wav is missing anyway, the
+          # same video settings still give a silent cut instead of no cut.
           audio_in=()
           audio_out=()
           if [ -s capture/audio.wav ]; then
-            audio_in=(-i capture/audio.wav)
-            audio_out=(-map 1:a:0 -c:a aac -b:a 256k -ar 48000 -shortest)
             ffprobe -hide_banner -loglevel error -show_entries stream=sample_rate,channels:format=duration -of compact capture/audio.wav || true
+            gain=0
+            for try in 1 2 3; do
+              ffmpeg -hide_banner -loglevel error -y -i capture/audio.wav -af "volume=${gain}dB" -c:a aac -b:a 256k -ar 48000 /tmp/encoded-sound.m4a
+              etp=$(ffmpeg -hide_banner -nostats -i /tmp/encoded-sound.m4a -map 0:a:0 -af ebur128=peak=true -f null - 2>&1 | awk '/True peak:/{t=1} t && /Peak:/{print $2; exit}')
+              echo "Encoded sound at ${gain} dB: true peak ${etp:-?} dBTP"
+              [ -n "$etp" ] || break
+              awk -v p="$etp" 'BEGIN{exit !(p > -1.5)}' || break
+              gain=$(awk -v g="$gain" -v p="$etp" 'BEGIN{printf "%.2f", g - (p + 1.5) - 0.5}')
+              echo "::warning::the encoder overshoots to ${etp} dBTP; the films' sound is gained to ${gain} dB"
+            done
+            audio_in=(-i capture/audio.wav)
+            audio_out=(-map 1:a:0 -af "volume=${gain}dB" -c:a aac -b:a 256k -ar 48000 -shortest)
           else
             echo "::warning::capture/audio.wav is missing; the videos will be silent"
           fi

@@ -21,10 +21,13 @@ namespace Worldsmith.Core.Audio
     public static class FilmMaster
     {
         public const double TargetLufs = -16.0;
-        /// <summary>The true-peak ceiling in dBTP.</summary>
-        public const double CeilingDbtp = -1.5;
-        /// <summary>Highest true-peak (and so sample) value after mastering: -1.5 dBTP.</summary>
-        public const float Ceiling = 0.8414f;
+        /// <summary>
+        /// The true-peak ceiling in dBTP. Round 10's master held -1.54 dBTP and 256 kbps AAC still rang a needle-sharp
+        /// paper click up to +0.3 dBTP (the film's gate is -1 dBTP), so the ceiling leaves 2 dB for the encoder.
+        /// </summary>
+        public const double CeilingDbtp = -3.0;
+        /// <summary>Highest true-peak (and so sample) value after mastering: -3 dBTP.</summary>
+        public const float Ceiling = 0.7079f;
         /// <summary>Corner of the DC blocker, Hz: well under anything the soundtrack means to play.</summary>
         public const double DcCorner = 20.0;
         /// <summary>Oversampling used to find peaks between samples.</summary>

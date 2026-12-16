@@ -729,6 +729,20 @@ namespace Worldsmith.Core
                 .Add($"Rain, then sun, and now a rainbow over {p}. The giant is showing off.");
         }
 
+        /// <summary>
+        /// Thoughts under a rainbow whose tenet has just been written: the rainbow first, and the shrine rising for it
+        /// on the island (IslandBuilder raises one for every tenet) as the village sees it.
+        /// </summary>
+        private static Pool RainbowShrineLines(Who w, StructurePlan place)
+        {
+            var p = P(place, "the village");
+            return new Pool("rainbow.shrine")
+                .Add($"A rainbow over {p}, and a shrine rising for it. The giant's hand did both.")
+                .Add($"Rain, then sun, then a rainbow over {p}. We raised a shrine so nobody forgets.")
+                .Add($"The rainbow stands over {p}, and a shrine is going up beneath it. Look at it shine.")
+                .Add($"I'll tell the children: a rainbow over {p}, and the shrine went up under it.");
+        }
+
         // ---------- Remembering ----------
 
         /// <summary>Lines that look back on what this villager remembers best: answers, gifts, sights, goals, the giant.</summary>

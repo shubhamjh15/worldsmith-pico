@@ -172,7 +172,30 @@ namespace Worldsmith.Tests
             }
             var mastered = FilmMaster.Master(s, 2, Rate, out _, target: -10.0);
             Assert.LessOrEqual(FilmMaster.TruePeak(mastered, 2), FilmMaster.Ceiling + 2e-3f);
-            Assert.AreEqual(-1.5, 20 * Math.Log10(FilmMaster.Ceiling), 0.01);
+            Assert.AreEqual(FilmMaster.CeilingDbtp, 20 * Math.Log10(FilmMaster.Ceiling), 0.01);
+        }
+
+        [Test]
+        public void TheCeilingLeavesHeadroomForTheEncoder()
+        {
+            // Round 10: mastered to -1.54 dBTP, the film's AAC came out at +0.3 dBTP against a -1 dBTP gate. The ceiling
+            // leaves at least 1.5 dB under the gate for the encoder to ring into, and the target loudness still fits.
+            Assert.LessOrEqual(FilmMaster.CeilingDbtp, -2.5);
+            Assert.GreaterOrEqual(FilmMaster.CeilingDbtp, -4.0, "not so low that the limiter squashes a -16 LUFS mix");
+            Assert.AreEqual(Math.Pow(10, FilmMaster.CeilingDbtp / 20), FilmMaster.Ceiling, 1e-4);
+            // A loud mix with the rain's own drops on top still masters to the target, under the new ceiling.
+            var rain = PaperSynth.Make(PaperSound.Rain);
+            var frames = Rate * 6;
+            var s = new float[frames * 2];
+            for (var i = 0; i < frames; i++)
+            {
+                var v = rain[i % rain.Length];
+                s[i * 2] = v * 0.6f;
+                s[i * 2 + 1] = v * 0.45f;
+            }
+            var mastered = FilmMaster.Master(s, 2, Rate, out var lufs);
+            Assert.AreEqual(FilmMaster.TargetLufs, lufs, 0.5);
+            Assert.LessOrEqual(FilmMaster.TruePeak(mastered, 2), FilmMaster.Ceiling + 2e-3f);
         }
 
         [Test]

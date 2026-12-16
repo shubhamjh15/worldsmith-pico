@@ -21,7 +21,7 @@ namespace Worldsmith.Tests
     ///   audio device at all.
     /// At the end the engine's recording is used if it came out whole, not silent and free of flaws (a clip, a stuck
     /// value, a dropout or an offset: FilmMaster.Flaw), otherwise the mix; either way DC is taken out, it is faded in and
-    /// out over 30 ms, brought to about -16 LUFS with a gentle true-peak limiter at -1.5 dBTP (FilmMaster) and written as
+    /// out over 30 ms, brought to about -16 LUFS with a gentle true-peak limiter at -3 dBTP (FilmMaster) and written as
     /// 16-bit WAV beside the frames. Bad sound fails the capture rather than ship: when neither recording is sound, or
     /// the 16-bit file itself has a flaw, the WAV is still written (to listen to) and then the test fails.
     /// </summary>

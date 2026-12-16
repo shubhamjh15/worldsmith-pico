@@ -436,6 +436,58 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheRainbowsTenetIsMetWithTheRainbowNotTheWriting()
+        {
+            // Round 10's film: rain, then the open palm and a rainbow, whose tenet raised a shrine in the same breath; the
+            // villager under the rainbow said "So it is written.", which answers nothing on screen. Now they talk about
+            // the rainbow in their own voice, the thought notes the shrine, and no line is said twice.
+            List<string> Said(int seed, bool sameTurn, out List<TickResponse> log)
+            {
+                var sim = new VillageSimulation(World());
+                var faith = new Faith();
+                sim.Faith = faith;
+                var brain = new OfflineVillageBrain(seed);
+                var said = new List<string>();
+                sim.VillagerSpoke += v => said.Add(v.Say);
+                log = new List<TickResponse>();
+                sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over Pumpkin Farm");
+                faith.Record(IntentKind.Rain, sim.Day);
+                Tick(sim, brain, log);
+                sim.RecordPlayerAction("The clouds parted over Pumpkin Farm and warm light poured down from a giant hand");
+                var tenet = faith.Record(IntentKind.Sun, sim.Day);
+                Assert.IsNotNull(tenet);
+                if (!sameTurn) Tick(sim, brain, log); // the rainbow is called out first; the tenet comes a turn later
+                sim.RecordVillageEvent(tenet);
+                Tick(sim, brain, log);
+                return said;
+            }
+            foreach (var sameTurn in new[] { true, false })
+                for (var seed = 1; seed <= 12; seed++)
+                {
+                    var said = Said(seed, sameTurn, out var log);
+                    var all = string.Join(" | ", said);
+                    foreach (var l in said) StringAssert.DoesNotContain("written", l.ToLowerInvariant(), $"seed {seed}: {all}");
+                    Assert.AreEqual(said.Count, said.Distinct().Count(), $"seed {seed}: a line said twice: {all}");
+                    var last = log[log.Count - 1].intents.Find(i => i.say != null);
+                    Assert.IsNotNull(last, $"seed {seed}: someone speaks under the rainbow");
+                    Assert.IsTrue(last.say.ToLowerInvariant().Contains("rainbow") || OfflineVillageBrain.RainbowAgain.Contains(last.say),
+                        $"seed {seed}: \"{last.say}\" is about the rainbow");
+                    Assert.AreEqual(VillageVocabulary.Celebrate, last.action);
+                    StringAssert.Contains("shrine", last.thought);
+                    Assert.LessOrEqual(last.say.Length, OfflineVillageBrain.MaxSay);
+                    for (var i = 1; i < said.Count; i++)
+                        Assert.AreNotEqual(OfflineVillageBrain.Opener(said[i - 1]), OfflineVillageBrain.Opener(said[i]),
+                            $"seed {seed}: \"{said[i - 1]}\" then \"{said[i]}\"");
+                }
+            // Any other tenet is still repeated as a teaching.
+            var plain = new VillageSimulation(World());
+            Assert.IsFalse(OfflineVillageBrain.RainbowJustRaised(plain, "the giant's open palm parted the clouds and raised a rainbow."),
+                "no rainbow was raised in this village");
+            Assert.IsFalse(OfflineVillageBrain.RainbowJustRaised(null, "a rainbow"));
+            foreach (var line in OfflineVillageBrain.RainbowAgain) Assert.LessOrEqual(line.Length, OfflineVillageBrain.MaxSay, line);
+        }
+
+        [Test]
         public void TheRainLineAndTheRainbowLineNeverOpenAlike()
         {
             // The film's beat: rain over a place, then the open palm and a rainbow. The two calls follow each other on
