@@ -238,11 +238,12 @@ Shader "Worldsmith/Paper"
             // a cast shadow adds no strokes (it raised a smudge of scratches that moved with it).
             half Hachure(float2 p, float2 fw, float down, float downFw, half3 n, half ndl)
             {
-                // Only on slopes, and mostly on the side away from the light.
+                // Only on slopes, and on every slope but the one square to the light, boldest in shade, as a map's hachures
+                // are: round 11's tone (0.42 - 0.75 ndl) left only the darkest faces inked, and too thinly to read.
                 half steep = saturate((1.0h - abs(n.y)) * 2.5h - 0.2h);
-                half tone = saturate(0.42h - 0.75h * ndl);
+                half tone = saturate(0.75h - 0.9h * ndl);
                 half weight = steep * tone;
-                if (weight < 0.01h) return 0.0h;
+                if (weight < 0.02h) return 0.0h;
                 float r = max(length(p), 1e-5);
                 float turns = atan2(p.y, p.x) * 0.15915494; // -0.5..0.5 round the axis
                 // Strokes per turn: a power of two that keeps them _HatchSpacing to twice that apart. The next power's extra
@@ -274,7 +275,10 @@ Shader "Worldsmith/Paper"
                 half pxDash = (half)clamp(downFw * 90.0, 1e-3, 64.0);
                 half dash = smoothstep(0.15h - 0.5h * pxDash, 0.15h + 0.5h * pxDash, gapDist);
                 dash = lerp(dash, 0.7h, smoothstep(0.3h, 0.7h, pxDash));
-                return ink * dash * strokeWeight * weight;
+                // The weight sets each stroke's width (halfWidth, above), not how dark it is: a stroke is ink-dark wherever it
+                // is drawn, fading in only over the faintest slopes so it never starts with a hard edge. Scaling the ink by
+                // weight as well left even a fully shaded slope at under half ink on a quarter-duty stroke.
+                return ink * dash * strokeWeight * smoothstep(0.02h, 0.12h, weight);
             }
 
             // One face plane of a creased piece, dot(pn, p) = c in object space with pn pointing out: lowers d, the distance in
