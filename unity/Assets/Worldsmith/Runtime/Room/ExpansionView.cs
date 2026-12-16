@@ -62,6 +62,12 @@ namespace Worldsmith.World
         private const float KnockJitterSeconds = 0.06f;
         // The fallback paper table's top is this much larger than the surface it stands for (room for the outpost).
         private const float TableOversize = 1.25f;
+        // The paper table's ink line (metres, round every piece and along its folds, about the island buildings' line at
+        // the distance it is filmed), its skirt's depth, card and vermilion band, the pleats' spacing, and the folded
+        // tabs its legs stand on.
+        private const float TableInk = 0.0007f, Skirt = 0.026f, SkirtCard = 0.0016f, SkirtBand = 0.0045f, PleatEvery = 0.04f;
+        private const float FootTab = 0.026f, FootCard = 0.0015f;
+        private static readonly int InkMarksId = Shader.PropertyToID("_InkMarks");
         // The porter's one-way walks a second along the bridge while it is being laid.
         private const float PorterLegsPerSecond = 0.62f;
         private static readonly Color PorterTunic = new Color(0.80f, 0.55f, 0.26f);
@@ -414,10 +420,13 @@ namespace Worldsmith.World
         }
 
         /// <summary>
-        /// A folded paper table under a fallback surface: a top a little larger than the surface, an apron, four
-        /// legs folded into an L down to the floor with a low stretcher, ink lines along its edges, and a
-        /// contact shadow on the floor, so it reads as furniture standing in the room, not a plate in the air.
-        /// Built at once (a dozen pieces) and raised from the floor in <see cref="Animate"/>.
+        /// A paper-craft stand under a fallback surface, drawn as the island's buildings are (fold lines in the paper and an
+        /// ink line round each piece, see <see cref="Inked"/>), so it reads as part of the paper world and not as a white
+        /// block on legs: a card top a little larger than the surface, its edges folded down into a pleated skirt with a
+        /// vermilion band along its foot (the shrine's colours), four legs each a strip of card folded lengthways into an
+        /// L, standing on folded tabs glued to the floor, a stretcher round them low down, and a contact shadow on the floor.
+        /// About sixty small pieces on two shared materials (instanced), built at once and raised from the floor in
+        /// <see cref="Animate"/>.
         /// </summary>
         private void MakeTable(Crossing c, RoomSurface s)
         {
@@ -441,17 +450,38 @@ namespace Worldsmith.World
             var sz = s.HalfZ * 2f * TableOversize;
             const float topThick = 0.01f;
             var none = Quaternion.identity;
-            // The top, with an ink line under its edge, and an apron just below it.
-            Piece(t, new Vector3(sx, topThick, sz), new Vector3(0f, height - topThick * 0.5f, 0f), FolioPalette.Paper, none, true);
-            Piece(t, new Vector3(sx + 0.003f, 0.0035f, sz + 0.003f), new Vector3(0f, height - topThick - 0.0012f, 0f), FolioPalette.Ink, none, false);
-            const float apron = 0.026f, inset = 0.012f;
-            var ay = height - topThick - apron * 0.5f;
-            Piece(t, new Vector3(sx - 2f * inset, apron, 0.002f), new Vector3(0f, ay, -(sz * 0.5f - inset)), FolioPalette.PaperShade, none, false);
-            Piece(t, new Vector3(sx - 2f * inset, apron, 0.002f), new Vector3(0f, ay, sz * 0.5f - inset), FolioPalette.PaperShade, none, false);
-            Piece(t, new Vector3(0.002f, apron, sz - 2f * inset), new Vector3(-(sx * 0.5f - inset), ay, 0f), FolioPalette.PaperShade, none, false);
-            Piece(t, new Vector3(0.002f, apron, sz - 2f * inset), new Vector3(sx * 0.5f - inset, ay, 0f), FolioPalette.PaperShade, none, false);
+            // The top: a sheet of card with its edges inked.
+            Inked(Piece(t, new Vector3(sx, topThick, sz), new Vector3(0f, height - topThick * 0.5f, 0f), FolioPalette.Paper, none, true), TableInk);
 
-            // Four legs, each a strip of card folded lengthways into an L, its fold inked.
+            // The skirt: the top's card folded down on every side, just inside its edge, with a vermilion band along its
+            // foot and pleats inked on its face every PleatEvery, so the top reads as a folded lid of card.
+            var fy = height - topThick - Skirt * 0.5f;
+            for (var side = 0; side < 4; side++)
+            {
+                var alongX = side < 2;
+                var sign = (side & 1) == 0 ? -1f : 1f;
+                var length = alongX ? sx : sz - 2f * SkirtCard;
+                var outward = alongX ? new Vector3(0f, 0f, sign) : new Vector3(sign, 0f, 0f);
+                var across = alongX ? Vector3.right : Vector3.forward;
+                var middle = outward * ((alongX ? sz : sx) * 0.5f - SkirtCard * 0.5f);
+                var size = alongX ? new Vector3(length, Skirt, SkirtCard) : new Vector3(SkirtCard, Skirt, length);
+                Inked(Piece(t, size, middle + Vector3.up * fy, FolioPalette.PaperShade, none, false), TableInk);
+                var bandSize = alongX ? new Vector3(length + 0.0004f, SkirtBand, SkirtCard + 0.0008f) : new Vector3(SkirtCard + 0.0008f, SkirtBand, length + 0.0004f);
+                Piece(t, bandSize, middle + Vector3.up * (height - topThick - Skirt + SkirtBand * 0.5f), FolioPalette.Accent, none, false);
+                // The pleats: short ink folds standing on the band, on the skirt's outer face.
+                var pleats = Mathf.Max(1, Mathf.FloorToInt(length / PleatEvery));
+                var pleatHigh = Skirt - SkirtBand - 0.003f;
+                var pleatSize = alongX ? new Vector3(TableInk, pleatHigh, 0.0003f) : new Vector3(0.0003f, pleatHigh, TableInk);
+                for (var k = 1; k < pleats; k++)
+                {
+                    var along = (k / (float)pleats - 0.5f) * length;
+                    var at = middle + outward * (SkirtCard * 0.5f + 0.00015f) + across * along;
+                    Piece(t, pleatSize, at + Vector3.up * (height - topThick - pleatHigh * 0.5f - 0.0015f), FolioPalette.Ink, none, false);
+                }
+            }
+
+            // Four legs, each a strip of card folded lengthways into an L (both faces inked, so the fold reads as a
+            // crease), standing on a folded tab glued to the floor.
             var legH = height - topThick;
             const float legW = 0.018f, card = 0.0025f, legInset = 0.016f;
             for (var i = 0; i < 4; i++)
@@ -459,14 +489,21 @@ namespace Worldsmith.World
                 var gx = (i & 1) == 0 ? -1f : 1f;
                 var gz = (i & 2) == 0 ? -1f : 1f;
                 var corner = new Vector3(gx * (sx * 0.5f - legInset), legH * 0.5f, gz * (sz * 0.5f - legInset));
-                Piece(t, new Vector3(legW, legH, card), corner + new Vector3(-gx * legW * 0.5f, 0f, 0f), FolioPalette.Paper, none, true);
-                Piece(t, new Vector3(card, legH, legW), corner + new Vector3(0f, 0f, -gz * legW * 0.5f), FolioPalette.PaperShade, none, true);
-                Piece(t, new Vector3(card * 1.3f, legH, card * 1.3f), corner, FolioPalette.Ink, none, false);
+                Inked(Piece(t, new Vector3(legW, legH, card), corner + new Vector3(-gx * legW * 0.5f, 0f, 0f), FolioPalette.Paper, none, true), TableInk);
+                Inked(Piece(t, new Vector3(card, legH, legW), corner + new Vector3(0f, 0f, -gz * legW * 0.5f), FolioPalette.PaperShade, none, true), TableInk);
+                var foot = new Vector3(corner.x - gx * FootTab * 0.3f, FloorThick + 0.0002f + FootCard * 0.5f, corner.z - gz * FootTab * 0.3f);
+                Inked(Piece(t, new Vector3(FootTab, FootCard, FootTab), foot, FolioPalette.PaperShade, none, false), TableInk);
             }
-            // A low stretcher between the legs, so the four read as one piece of furniture.
+            // A stretcher round the legs low down, so the four read as one piece of furniture.
             var sy = legH * 0.16f;
-            Piece(t, new Vector3(sx - 2f * legInset, 0.008f, card), new Vector3(0f, sy, -(sz * 0.5f - legInset)), FolioPalette.PaperShade, none, false);
-            Piece(t, new Vector3(sx - 2f * legInset, 0.008f, card), new Vector3(0f, sy, sz * 0.5f - legInset), FolioPalette.PaperShade, none, false);
+            for (var side = 0; side < 4; side++)
+            {
+                var alongX = side < 2;
+                var sign = (side & 1) == 0 ? -1f : 1f;
+                var size = alongX ? new Vector3(sx - 2f * legInset, 0.008f, card) : new Vector3(card, 0.008f, sz - 2f * legInset);
+                var at = alongX ? new Vector3(0f, sy, sign * (sz * 0.5f - legInset)) : new Vector3(sign * (sx * 0.5f - legInset), sy, 0f);
+                Inked(Piece(t, size, at, FolioPalette.PaperShade, none, false), TableInk);
+            }
 
             // The contact shadow: soft see-through ink on the floor, darkest under the feet.
             var material = FolioMaterials.SeeThrough;
@@ -580,6 +617,35 @@ namespace Worldsmith.World
             _block.SetFloat(EmissionId, emission);
             r.SetPropertyBlock(_block);
             FolioMaterials.LitAsRoom(r);
+        }
+
+        /// <summary>
+        /// Inks a box piece as IslandBuilder.InkBox inks the island's buildings: its folds drawn in the paper
+        /// (Paper.shader's _InkMarks.y, 1 for PaperMeshes.Box), and an ink line round its silhouette, a back-face copy
+        /// <paramref name="line"/> metres larger on every side, named like a hover shell so the hover outline skips it.
+        /// </summary>
+        private static void Inked(Transform piece, float line)
+        {
+            var mf = piece != null ? piece.GetComponent<MeshFilter>() : null;
+            var r = piece != null ? piece.GetComponent<Renderer>() : null;
+            if (mf == null || r == null || mf.sharedMesh != PaperMeshes.Box) return;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(_block);
+            _block.SetVector(InkMarksId, new Vector4(0f, 1f, 1f, 0f)); // folds only: no hachures, drawn whole
+            r.SetPropertyBlock(_block);
+
+            var material = FolioMaterials.BackFaces;
+            var size = piece.localScale;
+            if (material == null || size.x <= 1e-5f || size.y <= 1e-5f || size.z <= 1e-5f) return;
+            var shell = new GameObject(PaperDoll.OutlineShellName);
+            shell.transform.SetParent(piece, false);
+            shell.transform.localScale = new Vector3(1f + 2f * line / size.x, 1f + 2f * line / size.y, 1f + 2f * line / size.z);
+            shell.AddComponent<MeshFilter>().sharedMesh = PaperMeshes.Box;
+            var sr = shell.AddComponent<MeshRenderer>();
+            sr.sharedMaterial = material;
+            sr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            sr.receiveShadows = false;
+            Tint(sr, FolioPalette.Ink);
         }
 
         private static void Shade(Transform parent, Mesh mesh, Vector3 scale, Vector3 localPos, float alpha, Material material)
