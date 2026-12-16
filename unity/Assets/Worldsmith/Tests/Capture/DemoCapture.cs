@@ -278,6 +278,7 @@ namespace Worldsmith.Tests
                 _gazeLineOut = false;
                 _gazeHeldFrames = 0;
                 _keepSlip = hero;
+                _gazeHero = hero;
                 _eachFrame = () => HoldGazeLine(hero);
                 int heroSpoke = 0, heroSlipShown = 0;
                 Action<float> gazeMove = t =>
@@ -332,6 +333,7 @@ namespace Worldsmith.Tests
                 }
                 else if (lineEnd > 0) Debug.Log($"[DemoCapture] Gaze: held {lineEnd / (float)Fps:F1} s more for {hero.name}'s line to close before the cut.");
                 _keepSlip = null;
+                _gazeHero = null;
                 _eachFrame = null;
                 if (_gazeWords != null && !_gazeLineOut)
                     Debug.LogWarning($"[DemoCapture] Gaze: {hero.name}'s line was still held at the shot's end; it was never shown.");
@@ -447,6 +449,7 @@ namespace Worldsmith.Tests
                     Debug.Log($"[DemoCapture] Whisper: held {folded / (float)Fps:F2} s while the fan folded{(WhisperCardsShowing(island.transform) ? "; some of it was still up at the cut" : "")}.");
                 _lookAt = null; // look away, so the villager goes back to work
                 _framed = Head(hero.transform);
+                _framedVel = Vector3.zero;
                 yield return Shot(5f, t => OrbitAt(Framed(hero, Head(hero.transform)), 6f + 18f * t, 0.34f, 0.17f), at: 2.5f, still: "07-whisper-reply", mark: "reply");
             }
 
@@ -603,6 +606,7 @@ namespace Worldsmith.Tests
                 if (away.sqrMagnitude > 1e-4f) sayYaw = Vector3.SignedAngle(-_anchor.forward, away.normalized, _anchor.up);
             }
             _framed = sayAt;
+            _framedVel = Vector3.zero;
             Func<Vector3> sayAim = () =>
             {
                 var head = said != null ? Head(said) : crowd;
@@ -1779,6 +1783,7 @@ namespace Worldsmith.Tests
             var fitTurn = _fitTurn;
             var fanAim = _fanAim;
             var framed = _framed;
+            var framedVel = _framedVel;
             var buildAim = _buildAim;
             var bridgeFrom = _bridgeFrom;
             var bridgeTo = _bridgeTo;
@@ -1806,6 +1811,7 @@ namespace Worldsmith.Tests
                 _fitTurn = fitTurn;
                 _fanAim = fanAim;
                 _framed = framed;
+                _framedVel = framedVel;
                 _buildAim = buildAim;
                 _bridgeFrom = bridgeFrom;
                 _bridgeTo = bridgeTo;
@@ -3637,17 +3643,30 @@ namespace Worldsmith.Tests
 
         private const float GazeDistance = 0.13f, GazeHeight = 0.05f;
 
-        private Vector3 _framed;
+        private Vector3 _framed, _framedVel;
+        private VillagerView _gazeHero; // the gaze shot's hero while the gaze is filmed, whose held line Framed aims for
+        // How long Framed's aim takes to ease to a new goal (SmoothDamp's smooth time). Round 15's film jolted the gaze
+        // as its line came out (0:26.0): a per-frame lerp of 8% moves fastest on the very frame its goal jumps.
+        private const float FramedSeconds = 0.6f;
 
         /// <summary>
         /// Where to aim at a villager so their words stay in frame: the head, eased toward the middle of
-        /// head and speech slip while they speak (the slip hangs above and beside the head).
+        /// head and speech slip while they speak (the slip hangs above and beside the head). A spring (SmoothDamp) that
+        /// starts from rest, never a per-frame lerp, so a goal that moves sets the camera off gently. While the gaze hero's
+        /// line is held (HoldGazeLine), the goal is already the held slip's middle, so it doesn't move when the line comes out.
         /// </summary>
         private Vector3 Framed(VillagerView v, Vector3 head)
         {
-            var goal = v != null && v.Speaking ? Vector3.Lerp(head, v.SpeechCentre, 0.5f) : head;
-            if ((_framed - head).sqrMagnitude > 0.01f) _framed = head; // a new subject: start on them
-            _framed = Vector3.Lerp(_framed, goal, 0.08f);
+            var goal = head;
+            if (v != null && v == _gazeHero && _gazeWords != null && !_gazeLineOut)
+            {
+                var slip = Vector3.zero;
+                for (var i = 0; i < 4; i++) slip += _gazeSlipFrom[i];
+                goal = Vector3.Lerp(head, v.transform.position + slip * 0.25f, 0.5f);
+            }
+            else if (v != null && v.Speaking) goal = Vector3.Lerp(head, v.SpeechCentre, 0.5f);
+            if ((_framed - head).sqrMagnitude > 0.01f) { _framed = head; _framedVel = Vector3.zero; } // a new subject: start on them
+            _framed = Vector3.SmoothDamp(_framed, goal, ref _framedVel, FramedSeconds, Mathf.Infinity, 1f / Fps);
             return _framed;
         }
 
