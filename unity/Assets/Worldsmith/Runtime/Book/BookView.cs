@@ -618,19 +618,22 @@ namespace Worldsmith.Book
         /// kept back: every chronicle page opens on its own day heading, and a second "Day 3" under it reads as a
         /// mistake. It comes back when the chronicle closes.
         /// </summary>
-        public void SetDay(int day)
+        public void SetDay(int day) => SetDay(day > 0 ? $"Day {day}" : "");
+
+        /// <summary>The footer's words for the village's time ("Day 2", "Night 2"; Daylight.Footer); empty hides it.</summary>
+        public void SetDay(string footer)
         {
-            _dayShown = day;
+            _dayShown = footer ?? "";
             ApplyDay();
         }
 
-        private int _dayShown;
+        private string _dayShown = "";
         private bool _reading, _readingSet;
 
         private void ApplyDay()
         {
             if (_day == null) return;
-            var text = _dayShown > 0 && !_reading ? $"Day {_dayShown}" : "";
+            var text = !_reading ? _dayShown : "";
             if (_day.text != text) _day.text = text;
         }
 

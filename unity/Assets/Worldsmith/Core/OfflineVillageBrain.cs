@@ -161,6 +161,11 @@ namespace Worldsmith.Core
             }
             var phase = w.B.PhaseAt(sim.Hour);
             if (sim.DroughtBrokenTurn == sim.Turn && phase != DayPhase.Asleep) return DroughtOver(w, null);
+            if (phase != DayPhase.Asleep)
+            {
+                var answer = AnswerMeaning(w);
+                if (answer != null) return answer;
+            }
             if (ev != null)
             {
                 var happening = DuringEvent(w, ev);
@@ -454,6 +459,89 @@ namespace Worldsmith.Core
             if (other == null || other == pick) return pick;
             bool Stale(string line) => line == ownLast || (lastSaid != null && Opener(line) == Opener(lastSaid));
             return Stale(pick) && !Stale(other) ? other : pick;
+        }
+
+        /// <summary>The question a dreamy villager puts to a friend after one of the giant's deeds.</summary>
+        public static string AskWhatItMeans(string name) => $"What do you think it means, {name}?";
+
+        /// <summary>
+        /// The giant's newest deed the village saw, as words that name it ("the giant's rain broke the drought"), with the
+        /// place it happened (or null for the whole village); null when the giant has done nothing yet. A rainbow, a
+        /// broken drought and a gift outrank plain rain or sun in the same turn.
+        /// </summary>
+        public static string NewestDeed(VillageSimulation sim, out StructurePlan place)
+        {
+            place = null;
+            if (sim == null) return null;
+            var turn = -1;
+            string deed = null;
+            StructurePlan at = null;
+            void Take(int when, string what, StructurePlan where)
+            {
+                if (when < 0 || when < turn) return; // in the same turn, the later (rarer) deed wins
+                turn = when;
+                deed = what;
+                at = where;
+            }
+            Take(sim.RainTurn, "rain", sim.RainPlace);
+            Take(sim.SunTurn, "sun", sim.SunPlace);
+            if (sim.Gift != null) Take(sim.Gift.Turn, "gift", sim.World.FindStructure(sim.Gift.PlaceId));
+            Take(sim.DroughtBrokenTurn, "drought", sim.RainPlace);
+            Take(sim.RainbowTurn, "rainbow", sim.RainbowPlace);
+            place = at;
+            return deed;
+        }
+
+        /// <summary>
+        /// What a villager answers when asked "What do you think it means?": a line, in their temper, that names the
+        /// giant's deed it is about (NewestDeed), at most MaxSay long; null when there is no deed to name.
+        /// </summary>
+        public static string Meaning(VillageSimulation sim, Temper temper, int pick)
+        {
+            var deed = NewestDeed(sim, out var where);
+            if (deed == null) return null;
+            var second = (pick & 1) == 1;
+            string thought;
+            switch (temper)
+            {
+                case Temper.Bold: thought = second ? "It's on our side." : "It wants us to thrive."; break;
+                case Temper.Gentle: thought = second ? "It's kind to us." : "It cares, I think."; break;
+                case Temper.Wry: thought = second ? "It likes an audience." : "It's showing off."; break;
+                case Temper.Dreamy: thought = second ? "It's answering us." : "It's listening."; break;
+                default: thought = second ? "It's watching us." : "It listens."; break;
+            }
+            // With the place when it fits; without it when a long name would make the line too long.
+            var line = $"{DeedWords(deed, where != null ? VillageText.Place(where, null) : null)} {thought}";
+            return line.Length <= MaxSay ? line : $"{DeedWords(deed, null)} {thought}";
+        }
+
+        private static string DeedWords(string deed, string p)
+        {
+            switch (deed)
+            {
+                case "rainbow": return p != null ? $"The giant's sun made a rainbow over {p}." : "The giant's rain and sun made a rainbow.";
+                case "drought": return "The giant's rain broke the drought.";
+                case "gift": return p != null ? $"The giant left a gift by {p}." : "The giant left us a gift.";
+                case "sun": return p != null ? $"The giant's palm parted the clouds over {p}." : "The giant's palm parted the clouds.";
+                default: return p != null ? $"The giant brought rain to {p}." : "The giant's hand brought us rain.";
+            }
+        }
+
+        /// <summary>
+        /// Another villager who asked this one "What do you think it means?" last turn, if any: this one turns to them
+        /// and answers with the giant's deed (Meaning), so the question never hangs unanswered.
+        /// </summary>
+        private static VillagerIntent AnswerMeaning(Who w)
+        {
+            var question = AskWhatItMeans(w.State.Plan.name);
+            foreach (var other in w.Sim.Villagers)
+            {
+                if (other == w.State || other.Say != question) continue;
+                var say = Meaning(w.Sim, w.Temper, w.Rng.Next(2));
+                if (say == null) return null;
+                return Intent(w, V.Talk, other.Plan.id, w.Pick(V.Calm, V.Curious), Choose(w, TalkLines(w, other.Plan)), say);
+            }
+            return null;
         }
 
         private static VillagerIntent AnswerVisit(Who w)

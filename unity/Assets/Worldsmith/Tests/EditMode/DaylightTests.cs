@@ -56,5 +56,20 @@ namespace Worldsmith.Tests
                 prev = d;
             }
         }
-    }
+    
+        [Test]
+        public void TheFooterTurnsToNightAfterDusk()
+        {
+            Assert.AreEqual("Day 1", Daylight.Footer(1, 8f));
+            Assert.AreEqual("Day 1", Daylight.Footer(1, 16.5f));
+            // A stretch into the evening (to 20:00) shows in the footer: the same day, now its night.
+            Assert.AreEqual("Night 1", Daylight.Footer(1, 20f));
+            Assert.AreEqual("Night 2", Daylight.Footer(2, 2f));
+            Assert.AreEqual("Day 2", Daylight.Footer(2, 6f));
+            Assert.AreEqual("Night 3", Daylight.Footer(3, 23.9f + 24f));
+            Assert.AreEqual("Day 4", Daylight.Footer(4, float.NaN));
+            Assert.AreEqual("", Daylight.Footer(0, 12f));
+            Assert.AreNotEqual(Daylight.Footer(1, 16.5f), Daylight.Footer(1, 20f));
+        }
+}
 }

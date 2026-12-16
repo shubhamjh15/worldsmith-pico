@@ -56,7 +56,7 @@ namespace Worldsmith.App
         private readonly HandsWatch _hands = new HandsWatch();
         private float _creatingFor = -1f;
         private bool _toldTimeRunsForward;
-        private int _shownDay;
+        private string _shownDay;
         private GazeMarker _gazeMarker;     // the ring under the villager being looked at
         private VillagerView _watched;      // who has noticed the player's eyes
         private VillagerView _listening;    // who is waiting on a whisper card
@@ -674,9 +674,11 @@ namespace Worldsmith.App
         private void ShowDay()
         {
             var sim = director != null ? director.Simulation : null;
-            if (sim == null) { _shownDay = 0; return; } // the book clears the day between worlds; show it again on the next
-            if (sim.Day == _shownDay) return;
-            _shownDay = sim.Day;
+            if (sim == null) { _shownDay = null; return; } // the book clears the day between worlds; show it again on the next
+            // "Day 2" by day, "Night 2" after dusk: a stretch into the evening shows in the footer too.
+            var footer = Worldsmith.Core.Design.Daylight.Footer(sim.Day, sim.Hour);
+            if (footer == _shownDay) return;
+            _shownDay = footer;
             if (book != null) book.SetDay(_shownDay);
         }
 
