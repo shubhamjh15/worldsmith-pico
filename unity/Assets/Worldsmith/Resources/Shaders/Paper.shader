@@ -58,8 +58,8 @@
 // its width as the piece stretches and unfolds). A line thinner than a pixel fades rather than breaking up. Like the
 // hachures it is ink in the paper, so it shades, and dims at night, with the piece (and lanterns don't light it).
 // _InkMarks.z (1 = whole) draws a stroke along its length like a pen: a mesh that carries the share of its
-// length as uv.y (IslandBuilder's coastline stroke) shows only up to that share of it, the last few millimetres wet and dark
-// at the pen's tip. It clips, so a traced piece must use the see-through material (the depth prepass, which can't clip,
+// length as uv.y (IslandBuilder's coastline stroke) shows only up to that share of it, the last few centimetres wet and
+// darkest at the pen's tip and the ink further back dried a little paler. It clips, so a traced piece must use the see-through material (the depth prepass, which can't clip,
 // skips the Transparent queue). Everything else leaves it at 1 and skips the branch.
 Shader "Worldsmith/Paper"
 {
@@ -380,7 +380,9 @@ Shader "Worldsmith/Paper"
                     clip(alpha - 0.004h);
                 }
 
-                // A stroke drawn along its length: nothing past the pen, and wet, dark ink just behind its tip (gone as it closes).
+                // A stroke drawn along its length: nothing past the pen, and a long run of wet, dark ink behind its tip, while
+                // the ink further back has dried a little paler (a touch see-through), so the newest ink at the nib reads
+                // as the darkest. Both are gone as the stroke closes.
                 half4 marks = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _InkMarks);
                 half traced = marks.z;
                 UNITY_BRANCH
@@ -388,7 +390,10 @@ Shader "Worldsmith/Paper"
                 {
                     float behind = (float)traced - i.hatch.z; // > 0 where the pen has been
                     clip(behind);
-                    half tip = (half)(1.0 - smoothstep(0.0, 0.012, behind)) * (1.0h - smoothstep(0.97h, 0.999h, traced));
+                    half closing = 1.0h - smoothstep(0.97h, 0.999h, traced);
+                    half tip = (half)(1.0 - smoothstep(0.0, 0.03, behind)) * closing;
+                    half dried = (half)smoothstep(0.02, 0.15, behind) * closing;
+                    alpha *= 1.0h - 0.25h * dried;
                     wetEdge = max(wetEdge, tip);
                 }
 
