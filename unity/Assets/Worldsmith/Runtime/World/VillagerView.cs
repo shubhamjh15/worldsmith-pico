@@ -63,14 +63,9 @@ namespace Worldsmith.World
         private const float SlipOverClimb = 0.08f;
         // How often a slip that shows checks again where it should hang, seconds.
         private const float SpotEvery = 0.25f;
-        // A slip closes over this many seconds (a runs from 1 down to 0): its words stay whole until WordsFadeFrom, fade
-        // out quickly by WordsGoneAt, and the paper starts to roll up on that very frame, at full pace, pinching in from
-        // the sides over the last SlipPinchFrom of the roll. Words never show on rolling paper, and full-size paper never
-        // shows without them: a slip is never seen as an empty card.
-        private const float SlipCloseSeconds = 0.6f;
-        private const float WordsFadeFrom = 0.8f;
-        private const float WordsGoneAt = 0.55f;
-        private const float SlipPinchFrom = 0.25f;
+        // A slip unrolls from its thread over SlipRoll.OpenSeconds (six frames) when a line is said, and rolls back to it
+        // over SlipRoll.CloseSeconds when the line is done. Its words roll with the paper (squeezed across with it, and
+        // fading only once it is narrow), so a slip is never seen as an empty card at any size (SlipRoll, tested).
         // A target a fingertip (or an eye) can find: 4 x 5 x 4 cm, whatever the figure's own size.
         private static readonly Vector3 HitSize = new Vector3(0.04f, 0.05f, 0.04f);
         // The hop when the giant is noticed: in the air, then a short squash on landing.
@@ -140,7 +135,7 @@ namespace Worldsmith.World
         private float _bodySquashSet = float.NaN;
         private float _standSet = float.NaN;
         private float _alphaSet = -1f;
-        private float _slipRollSet = -1f;
+        private SlipRoll.Shape _roll = SlipRoll.At(1f); // how far the slip is unrolled (SlipRoll), applied in PlaceSpeech
         private float _slipClear;      // extra lift that takes the slip over the roofs beside the speaker, metres
 
         /// <param name="structures">The world's buildings (the list itself, so ones added later count too); a speech
@@ -610,21 +605,41 @@ namespace Worldsmith.World
         /// <summary>Seconds since this villager's words went up (large when nothing is being said).</summary>
         public float SpeakingFor => Speaking ? Time.time - _speechStarted : float.MaxValue;
 
-        /// <summary>The four corners of the speech slip's paper in world space, while words are showing.</summary>
+        /// <summary>
+        /// The four corners of the speech slip's paper in world space, while words are showing: where the paper stands
+        /// whole, also while it unrolls or rolls up (SlipRoll), so a shot framed round it holds still through its roll.
+        /// </summary>
         public bool TrySlipCorners(Vector3[] corners)
         {
             if (!Speaking || _slip == null || corners == null || corners.Length < 4) return false;
-            corners[0] = _slip.TransformPoint(new Vector3(-0.5f, -0.5f, 0f));
-            corners[1] = _slip.TransformPoint(new Vector3(0.5f, -0.5f, 0f));
-            corners[2] = _slip.TransformPoint(new Vector3(0.5f, 0.5f, 0f));
-            corners[3] = _slip.TransformPoint(new Vector3(-0.5f, 0.5f, 0f));
+            WholeCorners(corners);
             return true;
+        }
+
+        /// <summary>How far the slip is unrolled: 1 once its words are whole (six frames after they are said), 0 when gone.</summary>
+        public float SlipOpen => Speaking ? Mathf.Min(_roll.Across, _roll.Words) : 0f;
+
+        // The slip's pose when whole (PlaceSpeech): the caption's place, turn and scale before the roll squeezes it.
+        private Vector3 _wholeAt;
+        private Quaternion _wholeRot = Quaternion.identity;
+        private float _wholeK = 1f;
+
+        private void WholeCorners(Vector3[] corners)
+        {
+            var c = _slip.localPosition;
+            for (var i = 0; i < 4; i++)
+            {
+                var x = i == 1 || i == 2 ? 0.5f : -0.5f;
+                var y = i >= 2 ? 0.5f : -0.5f;
+                var local = new Vector3(c.x + x * _slipSize.x, c.y + y * _slipSize.y, c.z);
+                corners[i] = _wholeAt + _wholeRot * (local * _wholeK);
+            }
         }
 
         private float _speechStarted;
 
         /// <summary>The middle of the speech slip in world space (or the head, when nothing is being said).</summary>
-        public Vector3 SpeechCentre => Speaking && _slip != null ? _slip.position : HeadTop;
+        public Vector3 SpeechCentre => Speaking && _slip != null ? _wholeAt + _wholeRot * (_slip.localPosition * _wholeK) : HeadTop;
 
         /// <summary>0 = flat on the page, 1 = standing. Driven by the creation sequence.</summary>
         public void SetStandUp(float k)
@@ -660,13 +675,16 @@ namespace Worldsmith.World
             if (_speaker != null && _speaker != this) _speaker.HideSpeech();
             _speaker = this;
 
+            // The slip starts rolled away and unrolls with its words (SlipRoll): whatever runs before the frame is drawn,
+            // a new line never shows as a full-size card, nor with the last line's faded words.
+            _roll = SlipRoll.At(0f);
+            _caption.alpha = 0f;
+            _alphaSet = 0f;
             ShowCaption(true);
             var cam = SlipView;
             LayOutSlip(words, cam, false);
             _pullSnap = false;
             _spotCheckAt = Time.time + SpotEvery;
-            _slipRollSet = -1f;
-            _alphaSet = -1f;
             _speechUntil = Time.time + SpeechSeconds;
             _speechStarted = Time.time;
         }
@@ -688,11 +706,9 @@ namespace Worldsmith.World
             _slipSize = new Vector3(Mathf.Max(0.02f, width + SlipPadX * 2f), Mathf.Max(0.014f, height + SlipPadY * 2f), 0.0008f);
             if (_slip != null)
             {
+                // The paper at its full size behind the words; the roll squeezes the caption, words and paper together.
                 _slip.localPosition = new Vector3(b.center.x, b.center.y, 0.0015f);
-                // The paper at its full size, as it opens (a slip that closed last was left rolled up), so its corners
-                // read true on the very frame it is said, before the next Update sets its roll.
                 _slip.localScale = _slipSize;
-                _slipRollSet = -1f;
             }
             _slipBottom = b.center.y - _slipSize.y * 0.5f;
             _slipCentreX = b.center.x;
@@ -717,10 +733,7 @@ namespace Worldsmith.World
             if (Speaking || _caption == null || _slip == null || cam == null || string.IsNullOrWhiteSpace(words)) return false;
             if (corners == null || corners.Length < 4) return false;
             LayOutSlip(words, cam, true);
-            corners[0] = _slip.TransformPoint(new Vector3(-0.5f, -0.5f, 0f));
-            corners[1] = _slip.TransformPoint(new Vector3(0.5f, -0.5f, 0f));
-            corners[2] = _slip.TransformPoint(new Vector3(0.5f, 0.5f, 0f));
-            corners[3] = _slip.TransformPoint(new Vector3(-0.5f, 0.5f, 0f));
+            WholeCorners(corners);
             return true;
         }
 
@@ -802,7 +815,12 @@ namespace Worldsmith.World
             var head = HeadTop;
             var half = _slipSize.x * 0.5f;
             var side = _spot.Side;
+            // The middle of the slip's lower edge, whole; and as rolled (SlipRoll), its near edge kept by the thread, so it
+            // unrolls out from the thread and rolls back to it.
             var anchor = head + up * _slipRise + right * (side * (half + _slipNearEdge));
+            var across = Mathf.Max(0.001f, _roll.Across);
+            var tall = Mathf.Max(0.001f, _roll.Up);
+            var rolled = head + up * _slipRise + right * (side * (half * across + _slipNearEdge));
             var eye = cam.transform.position;
             var away = anchor - eye;
             // Square to the camera, its up the camera's up (not the villager's), so it reads level in the frame even
@@ -811,17 +829,26 @@ namespace Worldsmith.World
             // Drawn in toward the eye when the world hides it everywhere (SpotFor), scaled alike: the same as the eye sees it.
             var k = Mathf.Clamp(_pull, SlipSide.PullLeast, 1f);
             var at = anchor - rot * new Vector3(_slipCentreX, _slipBottom, 0f);
-            _caption.transform.SetPositionAndRotation(eye + (at - eye) * k, rot);
-            var scaleWanted = new Vector3(k, k, k);
+            _wholeAt = eye + (at - eye) * k;
+            _wholeRot = rot;
+            _wholeK = k;
+            // The words and their paper are squeezed together, so the words roll with the slip and never hang over bare paper.
+            var atRolled = rolled - rot * new Vector3(_slipCentreX * across, _slipBottom * tall, 0f);
+            _caption.transform.SetPositionAndRotation(eye + (atRolled - eye) * k, rot);
+            var scaleWanted = new Vector3(k * across, k * tall, k);
             if (_caption.transform.localScale != scaleWanted) _caption.transform.localScale = scaleWanted;
 
             if (_thread == null) return;
+            // No thread to a slip that has hardly begun to unroll (or is all but rolled away): it would hang from nothing.
+            var threadOn = _roll.Across >= 0.05f;
+            if (_captionShown && _thread.gameObject.activeSelf != threadOn) _thread.gameObject.SetActive(threadOn);
+            if (!threadOn) return;
             var from = head + up * 0.001f;
             var slipRight = rot * Vector3.right;
             var slipUp = rot * Vector3.up;
             // To the near lower corner; hung low beside the shoulders, to the near upper corner.
-            var to = anchor - slipRight * (side * Mathf.Max(0f, half - 0.006f));
-            if (_spot.Low) to += slipUp * Mathf.Max(0f, _slipSize.y - 0.004f);
+            var to = rolled - slipRight * (side * Mathf.Max(0f, half * across - 0.006f));
+            if (_spot.Low) to += slipUp * Mathf.Max(0f, _slipSize.y * tall - 0.004f);
             to = eye + (to - eye) * k;
             var d = to - from;
             var length = d.magnitude;
@@ -969,48 +996,42 @@ namespace Worldsmith.World
             // The slip and the "!" are placed for the eyes that read them (SlipView); the figure turns to the head.
             var slipCam = SlipView;
             UpdateExclaim(slipCam, dt);
+            UpdateSlip(slipCam, dt);
+        }
 
-            if (_caption != null)
+        /// <summary>
+        /// The speech slip, each frame. Speak and HideSpeech change what is drawn at once (Speak starts the slip rolled
+        /// away, HideSpeech takes it down), so whatever says or takes down a line between this Update and the frame being
+        /// drawn (a recording renders its frame in the coroutine step, before LateUpdate), the frame never shows a full
+        /// card with no words: round 11 flashed one frame of blank paper that way.
+        /// </summary>
+        private void UpdateSlip(Camera slipCam, float dt)
+        {
+            if (_caption == null) return;
+            var until = _speechUntil - Time.time;
+            var visible = until > 0f && _stand > 0.99f && _bodyShown;
+            ShowCaption(visible);
+            if (!visible) return;
+            // It unrolls over its first six frames and rolls back up over its last SlipRoll.CloseSeconds, its words
+            // squeezed with the paper and fading only once it is narrow (SlipRoll), so it never shows as a bare card.
+            _roll = SlipRoll.At(SlipRoll.Roll(Time.time - _speechStarted, until));
+            var words = _roll.Words;
+            if (Mathf.Abs(words - _alphaSet) > 0.004f || (words >= 1f && _alphaSet < 1f) || (words <= 0f && _alphaSet > 0f))
             {
-                var visible = Time.time < _speechUntil && _stand > 0.99f && _bodyShown;
-                var a = visible ? Mathf.Clamp01((_speechUntil - Time.time) / SlipCloseSeconds) : 0f;
-                ShowCaption(a > 0f);
-                if (a > 0f)
-                {
-                    // The words fade out first, on flat paper, and the slip rolls up the moment they are gone. Words
-                    // never show on a slip that has begun to roll, so they are never left hanging over shrinking
-                    // paper. The fade eases out (readable for most of it, faint only at its very end) and the roll
-                    // starts at full pace (x * x, steepest at x = 1), so there is no frame of a bare full-size card,
-                    // as SmoothStep's slow start on both gave (round 10's blank slips).
-                    var x = Mathf.Clamp01(a / WordsGoneAt);
-                    var roll = x * x;
-                    var t = Mathf.Clamp01((a - WordsGoneAt) / (WordsFadeFrom - WordsGoneAt));
-                    var words = roll < 1f ? 0f : t * (2f - t);
-                    if (Mathf.Abs(words - _alphaSet) > 0.004f || (words >= 1f && _alphaSet < 1f) || (words <= 0f && _alphaSet > 0f))
-                    {
-                        _caption.alpha = words;
-                        _alphaSet = words;
-                    }
-                    // The slip can't fade (it is opaque paper), so it rolls up; over the last of the roll it also
-                    // pinches in from the sides, so it ends as nothing rather than a bare white bar.
-                    if (_slip != null && roll != _slipRollSet)
-                    {
-                        var pinch = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(roll / SlipPinchFrom));
-                        _slip.localScale = new Vector3(_slipSize.x * Mathf.Max(0.001f, pinch), _slipSize.y * Mathf.Max(0.001f, roll), _slipSize.z);
-                        _slipRollSet = roll;
-                    }
-                    if (slipCam != null && Time.time >= _spotCheckAt && roll >= 1f)
-                    {
-                        _spotCheckAt = Time.time + SpotEvery;
-                        _spot = SpotFor(slipCam, _spotAfresh ? (SlipSide.Spot?)null : _spot);
-                        _spotAfresh = false;
-                    }
-                    // Drawn in (or let back) toward the eye over about a fifth of a second; at once after a cut.
-                    _pull = _pullSnap ? _pullTarget : Mathf.Lerp(_pull, _pullTarget, 1f - Mathf.Exp(-dt * 10f));
-                    _pullSnap = false;
-                    if (slipCam != null) PlaceSpeech(slipCam);
-                }
+                _caption.alpha = words;
+                _alphaSet = words;
             }
+            // Its spot is checked again while it is up, not while it rolls away.
+            if (slipCam != null && Time.time >= _spotCheckAt && until > SlipRoll.CloseSeconds)
+            {
+                _spotCheckAt = Time.time + SpotEvery;
+                _spot = SpotFor(slipCam, _spotAfresh ? (SlipSide.Spot?)null : _spot);
+                _spotAfresh = false;
+            }
+            // Drawn in (or let back) toward the eye over about a fifth of a second; at once after a cut.
+            _pull = _pullSnap ? _pullTarget : Mathf.Lerp(_pull, _pullTarget, 1f - Mathf.Exp(-dt * 10f));
+            _pullSnap = false;
+            if (slipCam != null) PlaceSpeech(slipCam);
         }
 
         /// <summary>The "!" pops up above the head on a paper spring, holds, and folds away.</summary>
