@@ -841,7 +841,10 @@ namespace Worldsmith.Tests
                 }
                 else
                 {
-                    // Nobody to frame the two of them by: the wide runs on as before until the answer is read and closed.
+                    // Nobody to frame the two of them by: the wide runs on as before until the answer is read and closed,
+                    // and says a held answer at once.
+                    _faithClosing = true;
+                    _faithSayFrom = _frame;
                     var more = 0;
                     while (FaithStillOwed() && more < Mathf.RoundToInt(FaithCloseMostSeconds * Fps))
                     {
@@ -849,6 +852,7 @@ namespace Worldsmith.Tests
                         more++;
                         faithMore++;
                     }
+                    _faithClosing = false;
                 }
             }
             WatchFaith(director, false);
@@ -1128,6 +1132,7 @@ namespace Worldsmith.Tests
                 // hints and tabs keep to the shot's plan (KeepLabelsToPlan).
                 HushCutSlips();
                 _eachFrame?.Invoke();
+                if (_faithWatching) HoldFaithAnswer();
                 KeepLabelsToPlan();
                 if (fit) NoteSubjects();
                 CheckText();
@@ -2692,6 +2697,22 @@ namespace Worldsmith.Tests
         private float _faithAnsweredAt;
         private int _faithSeen, _faithWords;
         private WorldDirector _faithDirector;
+        // Round 19: the answer's own words and the question's, as their slips first showed them; whether the answer is
+        // held for the close (given before it, or overtaken by another voice); whether the close is filming, the frame from
+        // which it may say the held answer, when it asked the question again, and how often it has said the answer.
+        private string _faithAnswerText, _faithQuestionText;
+        private bool _faithHeld, _faithClosing, _faithAskedAgain;
+        private int _faithSayFrom, _faithRetells;
+        private float _faithAskedAgainAt;
+        // How long the asked-again question stands before the answer comes, and the most times the close says the answer.
+        private const float FaithQuestionSeconds = 1.6f;
+        private const int FaithRetellsMost = 3;
+        // Where the answer's slip will hang, from the answerer's feet, read before it is given (HoldFaithAnswer); whether
+        // that is read; how long the close has waited to draw back for it, and the most it waits.
+        private readonly Vector3[] _faithSlipFrom = new Vector3[4];
+        private bool _faithPreviewed;
+        private int _faithWaitFrames;
+        private const float FaithHoldMostSeconds = 1.2f;
 
         /// <summary>The seconds the answer must be seen whole (its words once it is given; FaithAnswerLeast until then).</summary>
         private float FaithAnswerSeconds =>
@@ -2699,9 +2720,17 @@ namespace Worldsmith.Tests
 
         private int FaithAnswerFrames => Mathf.RoundToInt(FaithAnswerSeconds * Fps);
 
-        /// <summary>Whether the answer's slip is up now, carrying the answer (not an older line).</summary>
+        /// <summary>Whether the answer's slip is up now, carrying the answer (not an older line, nor a newer one of theirs).</summary>
         private bool FaithAnswerUp =>
-            _faithAnswerer != null && _faithAnswerer.Speaking && _faithAnswerer.SpeakingFor <= Time.time - _faithAnsweredAt + 0.5f / Fps;
+            _faithAnswerer != null && _faithAnswerer.Speaking && _faithAnswerer.SpeakingFor <= Time.time - _faithAnsweredAt + 0.5f / Fps &&
+            (_faithAnswerText == null || SpokenWords(_faithAnswerer) == _faithAnswerText);
+
+        /// <summary>
+        /// Whether an answer has been given but not yet seen whole for its time, and the close can still say it (held, or
+        /// overtaken by another voice).
+        /// </summary>
+        private bool FaithAnswerOwed =>
+            _faithAnswerer != null && _faithAnswerText != null && _faithSeen < FaithAnswerFrames && _faithRetells < FaithRetellsMost;
 
         private static int WordCount(string line)
         {
@@ -2738,9 +2767,16 @@ namespace Worldsmith.Tests
                 _faithPending = null;
                 _faithAnsweredAt = Time.time;
                 _faithWords = WordCount(who.Say);
+                // The words as the slip shows them (the view says the brain's line made safe), so a retelling matches it.
+                _faithAnswerText = (_faithAnswerer.Speaking ? SpokenWords(_faithAnswerer) : who.Say)?.Trim();
+                _faithHeld = false;
+                _faithRetells = 0;
                 Debug.Log($"[DemoCapture] Faith: {_faithAnswerer.name} answers at frame {_frame}: \"{who.Say}\".");
                 return;
             }
+            // Round 19: a question asked again by someone else while an answer waits for the close (or while the close
+            // films) would take the close from the two it frames, and the answer with it: it changes nothing.
+            if (_faithClosing || FaithAnswerOwed) return;
             foreach (var v in _faithDirector.Villagers)
             {
                 if (v == null || v.State == null || v.State == who || v.State.Plan == null) continue;
@@ -2752,6 +2788,11 @@ namespace Worldsmith.Tests
                 foreach (var a in _faithDirector.Villagers) if (a != null && a.State == who) { _faithAskerView = a; break; }
                 _faithPending = v;
                 _faithAnswerer = null;
+                _faithAnswerText = null;
+                _faithQuestionText = (_faithAskerView != null && _faithAskerView.Speaking ? SpokenWords(_faithAskerView) : who.Say)?.Trim();
+                _faithHeld = false;
+                _faithAskedAgain = false;
+                _faithRetells = 0;
                 // A new question: its own answer is the one to read (an answer to an earlier asking, partly seen, counts
                 // for nothing).
                 _faithSeen = 0;
@@ -2769,20 +2810,86 @@ namespace Worldsmith.Tests
             if (SlipWhole(_faithAnswerer)) _faithSeen++;
         }
 
-        /// <summary>Whether the faith answer is still owed on screen: the one asked has yet to answer, or the answer is up.</summary>
-        private bool FaithStillOwed() => _faithWatching && (_faithPending != null || FaithAnswerUp);
+        /// <summary>
+        /// Whether the faith answer is still owed on screen: the one asked has yet to answer, the answer is up, or it was
+        /// given and the close has yet to show it whole (FaithAnswerOwed).
+        /// </summary>
+        private bool FaithStillOwed() => _faithWatching && (_faithPending != null || FaithAnswerUp || FaithAnswerOwed);
+
+        /// <summary>
+        /// Each frame while the faith question is listened for (before the frame is checked or written). Round 17's film
+        /// heard Pell ask Tobin in the rainbow shot and Tobin answer on the night wide's first frame, where another voice's
+        /// "Did you see the sky...?" took the slip down that very frame; the wide then ran out, no answer was up, and the
+        /// close was never filmed. So the answer is never left to chance: given before the close (or before the close has
+        /// pushed in far enough to read it, _faithSayFrom), its slip is taken down and its words kept; the close then has the
+        /// one who asked ask again (unless the question is still up), and FaithQuestionSeconds on the one asked gives the
+        /// answer, word for word, in a frame that holds them both. Should another voice take the answer down before it has
+        /// been seen whole, it is said again at once, at most FaithRetellsMost times.
+        /// </summary>
+        private void HoldFaithAnswer()
+        {
+            if (_faithAnswerer == null || _faithAnswerText == null || _faithSeen >= FaithAnswerFrames) return;
+            var sayNow = _faithClosing && _frame >= _faithSayFrom;
+            if (!sayNow)
+            {
+                // Up or already overtaken, it is the close's to say now.
+                if (!_faithHeld) Debug.Log($"[DemoCapture] Faith: {_faithAnswerer.name}'s answer is held for the close at frame {_frame} ({_shotName}).");
+                _faithHeld = true;
+                if (FaithAnswerUp) WorldsmithApp.HushVillager(_faithAnswerer);
+                return;
+            }
+            if (FaithAnswerUp || _faithRetells >= FaithRetellsMost) return;
+            if (_faithRetells == 0 && _faithHeld && _faithAskerView != null && _faithAskerView != _faithAnswerer && _faithQuestionText != null)
+            {
+                // The question first, unless its slip is still up.
+                if (!_faithAskedAgain)
+                {
+                    _faithAskedAgain = true;
+                    _faithAskedAgainAt = Time.time;
+                    if (!_faithAskerView.Speaking || SpokenWords(_faithAskerView) != _faithQuestionText)
+                    {
+                        _faithAskerView.Speak(_faithQuestionText);
+                        Debug.Log($"[DemoCapture] Faith: {_faithAskerView.name} asks again at frame {_frame}.");
+                    }
+                }
+                if (Time.time - _faithAskedAgainAt < FaithQuestionSeconds) return;
+            }
+            // As the gaze's line: where the answer's slip will hang is read from the frame as it stands (nothing shown), the
+            // close draws back for it (FaithPull), and the answer is given once that slip sits inside the frame, or after
+            // FaithHoldMostSeconds at most.
+            var inside = false;
+            _faithPreviewed = _faithAnswerer.TryPreviewSlip(_faithAnswerText, _slipCorners);
+            if (_faithPreviewed)
+            {
+                for (var i = 0; i < 4; i++) _faithSlipFrom[i] = _slipCorners[i] - _faithAnswerer.transform.position;
+                inside = CornersInFrame(_slipCorners, 0.03f);
+            }
+            var back = inside && _faithPull >= _faithPullGoal - Mathf.Max(0.01f, 0.06f * _faithPullGoal);
+            if (_faithPreviewed && !back && ++_faithWaitFrames < Mathf.RoundToInt(FaithHoldMostSeconds * Fps)) return;
+            _faithPreviewed = false;
+            _faithWaitFrames = 0;
+            var what = _faithRetells == 0 && _faithHeld ? "the held answer" : "the answer again";
+            _faithRetells++;
+            _faithAnswerer.Speak(_faithAnswerText);
+            _faithAnsweredAt = Time.time;
+            _faithSeen = 0;
+            Debug.Log($"[DemoCapture] Faith: {_faithAnswerer.name} gives {what} at frame {_frame} ({_faithRetells} of {FaithRetellsMost}).");
+        }
 
         // The faith close: how long it pushes in, the most it runs, how far it stands at most and at least (before it
         // draws back for a slip), how much further it starts, how high it stands for its distance (about 14 degrees down,
         // so the lit roofs round the two of them show), how much room it keeps above their heads for a slip, how far the
         // aim may follow them as they move, and the most it draws back for the answer's slip.
-        private const float FaithPushSeconds = 3f, FaithCloseMostSeconds = 9f;
+        // Round 19: the close runs at most 11 s (9 until then), room for the question asked again and the answer after it.
+        private const float FaithPushSeconds = 3f, FaithCloseMostSeconds = 11f;
+        // How far into the push (a share of it) the close may say the held answer (HoldFaithAnswer).
+        private const float FaithSayAt = 0.6f;
         private const float FaithCloseDistance = 0.34f, FaithCloseFarthest = 0.6f, FaithCloseFrom = 1.35f, FaithCloseRise = 0.25f;
         private const float FaithSlipRoom = 0.035f, FaithAimDrift = 0.02f, FaithPullMax = 0.25f;
         // The answer's slip should stand at least this share of the frame high somewhere in the close (logged).
         private const float FaithSlipLeast = 0.06f;
         private Vector3 _faithAim, _faithAimVel;
-        private float _faithPull, _faithPullVel, _faithPullMost, _faithSlipTallest;
+        private float _faithPull, _faithPullVel, _faithPullMost, _faithSlipTallest, _faithPullGoal;
 
         /// <summary>
         /// The faith close: a cut in from the night's book-wide frame to the one who asked and the one asked, side by side
@@ -2842,6 +2949,12 @@ namespace Worldsmith.Tests
             _faithPull = _faithPullVel = _faithPullMost = 0f;
             _faithSlipTallest = 0f;
             _keepSlip = asked;
+            // Round 19: the answer is said in the close, once the push is most of the way in (HoldFaithAnswer).
+            _faithClosing = true;
+            _faithSayFrom = _frame + Mathf.RoundToInt(FaithSayAt * FaithPushSeconds * Fps);
+            _faithPreviewed = false;
+            _faithWaitFrames = 0;
+            _faithPullGoal = 0f;
             Action<float> move = t =>
             {
                 var goal = FaithAim(asker, asked);
@@ -2874,6 +2987,7 @@ namespace Worldsmith.Tests
             }
             else if (_faithPending != null)
                 Debug.LogWarning($"[DemoCapture] Faith: {asked.name} had not answered {FaithCloseMostSeconds:F1} s into the close.");
+            _faithClosing = false;
             _keepSlip = null;
             Debug.Log($"[DemoCapture] Faith: the close ran {frames / (float)Fps:F1} s, drawn back at most {_faithPullMost:F2} m; " +
                       $"the answer's slip stood at most {_faithSlipTallest:P0} of the frame high.");
@@ -2928,9 +3042,16 @@ namespace Worldsmith.Tests
                 _pullPoints.AddRange(_slipCorners);
                 _pullPoints.Add(v.HeadTop);
             }
+            // The answer about to be given: where its slip will hang (HoldFaithAnswer reads it every frame it waits).
+            if (_faithPreviewed && _faithAnswerer != null && !FaithAnswerUp)
+            {
+                for (var i = 0; i < 4; i++) _pullPoints.Add(_faithAnswerer.transform.position + _faithSlipFrom[i]);
+                _pullPoints.Add(_faithAnswerer.HeadTop);
+            }
             if (_pullPoints.Count > 0)
                 goal = Mathf.Min(FaithPullMax, PullNeeded(_pullPoints, 0.05f) * 1.15f / Mathf.Sqrt(1f + FaithCloseRise * FaithCloseRise));
             if (FaithAnswerUp) goal = Mathf.Max(goal, _faithPull);
+            _faithPullGoal = goal;
             _faithPull = Mathf.SmoothDamp(_faithPull, goal, ref _faithPullVel, goal > _faithPull ? GazePullOutSeconds : GazePullInSeconds,
                                           Mathf.Infinity, 1f / Fps);
             _faithPullMost = Mathf.Max(_faithPullMost, _faithPull);
