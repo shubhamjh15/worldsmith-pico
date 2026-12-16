@@ -49,6 +49,13 @@ namespace Worldsmith.Input
         // Every villager near the line of sight this frame, and its target, in step.
         private readonly List<GazePick.Candidate> _candidates = new List<GazePick.Candidate>();
         private readonly List<HandTargetable> _candidateTargets = new List<HandTargetable>();
+        // Each candidate's head, in step with the two lists above: a second point to try before calling them hidden.
+        private readonly List<Vector3> _candidateHeads = new List<Vector3>();
+        private Vector3 _sightFrom;               // the eye, for the sight test
+        private Func<int, bool> _hiddenTest;      // Hidden, made once rather than every frame
+        private static readonly RaycastHit[] SightHits = new RaycastHit[16];
+        // The sight line stops this short of the villager, so their own feet on the ground never count against them.
+        private const float SightSlack = 0.006f;
         // Villager to its target, so it is looked up once rather than every frame. Cleared when it grows stale.
         private readonly Dictionary<VillagerView, HandTargetable> _targetOf = new Dictionary<VillagerView, HandTargetable>();
         private string _picked; // the villager the gaze rested on last frame, held against a slightly nearer neighbour
@@ -185,6 +192,7 @@ namespace Worldsmith.Input
         {
             _candidates.Clear();
             _candidateTargets.Clear();
+            _candidateHeads.Clear();
             if (_targetOf.Count > 512) _targetOf.Clear(); // worlds come and go; never let the cache grow without bound
             var eye = ToVec(ray.origin);
             var dir = ToVec(ray.direction);
@@ -207,13 +215,48 @@ namespace Worldsmith.Input
                 if (!GazePick.Measure(target.id, eye, dir, ToVec(feet), ToVec(v.HeadTop), radius, out var c)) continue;
                 _candidates.Add(c);
                 _candidateTargets.Add(target);
+                _candidateHeads.Add(Vector3.Lerp(feet, v.HeadTop, 0.85f));
             }
-            var pick = GazePick.Choose(_candidates, _picked, gazeDegrees, holdDegrees);
+            // Only a villager the eye can see: one behind a house, a roof or a hill on the line of sight is passed over
+            // for the next nearest the line (GazePick.ChooseVisible), so a look never lands through a wall.
+            _sightFrom = ray.origin;
+            if (_hiddenTest == null) _hiddenTest = Hidden;
+            var pick = GazePick.ChooseVisible(_candidates, _picked, _hiddenTest, gazeDegrees, holdDegrees);
             if (pick < 0) { _picked = null; return null; }
             _picked = _candidates[pick].Id;
             var p = _candidates[pick].Point;
             RestingPoint = new Vector3(p.x, p.y, p.z);
             return _candidateTargets[pick];
+        }
+
+        /// <summary>
+        /// Whether candidate <paramref name="index"/> is out of sight: something solid that isn't a villager or the bare
+        /// ground they stand on (a house, a landmark, the book) lies on the line from the eye to where the look lands on
+        /// them, and on the line to their head too. A head showing over a roof is still a villager the player can see.
+        /// </summary>
+        private bool Hidden(int index)
+        {
+            var p = _candidates[index].Point;
+            return Blocked(_sightFrom, new Vector3(p.x, p.y, p.z)) && Blocked(_sightFrom, _candidateHeads[index]);
+        }
+
+        private bool Blocked(Vector3 from, Vector3 to)
+        {
+            var d = to - from;
+            var length = d.magnitude;
+            if (length <= SightSlack) return false;
+            var n = Physics.RaycastNonAlloc(from, d / length, SightHits, length - SightSlack, layers, QueryTriggerInteraction.Collide);
+            for (var i = 0; i < n; i++)
+            {
+                var c = SightHits[i].collider;
+                if (c == null || c.GetComponentInParent<VillagerView>() != null) continue;
+                var t = c.GetComponentInParent<HandTargetable>();
+                // Villagers never hide each other (the angle already ranks them), the ground box spans the island's whole
+                // height and so isn't a wall, and a card is paper held up to be read, not something to look round.
+                if (t != null && (t.kind == TargetKind.Villager || t.kind == TargetKind.Ground || t.kind == TargetKind.Card)) continue;
+                return true;
+            }
+            return false;
         }
 
         private static Vec3 ToVec(Vector3 v) => new Vec3(v.x, v.y, v.z);

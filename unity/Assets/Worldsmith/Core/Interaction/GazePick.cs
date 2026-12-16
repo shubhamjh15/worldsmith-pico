@@ -127,6 +127,44 @@ namespace Worldsmith.Core.Interaction
             return best;
         }
 
+        /// <summary>
+        /// The most candidates <see cref="ChooseVisible"/> tests for sight before it gives up: each test is a physics cast
+        /// in the app, and past a handful the gaze is in a crowd where any pick is as good as none.
+        /// </summary>
+        public const int MaxSightTests = 4;
+
+        /// <summary>
+        /// As <see cref="Choose"/>, but only among villagers the eye can actually see: the pick is tested with
+        /// <paramref name="hidden"/> (true when a wall, a roof or a hill stands between the eye and that candidate), and a
+        /// hidden one is dropped and the choice made again among the rest, so the gaze never lands on a villager standing
+        /// behind a house on the axis over a visible one a degree off it. At most <see cref="MaxSightTests"/> candidates
+        /// are tested; after that nobody is picked. <paramref name="hidden"/> null tests nothing (the same as Choose).
+        /// </summary>
+        public static int ChooseVisible(IReadOnlyList<Candidate> candidates, string current, Func<int, bool> hidden,
+                                        float radiusDegrees = RadiusDegrees, float holdDegrees = HoldDegrees)
+        {
+            if (candidates == null) return -1;
+            if (hidden == null) return Choose(candidates, current, radiusDegrees, holdDegrees);
+            List<Candidate> left = null;   // the candidates still in the running, once one has been dropped
+            List<int> index = null;        // their indices in the list given
+            for (var test = 0; test < MaxSightTests; test++)
+            {
+                var pick = left == null ? Choose(candidates, current, radiusDegrees, holdDegrees) : Choose(left, current, radiusDegrees, holdDegrees);
+                if (pick < 0) return -1;
+                var original = index == null ? pick : index[pick];
+                if (!hidden(original)) return original;
+                if (left == null)
+                {
+                    left = new List<Candidate>(candidates.Count);
+                    index = new List<int>(candidates.Count);
+                    for (var i = 0; i < candidates.Count; i++) { left.Add(candidates[i]); index.Add(i); }
+                }
+                left.RemoveAt(pick);
+                index.RemoveAt(pick);
+            }
+            return -1;
+        }
+
         private static float Degrees(float off, float along) => (float)(Math.Atan2(off, along) * (180.0 / Math.PI));
         private static Vec3 Add(Vec3 a, Vec3 b) => new Vec3(a.x + b.x, a.y + b.y, a.z + b.z);
         private static Vec3 Sub(Vec3 a, Vec3 b) => new Vec3(a.x - b.x, a.y - b.y, a.z - b.z);

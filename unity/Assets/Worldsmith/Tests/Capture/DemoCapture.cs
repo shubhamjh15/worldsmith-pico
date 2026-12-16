@@ -11,6 +11,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Worldsmith.App;
 using Worldsmith.Book;
+using Worldsmith.Core.Audio;
 using Worldsmith.Core.Flow;
 using Worldsmith.Core.Interaction;
 using Worldsmith.Input;
@@ -480,11 +481,20 @@ namespace Worldsmith.Tests
             _steady = true;
             if (director.Simulation != null)
                 director.FastForward(Mathf.Repeat(8f - director.Simulation.Hour, 24f) + 0.25f);
-            HoldDaylight();
-            // The outpost shot opens where the bridge shot leaves off: one camera move, planned as one.
-            yield return Shot(TableRiseSeconds + BridgeSeconds + 0.4f, FollowBuild,
+            // Dawn, not a jump: round 7 cut from the blue night straight to full day. The bridge shot opens in the last of
+            // the night (DawnFromHour, as dark as the night shot ended) and the light comes up through sunrise to the held
+            // morning over its first DawnSeconds, while the paper table rises; then it holds as before.
+            if (_day != null) _day.HourOverride = DawnFromHour;
+            var bridgeSeconds = TableRiseSeconds + BridgeSeconds + 0.4f;
+            yield return Shot(bridgeSeconds, t =>
+                              {
+                                  if (_day != null)
+                                      _day.HourOverride = Mathf.Lerp(DawnFromHour, HeldHour, Ease(Mathf.Clamp01(t * bridgeSeconds / DawnSeconds)));
+                                  FollowBuild(t);
+                              },
                               at: TableRiseSeconds + BridgeSeconds * 0.86f, still: "11-bridge", mark: "bridge",
-                              plan: new ShotPath().Then(TableRiseSeconds + BridgeSeconds + 0.4f, FollowBuild).Then(4f, PushInOnOutpost));
+                              plan: new ShotPath().Then(bridgeSeconds, FollowBuild).Then(4f, PushInOnOutpost));
+            HoldDaylight();
             LogExpansion("bridge");
             director.FastForward(24f);
             yield return Shot(4f, PushInOnOutpost, at: 3.2f, still: "12-outpost", mark: "outpost", continues: true);
@@ -497,7 +507,13 @@ namespace Worldsmith.Tests
             // A ribbon hidden from this angle is opened the way the ribbon would open it, page sound and all.
             if (app.Flow.State != ExperienceState.Reading && app.Flow.OpenChronicle() && app.sound != null)
                 app.sound.PageTurn(app.book.transform.position);
-            yield return Shot(5f, t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f), at: 3.5f, still: "13-chronicle", mark: "chronicle", fit: true);
+            //     The film ends here on a fade to black over its last FilmFade.FadeOutSeconds, the sound with it (FilmSound),
+            //     rather than a hard stop mid-orbit; the shot runs a second longer so the page is read whole before it goes.
+            var chronicleFrames = Mathf.RoundToInt(ChronicleSeconds * Fps);
+            yield return Shot(ChronicleSeconds, t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f), at: 3.5f, still: "13-chronicle",
+                              mark: "chronicle", fit: true,
+                              afterFrame: i => _fadeLevel = FilmFade.Level((chronicleFrames - 1 - i) / (double)Fps));
+            _fadeLevel = 1f;
 
             LogTextCheck();
             Time.captureFramerate = 0;
@@ -1684,6 +1700,20 @@ namespace Worldsmith.Tests
 
         private void Still(string name) => Write(_stillRt, _stillTex, Path.Combine(_stills, name + ".png"), jpg: false);
 
+        /// <summary>The chronicle shot's length: its last FilmFade.FadeOutSeconds fade the film out.</summary>
+        private const float ChronicleSeconds = 6f;
+        /// <summary>How much of the picture a written frame keeps (1 but in the closing fade); stills are never faded.</summary>
+        private float _fadeLevel = 1f;
+
+        /// <summary>Darkens the frame just read back toward black by the closing fade (RGB24, scaled in place).</summary>
+        private void FadeFrame(Texture2D tex)
+        {
+            if (_fadeLevel >= 0.999f) return;
+            var k = Mathf.Clamp01(_fadeLevel);
+            var data = tex.GetRawTextureData<byte>();
+            for (var i = 0; i < data.Length; i++) data[i] = (byte)(data[i] * k + 0.5f);
+        }
+
         private void Write(RenderTexture rt, Texture2D tex, string path, bool jpg)
         {
             _cam.targetTexture = rt;
@@ -1691,6 +1721,7 @@ namespace Worldsmith.Tests
             var previous = RenderTexture.active;
             RenderTexture.active = rt;
             tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, false);
+            if (jpg) FadeFrame(tex);
             tex.Apply(false);
             RenderTexture.active = previous;
             _cam.targetTexture = null;
@@ -2118,6 +2149,8 @@ namespace Worldsmith.Tests
 
         private const float FilmHoursPerSecond = 0.25f; // 8:00 to about 18:00 across the day shots
         private const float HeldHour = 11f, NightHour = 20f;
+        // Dawn at the start of the bridge shot: from this hour (still full night, Daylight's Night 1) up to HeldHour.
+        private const float DawnFromHour = 4.8f, DawnSeconds = 1.4f;
 
         /// <summary>Holds the island's light at late morning, whatever the village clock says.</summary>
         private void HoldDaylight()

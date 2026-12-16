@@ -131,5 +131,53 @@ namespace Worldsmith.Tests
             Assert.IsNotNull(picked);
             Assert.AreEqual(0, switches);
         }
+
+        [Test]
+        public void AVillagerBehindAWallIsPassedOverForTheVisibleOneBeside()
+        {
+            // Round 7: the villager on the axis stands behind a house; the one a degree off it is in plain sight.
+            var behind = At("behind", 0f, 0.30f);
+            var seen = At("seen", 0.009f + Body, 0.30f);
+            var all = new List<GazePick.Candidate> { behind, seen };
+            Assert.AreEqual("behind", all[GazePick.Choose(all, null)].Id, "by angle alone the hidden one wins");
+            var pick = GazePick.ChooseVisible(all, null, i => all[i].Id == "behind");
+            Assert.AreEqual("seen", pick < 0 ? null : all[pick].Id);
+            // The index returned is into the list given, whichever order it is in.
+            var flipped = new List<GazePick.Candidate> { seen, behind };
+            Assert.AreEqual(0, GazePick.ChooseVisible(flipped, null, i => flipped[i].Id == "behind"));
+        }
+
+        [Test]
+        public void NobodyIsPickedWhenEveryoneInTheConeIsHidden()
+        {
+            var a = At("a", 0f, 0.30f);
+            var b = At("b", 0.005f, 0.30f);
+            var all = new List<GazePick.Candidate> { a, b };
+            Assert.AreEqual(-1, GazePick.ChooseVisible(all, null, i => true));
+            Assert.AreEqual(-1, GazePick.ChooseVisible(null, null, i => true));
+            Assert.AreEqual(GazePick.Choose(all, "b"), GazePick.ChooseVisible(all, "b", null), "no sight test: the same as Choose");
+        }
+
+        [Test]
+        public void AHeldVillagerWhoWalksBehindAWallIsLetGo()
+        {
+            var held = At("held", 0f, 0.30f);
+            var other = At("other", 0.012f, 0.30f);
+            var all = new List<GazePick.Candidate> { held, other };
+            Assert.AreEqual(0, GazePick.ChooseVisible(all, "held", i => false), "in sight, the hold keeps them");
+            Assert.AreEqual(1, GazePick.ChooseVisible(all, "held", i => i == 0), "hidden, the hold can't keep them");
+        }
+
+        [Test]
+        public void OnlyAFewSightTestsAreMadeInACrowd()
+        {
+            var all = new List<GazePick.Candidate>();
+            for (var i = 0; i < 10; i++) all.Add(At("v" + i, 0.001f * i, 0.30f));
+            var tests = 0;
+            Assert.AreEqual(-1, GazePick.ChooseVisible(all, null, i => { tests++; return true; }));
+            Assert.AreEqual(GazePick.MaxSightTests, tests);
+            Assert.AreEqual(3, GazePick.ChooseVisible(all, null, i => i < 3), "the fourth nearest the line, once the three nearer are hidden");
+            Assert.AreEqual(-1, GazePick.ChooseVisible(all, null, i => i < GazePick.MaxSightTests), "the fifth is past the tests made");
+        }
     }
 }
