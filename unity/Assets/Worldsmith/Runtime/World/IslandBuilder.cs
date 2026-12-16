@@ -611,6 +611,7 @@ namespace Worldsmith.World
             _buildId++; // a build still in progress stops at its next step
             _structures.Clear();
             _folds.Clear();
+            _carvings.Clear();
             _layers.Clear();
             _hinges.Clear();
             _popped.Clear();
@@ -1460,6 +1461,7 @@ namespace Worldsmith.World
         private Folded MakePlaceholder(StructurePlan s, IList<Color> wash, int index)
         {
             if (s.kind == "tower") return MakeTower(s, wash, index);
+            if (s.kind == "monument") return MakeMonument(s);
             var holder = new GameObject(s.id).transform;
             float w = CellSize * 0.8f;
             float h = HeightFor(s.kind) * CellSize;
@@ -1553,6 +1555,134 @@ namespace Worldsmith.World
             // The footprint is the widest thing up the shaft: the lighthouse's gallery, or the plain tower's pyramid roof.
             var half = w * (lighthouse ? 1.35f : 1.3f) * 0.5f;
             return new Folded { Holder = holder, Hinge = hinge, Roof = top, RoofScale = Vector3.one, Height = h + w * 0.5f, Peak = h + w * 1.1f, HalfX = half, HalfZ = half };
+        }
+
+        // The carved face of each monument (its "Carving" piece, on the stone's front), by structure id.
+        private readonly Dictionary<string, Transform> _carvings = new Dictionary<string, Transform>();
+
+        /// <summary>
+        /// The middle of a monument's carved face (the Star Stone's star) in world space and the way that face looks
+        /// out, for a shot that pushes in on it (aim at the glyph from in front, not at the stone's cap from above).
+        /// False when <paramref name="id"/> is not a standing monument.
+        /// </summary>
+        public bool TryCarvedFace(string id, out Vector3 middle, out Vector3 outward)
+        {
+            middle = outward = Vector3.zero;
+            if (id == null || !_carvings.TryGetValue(id, out var carving) || carving == null || !carving.gameObject.activeInHierarchy) return false;
+            var star = carving.Find("Star");
+            middle = star != null ? star.position : carving.position;
+            outward = -carving.forward;
+            return true;
+        }
+
+        private static Mesh _stele, _star;
+
+        /// <summary>A standing stone's outline, extruded: straight sides tapering a little, and a pointed top. 1 wide, 1 tall, 1 deep.</summary>
+        private static Mesh Stele
+        {
+            get
+            {
+                if (_stele != null) return _stele;
+                _stele = PaperMeshes.Extrude(new[]
+                {
+                    new Vector2(-0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.43f, 0.86f), new Vector2(0f, 1f), new Vector2(-0.43f, 0.86f),
+                }, 1f);
+                _stele.name = "Paper stele";
+                return _stele;
+            }
+        }
+
+        /// <summary>A five-pointed star cut from card: 1 across at its points, 1 thick (y), lying flat, a point toward +z.</summary>
+        private static Mesh Star
+        {
+            get
+            {
+                if (_star != null) return _star;
+                var ring = new Vector2[10];
+                for (var i = 0; i < 10; i++)
+                {
+                    var a = Mathf.PI * 0.5f + i * Mathf.PI / 5f;
+                    var r = i % 2 == 0 ? 0.5f : 0.2f;
+                    ring[i] = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r;
+                }
+                _star = PaperMeshes.Slab(ring, -0.5f, 0.5f, Vector2.zero);
+                _star.name = "Paper star";
+                return _star;
+            }
+        }
+
+        // The stars of the stone's map, in its face's own units (x across from -0.5, y up from its foot), joined in order.
+        private static readonly Vector2[] StarMap =
+        {
+            new Vector2(-0.3f, 0.3f), new Vector2(-0.12f, 0.38f), new Vector2(0.06f, 0.29f), new Vector2(0.27f, 0.4f), new Vector2(0.16f, 0.17f),
+        };
+
+        /// <summary>
+        /// A monument (the dune town's Star Stone): a carved standing stone of sandstone card on a two-step plinth, its
+        /// front (the player's side, -z) cut with a star and, under it, a little map of stars joined by ink lines. The
+        /// carving is inked by day and holds a warm light after dark, so the stone reads at night too. The carving rises
+        /// up the face a beat after the stone stands, the way a roof follows its walls. Round 11 filmed the Star Stone as
+        /// a plain white column with a dark cap.
+        /// </summary>
+        private Folded MakeMonument(StructurePlan s)
+        {
+            var holder = new GameObject(s.id).transform;
+            float w = CellSize * 0.8f;
+            float h = HeightFor(s.kind) * CellSize;
+            var content = MakeHinge(holder, w, out var hinge);
+            var sand = Color.Lerp(Color.Lerp(FolioPalette.PaperShade, FolioPalette.Glow, 0.3f), FolioPalette.Ink, 0.06f);
+            var plinthColour = Color.Lerp(sand, FolioPalette.Ink, 0.2f);
+
+            // Two steps of darker stone.
+            var step0 = h * 0.045f;
+            var step1 = h * 0.04f;
+            InkBox(Part("Plinth", content, PaperMeshes.Box, new Vector3(w * 1.3f, step0, w * 0.78f), new Vector3(0f, step0 * 0.5f, 0f), plinthColour, castShadows: true), BuildingLine);
+            InkBox(Part("Step", content, PaperMeshes.Box, new Vector3(w * 1.1f, step1, w * 0.6f), new Vector3(0f, step0 + step1 * 0.5f, 0f), plinthColour, castShadows: true), BuildingLine);
+
+            // The stone itself: tall, a little tapered, its top cut to a point.
+            var foot = step0 + step1;
+            var sw = w;
+            var sh = h * 0.8f - foot;
+            var sd = w * 0.34f;
+            var stone = Part("Stone", content, Stele, new Vector3(sw, sh, sd), new Vector3(0f, foot, 0f), sand, castShadows: true);
+            InkBox(stone, BuildingLine);
+            var hit = stone.gameObject.AddComponent<BoxCollider>();
+            hit.center = new Vector3(0f, 0.5f, 0f);
+            hit.size = new Vector3(1.3f, 1.05f, 1.6f);
+            Lantern(stone.gameObject, 0.06f); // stone warms only a touch at night; the carving carries the light
+
+            // The carving on its face: a holder at the face's foot, so it can rise up the face.
+            var carving = new GameObject("Carving").transform;
+            carving.SetParent(content, false);
+            carving.localPosition = new Vector3(0f, foot, -sd * 0.5f - 0.0006f);
+            var depth = 0.0012f;
+            var cut = FolioPalette.Ink;
+            var star = Part("Star", carving, Star, new Vector3(sw * 0.44f, depth, sw * 0.44f), new Vector3(0f, sh * 0.66f, 0f), cut, castShadows: false);
+            star.localRotation = Quaternion.Euler(-90f, 0f, 0f); // lying flat, its top cap turned to face the player, a point up
+            Lantern(star.gameObject, WindowGlow * 1.4f);
+            // The map: small cut stars (diamonds) joined by fine ink lines.
+            var dot = sw * 0.07f;
+            for (var i = 0; i < StarMap.Length; i++)
+            {
+                var at = new Vector3(StarMap[i].x * sw, StarMap[i].y * sh, 0f);
+                var d = Part("Map star", carving, PaperMeshes.Box, new Vector3(dot, dot, depth), at, cut, castShadows: false);
+                d.localRotation = Quaternion.Euler(0f, 0f, 45f);
+                Lantern(d.gameObject, WindowGlow);
+                if (i == 0) continue;
+                var from = new Vector3(StarMap[i - 1].x * sw, StarMap[i - 1].y * sh, 0f);
+                var line = at - from;
+                var l = Part("Map line", carving, PaperMeshes.Box, new Vector3(line.magnitude, sw * 0.014f, depth * 0.6f), (from + at) * 0.5f + new Vector3(0f, 0f, 0.0002f),
+                             FolioPalette.InkDim, castShadows: false);
+                l.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(line.y, line.x) * Mathf.Rad2Deg);
+            }
+            if (s.id != null) _carvings[s.id] = carving;
+
+            var half = w * 1.3f * 0.5f;
+            return new Folded
+            {
+                Holder = holder, Hinge = hinge, Roof = carving, RoofScale = Vector3.one,
+                Height = foot + sh * 0.86f, Peak = foot + sh, HalfX = half, HalfZ = w * 0.78f * 0.5f,
+            };
         }
 
         /// <summary>

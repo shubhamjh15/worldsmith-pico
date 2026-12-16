@@ -155,6 +155,10 @@ Shader "Worldsmith/Paper"
             float4 _WorldsmithNightPlane;
             // Also set by DayCycleView: how warm (gold) the sun is, 0 at midday, 1 at sunrise and sunset.
             float _WorldsmithDusk;
+            // Set by GhostHand while its rain palm is held over the island: the middle of the hand (xyz, world space) and the
+            // radius of its soft shade (w, metres; 0 when there is none), and how dark the shade is at its middle (0..1).
+            float4 _WorldsmithPalmShade;
+            float _WorldsmithPalmShadeStrength;
 
             struct Attributes
             {
@@ -231,6 +235,19 @@ Shader "Worldsmith/Paper"
                 return lerp(a, b, f.z);
             }
 
+            // How much of the rain palm's shade falls on a point (0..1): straight down from the hand, whichever way the sun
+            // stands, so it lies on the roofs right under the palm; soft-edged, and only on paper well below the hand (never
+            // on the hand itself).
+            half PalmShade(float3 positionWS)
+            {
+                float4 palm = _WorldsmithPalmShade;
+                if (palm.w <= 0.0) return 0.0h;
+                float across = length(positionWS.xz - palm.xz) / palm.w;
+                half inside = (half)(1.0 - smoothstep(0.3, 1.0, across));
+                half below = (half)smoothstep(0.008, 0.02, palm.y - positionWS.y);
+                return inside * below * (half)saturate(_WorldsmithPalmShadeStrength);
+            }
+
             // How much ink the hachures lay at a point (0..1): p is the object-space x, z in metres, fw its screen-space
             // derivative, down how far down the slope the point lies (metres, about: out from the axis plus down from the
             // piece's middle, so a steep face dashes as a gentle one does) and downFw its derivative (both derivatives taken
@@ -238,11 +255,12 @@ Shader "Worldsmith/Paper"
             // a cast shadow adds no strokes (it raised a smudge of scratches that moved with it).
             half Hachure(float2 p, float2 fw, float down, float downFw, half3 n, half ndl)
             {
-                // Only on slopes, and mostly on the side away from the light.
+                // Only on slopes, and on every slope but the one square to the light, boldest in shade, as a map's hachures
+                // are: round 11's tone (0.42 - 0.75 ndl) left only the darkest faces inked, and too thinly to read.
                 half steep = saturate((1.0h - abs(n.y)) * 2.5h - 0.2h);
-                half tone = saturate(0.42h - 0.75h * ndl);
+                half tone = saturate(0.75h - 0.9h * ndl);
                 half weight = steep * tone;
-                if (weight < 0.01h) return 0.0h;
+                if (weight < 0.02h) return 0.0h;
                 float r = max(length(p), 1e-5);
                 float turns = atan2(p.y, p.x) * 0.15915494; // -0.5..0.5 round the axis
                 // Strokes per turn: a power of two that keeps them _HatchSpacing to twice that apart. The next power's extra
@@ -274,7 +292,10 @@ Shader "Worldsmith/Paper"
                 half pxDash = (half)clamp(downFw * 90.0, 1e-3, 64.0);
                 half dash = smoothstep(0.15h - 0.5h * pxDash, 0.15h + 0.5h * pxDash, gapDist);
                 dash = lerp(dash, 0.7h, smoothstep(0.3h, 0.7h, pxDash));
-                return ink * dash * strokeWeight * weight;
+                // The weight sets each stroke's width (halfWidth, above), not how dark it is: a stroke is ink-dark wherever it
+                // is drawn, fading in only over the faintest slopes so it never starts with a hard edge. Scaling the ink by
+                // weight as well left even a fully shaded slope at under half ink on a quarter-duty stroke.
+                return ink * dash * strokeWeight * smoothstep(0.02h, 0.12h, weight);
             }
 
             // One face plane of a creased piece, dot(pn, p) = c in object space with pn pointing out: lowers d, the distance in
@@ -414,6 +435,9 @@ Shader "Worldsmith/Paper"
                 half lit = smoothstep(-_BandSoftness, _BandSoftness, ndl) * (half)light.shadowAttenuation;
                 // The back of a sheet faces the page or the reader, away from the sun: keep it in soft, even light.
                 lit = lerp(lit, max(lit, 0.75h), under);
+                // Under the rain palm the paper falls into its soft shade, as into a cast shadow (a slip, lit as the room,
+                // keeps its light so its words read).
+                lit *= 1.0h - PalmShade(i.positionWS) * (1.0h - saturate(UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _RoomLight)));
                 // Hachures and fold lines: ink in the paper itself (toward ink, never lighter), so it shades and dims at
                 // night with it; inked keeps lantern light off it.
                 half inked = 0.0h;

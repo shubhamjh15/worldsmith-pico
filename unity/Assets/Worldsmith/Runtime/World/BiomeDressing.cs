@@ -76,6 +76,12 @@ namespace Worldsmith.World
         private float _ashRate = -1f;
         private Renderer _lava;
 
+        // Crystal spires that sing: a slow swell of their own light that runs out from the middle spire, so the glass
+        // world does something of its own (round 11: the extra worlds read as the kit in new colours).
+        private readonly List<Renderer> _shards = new List<Renderer>();
+        private readonly List<float> _shardPhase = new List<float>();
+        private const float SingPeriod = 3.2f, SingLeast = 0.06f, SingMost = 0.3f;
+
         // The sheet around the island.
         private readonly List<Transform> _seaPieces = new List<Transform>();
         private readonly Transform[] _ripple = new Transform[3];
@@ -198,6 +204,7 @@ namespace Worldsmith.World
             var time = Time.time;
             AnimateSea(time);
             if (_volcano && _live) AnimateSmoke(dt, time);
+            if (_shards.Count > 0 && _live) Sing(time);
             Night();
         }
 
@@ -470,6 +477,9 @@ namespace Worldsmith.World
                 SetGlow(spire.GetComponent<Renderer>(), 0.45f);
                 SetHatch(spire.GetComponent<Renderer>(), SoftHatch);
                 Rise(spire);
+                // Each sings a beat after the one nearer the middle, so the swell runs outward across the bed.
+                _shards.Add(spire.GetComponent<Renderer>());
+                _shardPhase.Add(d / Mathf.Max(radius, 1e-4f) * 1.6f + i * 0.35f);
             }
         }
 
@@ -875,6 +885,22 @@ namespace Worldsmith.World
         }
 
         private static readonly int EmissionId = Shader.PropertyToID("_Emission");
+
+        /// <summary>
+        /// The crystals sing: each spire's own light (by day and night alike) swells and ebbs, softly, every SingPeriod
+        /// seconds, a little later the further it stands from the middle one.
+        /// </summary>
+        private void Sing(float time)
+        {
+            for (var i = 0; i < _shards.Count; i++)
+            {
+                var r = _shards[i];
+                if (r == null) continue;
+                var wave = 0.5f + 0.5f * Mathf.Sin((time / SingPeriod) * Mathf.PI * 2f - _shardPhase[i]);
+                // Eased toward its peak, so each shard holds dim most of the time and brightens briefly, like a struck glass.
+                SetEmission(r, Mathf.Lerp(SingLeast, SingMost, wave * wave * wave));
+            }
+        }
 
         private static void SetEmission(Renderer r, float emission)
         {
