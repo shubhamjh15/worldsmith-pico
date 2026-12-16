@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using Worldsmith.Core;
+using Worldsmith.Core.Room;
 
 namespace Worldsmith.Tests
 {
@@ -120,6 +121,97 @@ namespace Worldsmith.Tests
             foreach (Temper t in System.Enum.GetValues(typeof(Temper)))
                 Assert.IsNull(OfflineVillageBrain.TalkAbout(sim, t, world.villagers[1], 0), "nothing known: the stock greeting stays");
             Assert.IsNull(OfflineVillageBrain.TalkAbout(sim, Temper.Steady, null, 0));
+        }
+
+        [Test]
+        public void TheExpansionsChronicleLinesReadBack()
+        {
+            var bridge = new Expansion("home", "t1", SurfaceKind.Table, LinkKind.Bridge, "Far Table", 2, 3);
+            Assert.IsTrue(ExpansionPlanner.TryReadStarted(ExpansionPlanner.StartedLine(bridge, 2), out var noun));
+            Assert.AreEqual("bridge", noun);
+            Assert.IsTrue(ExpansionPlanner.TryReadFounded(ExpansionPlanner.FoundedLine(bridge, 3), out noun, out var ground));
+            Assert.AreEqual("bridge", noun);
+            Assert.AreEqual("Far Table", ground);
+            var rope = new Expansion("stool", "floor", SurfaceKind.Floor, LinkKind.Rope, "the Lowlands", 6, 7);
+            Assert.IsTrue(ExpansionPlanner.TryReadFounded(ExpansionPlanner.FoundedLine(rope, 7), out noun, out ground));
+            Assert.AreEqual("rope", noun);
+            Assert.AreEqual("the Lowlands", ground);
+            Assert.IsFalse(ExpansionPlanner.TryReadStarted(ExpansionPlanner.FoundedLine(rope, 7), out _));
+            Assert.IsFalse(ExpansionPlanner.TryReadFounded(ExpansionPlanner.StartedLine(rope, 6), out _, out _));
+            Assert.IsFalse(ExpansionPlanner.TryReadStarted(null, out _));
+            Assert.IsFalse(ExpansionPlanner.TryReadFounded("Day 2. The first catch is shared.", out _, out _));
+        }
+
+        private static WorldSpec Feast() => new WorldSpec
+        {
+            title = "Feast Isle",
+            biome = "meadow",
+            structures = new List<StructurePlan>
+            {
+                new StructurePlan { id = "well", kind = "well", name = "Warm Well", cell = new Cell(8, 8) },
+                new StructurePlan { id = "home", kind = "house", name = "Home", cell = new Cell(4, 4) },
+            },
+            villagers = new List<VillagerPlan>
+            {
+                new VillagerPlan { id = "a", name = "Ada", home = "home", personality = "Quiet and shy." },
+                new VillagerPlan { id = "b", name = "Bo", home = "home", personality = "Booms every word, loud and fast." },
+                new VillagerPlan { id = "c", name = "Cy", home = "home", personality = "Dreams aloud and asks questions." },
+                new VillagerPlan { id = "d", name = "Di", home = "home", personality = "A dry joke for everything." },
+                new VillagerPlan { id = "e", name = "Ed", home = "home", personality = "Patient and steady." },
+            },
+        };
+
+        [Test]
+        public void TheFeastOnTheDayOfACrossingTalksAboutTheCrossing()
+        {
+            // Round 10's film: dawn on the new bridge, and the only words were "Isn't it lovely?".
+            var feast = new WorldEvent { day = 1, kind = "festival", description = "The first catch is shared at the Warm Well." };
+            var bridge = new Expansion("home", "t1", SurfaceKind.Table, LinkKind.Bridge, "Far Table", 1, 2);
+            foreach (var founded in new[] { false, true })
+            {
+                var sim = new VillageSimulation(Feast());
+                Assert.IsNull(OfflineVillageBrain.CrossingCalls(sim), "no crossing yet");
+                sim.RecordVillageEvent(ExpansionPlanner.StartedLine(bridge, 1));
+                if (founded) sim.RecordVillageEvent(ExpansionPlanner.FoundedLine(bridge, 1));
+                Assert.AreEqual("bridge", sim.Crossing);
+                Assert.AreEqual(founded ? "Far Table" : null, sim.NewGround);
+                var calls = OfflineVillageBrain.CrossingCalls(sim);
+                Assert.AreEqual(10, calls.Length);
+                foreach (var line in calls)
+                {
+                    Assert.LessOrEqual(line.Length, OfflineVillageBrain.MaxSay, line);
+                    Assert.LessOrEqual(line.Split(' ').Length, OfflineVillageBrain.MaxSayWords, line);
+                }
+                if (founded) Assert.IsTrue(calls.Count(l => l.Contains("Far Table")) >= 5, string.Join(" | ", calls));
+                else Assert.IsTrue(calls.Count(l => l.Contains("bridge")) >= 7, string.Join(" | ", calls));
+                Assert.IsFalse(calls.Any(l => l.Contains("ladder") || l.Contains("rope")), string.Join(" | ", calls));
+
+                var said = new List<string>();
+                for (var seed = 1; seed <= 6; seed++)
+                {
+                    var r = new OfflineVillageBrain(seed).Decide(sim, feast);
+                    said.AddRange(r.intents.Where(i => i.say != null && i.action == VillageVocabulary.Celebrate).Select(i => i.say));
+                }
+                Assert.IsNotEmpty(said, "the feast is talked about");
+                foreach (var line in said) CollectionAssert.Contains(calls, line, "about the crossing, not \"Isn't it lovely?\"");
+            }
+        }
+
+        [Test]
+        public void ACrossingIsOldNewsAfterADay()
+        {
+            var sim = new VillageSimulation(Feast());
+            var rope = new Expansion("home", "floor", SurfaceKind.Floor, LinkKind.Rope, "the Lowlands", 1, 2);
+            sim.RecordVillageEvent(ExpansionPlanner.StartedLine(rope, 1));
+            StringAssert.Contains("Who's first down the rope?", string.Join(" | ", OfflineVillageBrain.CrossingCalls(sim)));
+            while (sim.Day < 3) sim.Advance(1f);
+            Assert.IsNull(OfflineVillageBrain.CrossingCalls(sim), "two days on, the feast has other things to talk about");
+            sim.RecordVillageEvent(ExpansionPlanner.FoundedLine(rope, 3));
+            StringAssert.Contains("To the Lowlands, everyone!", string.Join(" | ", OfflineVillageBrain.CrossingCalls(sim)));
+            // A name too long for a slip leaves a short line about the crossing in its place.
+            sim.RecordVillageEvent("Day 3. The rope held. They named the new ground the Very Long Plain Beyond The Giant's Chair.");
+            foreach (var line in OfflineVillageBrain.CrossingCalls(sim))
+                Assert.LessOrEqual(line.Split(' ').Length, OfflineVillageBrain.MaxSayWords, line);
         }
 
         [Test]

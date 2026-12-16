@@ -298,8 +298,13 @@ namespace Worldsmith.Core
                     var place = world.FindStructure(at ?? VillagePlaces.Gathering(world));
                     if (WorldBehaviour.IsSilent(ev))
                         return Intent(w, V.Celebrate, place?.id, w.Pick(V.Calm, V.Joyful), Choose(w, SilentFestivalLines(w, place)), null);
-                    var say = w.Chance(2) ? w.SayByTemper($"A good {w.Waking} for it.", "Save some for later.", "Come on, everyone, dance!", "Louder! Again!",
-                        "Isn't it lovely?", "Come and sit with us.", "Mind my feet, please.", "Who taught you to dance?", "It feels like a dream.", "Look at all the lights!") : null;
+                    // With a crossing just laid or new ground just reached, that is what the feast talks about (round 10's
+                    // film said "Isn't it lovely?" on the new bridge at dawn).
+                    var crossing = CrossingCalls(w.Sim);
+                    string say = null;
+                    if (w.Chance(2))
+                        say = w.SayByTemper(crossing ?? new[] { $"A good {w.Waking} for it.", "Save some for later.", "Come on, everyone, dance!", "Louder! Again!",
+                            "Isn't it lovely?", "Come and sit with us.", "Mind my feet, please.", "Who taught you to dance?", "It feels like a dream.", "Look at all the lights!" });
                     return Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, FestivalLines(w, place)), say);
                 }
                 case "drought":
@@ -322,6 +327,49 @@ namespace Worldsmith.Core
                 }
             }
             return null;
+        }
+
+        /// <summary>
+        /// What the village calls out about its newest crossing off the book, two lines per temper in Temper order: about
+        /// the bridge, rope or ladder while it is new, and about the ground it reached once that is named ("To Far Table,
+        /// everyone!"). Null unless a crossing began or a ground was named today or yesterday (VillageSimulation.Crossing).
+        /// </summary>
+        public static string[] CrossingCalls(VillageSimulation sim)
+        {
+            if (sim?.Crossing == null) return null;
+            var n = sim.Crossing;
+            var over = n == "ladder" ? "up" : n == "rope" ? "down" : "across";
+            var g = sim.NewGround;
+            if (g != null && sim.Day - sim.NewGroundDay <= 1)
+            {
+                var gc = VillageText.Capital(g);
+                return Fit(new[]
+                {
+                    $"{gc} is ours now.", $"The {n} held. Good.",
+                    $"To {g}, everyone!", $"First feast on {g}!",
+                    $"Mind the {n} to {g}, please.", $"{gc} feels like home already.",
+                    $"{gc}. Bigger than it looked.", $"We'll want a longer {n} next.",
+                    $"Can you see the book from {g}?", $"Is {g} in the story now?",
+                }, n, over);
+            }
+            if (sim.CrossingDay < 0 || sim.Day - sim.CrossingDay > 1) return null;
+            return Fit(new[]
+            {
+                $"Steady on the {n}, everyone.", $"One step at a time on the {n}.",
+                $"Who's first {over} the {n}?", $"Off the book we go!",
+                $"Careful on the {n}, please.", $"Look how far the {n} reaches.",
+                $"A {n} off the book. What next?", $"Don't look down from the {n}.",
+                $"Where does the {n} end, I wonder?", "There's more world past the edge!",
+            }, n, over);
+        }
+
+        /// <summary>Swaps a line a long ground name makes too long for a short one about the crossing itself.</summary>
+        private static string[] Fit(string[] lines, string n, string over)
+        {
+            for (var i = 0; i < lines.Length; i++)
+                if (lines[i].Length > MaxSay || lines[i].Split(' ').Length > MaxSayWords)
+                    lines[i] = (i & 1) == 0 ? $"The {n} held!" : $"Who's next {over} the {n}?";
+            return lines;
         }
 
         // ---------- Whispers, answers, goals and gifts ----------
