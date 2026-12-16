@@ -44,10 +44,12 @@
 // _InkMarks (per instance, one half4 so the instancing buffer grows by one slot, not three) carries three marks of ink:
 // _InkMarks.x (0 = none): hachures, the ink strokes an old map draws down a hillside. They run straight down the
 // slope round the piece's own vertical axis (a landmark's tiers are built round theirs, so on a cone they fan out like a
-// map's), one every _HatchSpacing to twice that, thicker on the side away from the light and in shadow, all but gone on
-// the lit side and on level ground. They darken the paper itself (toward ink, never lighter), so the night grade dims
-// them with it. Where strokes would crowd closer than about a pixel they melt into their average tone instead of
-// shimmering. Pieces that leave it at 0 skip the branch.
+// map's), one every _HatchSpacing to twice that, thicker on the side turned from the light, all but gone on the lit side
+// and on level ground. Each is broken into dashes (a pen lifting as it goes down the slope), with its own phase, so they
+// read as hand strokes and not as fluted card. Their weight follows the slope's turn from the light alone, never a cast
+// shadow (which inked a scratchy patch that moved with every house's shadow). They darken the paper itself (toward ink,
+// never lighter), so the night grade dims them with it. Where strokes or dashes would crowd closer than about a pixel
+// they melt into their average tone instead of shimmering. Pieces that leave it at 0 skip the branch.
 // _InkMarks.y (0 = none): the folds of a folded-paper piece drawn as thin ink lines, _CreaseWidth wide in the
 // world, along every edge where two of its faces meet (a house's wall corners and ground line, a roof's ridge, eaves and
 // gable edges), so a building reads as folded card and not as a lit block. The value names the piece's shape, whose
@@ -80,7 +82,7 @@ Shader "Worldsmith/Paper"
         _BackColor ("Paper back", Color) = (0.965, 0.945, 0.902, 1)
         _RoomLight ("Lit as the room (no island night or dusk)", Range(0, 1)) = 0
         _InkMarks ("Ink marks: hachures, fold lines (1 box, 2 gable, 3 pyramid), drawn length", Vector) = (0, 0, 1, 0)
-        _HatchSpacing ("Hachure spacing (metres)", Float) = 0.0026
+        _HatchSpacing ("Hachure spacing (metres)", Float) = 0.006
         _CreaseWidth ("Fold line width (metres)", Float) = 0.0005
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
@@ -230,12 +232,15 @@ Shader "Worldsmith/Paper"
             }
 
             // How much ink the hachures lay at a point (0..1): p is the object-space x, z in metres, fw its screen-space
-            // derivative (taken outside any branch), n the world normal.
-            half Hachure(float2 p, float2 fw, half3 n, half ndl, half shadow)
+            // derivative, down how far down the slope the point lies (metres, about: out from the axis plus down from the
+            // piece's middle, so a steep face dashes as a gentle one does) and downFw its derivative (both derivatives taken
+            // outside any branch), n the world normal, ndl its light term. The tone is the slope's turn from the light alone:
+            // a cast shadow adds no strokes (it raised a smudge of scratches that moved with it).
+            half Hachure(float2 p, float2 fw, float down, float downFw, half3 n, half ndl)
             {
-                // Only on slopes, and mostly on the side away from the light or in shadow.
+                // Only on slopes, and mostly on the side away from the light.
                 half steep = saturate((1.0h - abs(n.y)) * 2.5h - 0.2h);
-                half tone = max(saturate(0.42h - 0.75h * ndl), (1.0h - shadow) * 0.75h);
+                half tone = saturate(0.42h - 0.75h * ndl);
                 half weight = steep * tone;
                 if (weight < 0.01h) return 0.0h;
                 float r = max(length(p), 1e-5);
@@ -250,17 +255,26 @@ Shader "Worldsmith/Paper"
                 half dist = (half)abs(s - idx);                  // 0 on a stroke, 0.5 halfway to the next
                 half odd = (half)step(0.25, frac(idx * 0.5));
                 half strokeWeight = lerp(1.0h, (half)(level - k), odd);
-                // Widths in metres (a share of the spacing would jump as strokes are added): hairlines on the half-lit
-                // side, about a quarter of the spacing in full shade.
+                // Widths in metres (a share of the spacing would jump as strokes are added): fine on the half-lit side,
+                // a bold pen line of about a third of the spacing in full shade, so they read at film size.
                 float perMetre = count / (6.2831853 * r);       // strokes per metre round the slope here
-                // Never more than two fifths of the spacing, even where strokes crowd toward a spire's point.
-                half halfWidth = (half)min(_HatchSpacing * (0.04 + 0.1 * weight) * perMetre, 0.2);
+                // Never more than half the spacing, even where strokes crowd toward a spire's point.
+                half halfWidth = (half)min(_HatchSpacing * (0.06 + 0.16 * weight) * perMetre, 0.25);
                 // A pixel's width in strokes, from the position's derivative (atan2's seam would spoil fwidth of s).
                 half px = (half)clamp(length(fw) * perMetre, 1e-3, 64.0);
                 half ink = 1.0h - smoothstep(halfWidth - 0.5h * px, halfWidth + 0.5h * px, dist);
                 // Strokes closer than about a pixel: their average cover, so they never shimmer.
                 ink = lerp(ink, saturate(2.0h * halfWidth), smoothstep(0.3h, 0.7h, px));
-                return ink * strokeWeight * weight;
+                // Dashes down the slope, about 11 mm apart with a gap of a third, each stroke on its own phase. The phase is
+                // hashed from the stroke's place round the turn (idx / count), which an old stroke keeps as new ones are
+                // added between, and frac makes the seam's two halves one stroke. Antialiased along the stroke like its width.
+                float phase = Hash(float3(frac(idx / count) * 41.0, 7.0, 3.0));
+                half u = (half)frac(down * 90.0 + phase);
+                half gapDist = min(abs(u - 0.15h), 1.0h - abs(u - 0.15h)); // from the gap's middle, round the period
+                half pxDash = (half)clamp(downFw * 90.0, 1e-3, 64.0);
+                half dash = smoothstep(0.15h - 0.5h * pxDash, 0.15h + 0.5h * pxDash, gapDist);
+                dash = lerp(dash, 0.7h, smoothstep(0.3h, 0.7h, pxDash));
+                return ink * dash * strokeWeight * weight;
             }
 
             // One face plane of a creased piece, dot(pn, p) = c in object space with pn pointing out: lowers d, the distance in
@@ -322,6 +336,10 @@ Shader "Worldsmith/Paper"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 // Screen-space derivatives first, before any clip and outside every branch.
                 float2 hatchFw = fwidth(i.hatch.xy);
+                // How far down a slope (for the hachures' dashes): out from the axis plus down from the middle, in metres
+                // (fibrePos.y is the object's y in metres times _FibreScale).
+                float hatchDown = length(i.hatch.xy) - i.fibrePos.y / max(_FibreScale, 1e-3);
+                float hatchDownFw = fwidth(hatchDown);
                 float pixelWS = length(fwidth(i.positionWS)) * 0.6; // about a pixel's footprint, metres
 
                 half4 tint = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _BaseColor);
@@ -398,7 +416,7 @@ Shader "Worldsmith/Paper"
                 UNITY_BRANCH
                 if (hatch > 0.001h)
                 {
-                    half hachure = Hachure(i.hatch.xy, hatchFw, n, ndl, (half)light.shadowAttenuation) * saturate(hatch);
+                    half hachure = Hachure(i.hatch.xy, hatchFw, hatchDown, hatchDownFw, n, ndl) * saturate(hatch);
                     baseColor = lerp(baseColor, min(baseColor, _InkColor.rgb), hachure);
                     inked = hachure;
                 }

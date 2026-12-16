@@ -31,9 +31,10 @@ namespace Worldsmith.World
         private static readonly int NightId = Shader.PropertyToID("_WorldsmithNight");
         private static readonly int InkMarksId = Shader.PropertyToID("_InkMarks");
 
-        // How strongly the hachures ink each kind of landmark: the cones and the crater most, the soft hills and dunes and
-        // the crystals' facets lightly, so they shade rather than stripe.
-        private const float ConeHatch = 0.55f, HillHatch = 0.42f, SoftHatch = 0.3f;
+        // How strongly the hachures ink each kind of landmark: the cones and the crater most (now sparse, dashed strokes,
+        // bold enough to read as a map's ink at film size), the soft hills and dunes and the crystals' facets lightly, so
+        // they shade rather than stripe.
+        private const float ConeHatch = 0.8f, HillHatch = 0.42f, SoftHatch = 0.3f;
 
         private IslandBuilder _island;
         private IslandShape _shape;
