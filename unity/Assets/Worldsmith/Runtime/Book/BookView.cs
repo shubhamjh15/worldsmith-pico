@@ -110,6 +110,7 @@ namespace Worldsmith.Book
         private Transform _feather;
         private TextMeshPro _comfortLabel, _newPageLabel, _chronicleLabel;
         private Quaternion _featherRest;
+        private float _featherAway;  // how far the quill has given way to the coast quill (0 in its pot, 1 gone)
         private float _open;          // 0 closed, 1 open
         private float _openTarget;
         private float _thinking;      // seconds spent thinking, for the pulsing ink
@@ -1014,9 +1015,20 @@ namespace Worldsmith.Book
                 if (_turn >= PageTurnSeconds || e > 0.93f) FinishTurn();
             }
 
-            // The quill stirs a little in its pot, as if the room had a breeze.
+            // The quill stirs a little in its pot, as if the room had a breeze. While its small copy draws a new island's
+            // coast (IslandBuilder.CoastPenShown), it shrinks out of the pot as that one grows in, and back after.
             if (_feather != null)
+            {
                 _feather.localRotation = _featherRest * Quaternion.Euler(0f, 0f, 2.5f * Mathf.Sin(Time.time * 1.3f));
+                var away = IslandBuilder.CoastPenFrame >= Time.frameCount - 1 ? Mathf.Clamp01(IslandBuilder.CoastPenShown) : 0f;
+                if (Mathf.Abs(away - _featherAway) > 1e-4f)
+                {
+                    _featherAway = away;
+                    var k = Mathf.Max(0.001f, 1f - away);
+                    _feather.localScale = new Vector3(k, k, k);
+                    _feather.gameObject.SetActive(away < 0.999f);
+                }
+            }
 
             // A note fades in over the footer and gives it back when it fades out.
             var noteTarget = Time.time < _noteUntil ? 1f : 0f;
