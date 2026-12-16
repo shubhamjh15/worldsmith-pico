@@ -883,37 +883,42 @@ namespace Worldsmith.Tests
             Action<float> chronicleCamera = t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f);
             yield return Shot(ChronicleSeconds, chronicleCamera, at: 3.5f, still: "13-chronicle", mark: "chronicle", fit: true);
 
-            // 12. More worlds: the same book makes more than one. Round 13's judges saw only Ember Cove ("One world"). The
-            //     New page ribbon turns the page (two pinches, the page turn heard) and two other Showcase worlds rise in
-            //     turn, each in about three seconds: its seed sentence written, its island folding up and its name on the
-            //     page (FilmAnotherWorld), framed as the first world's creation was.
+            // 12. More worlds: the same book makes more than one. Round 13's judges saw only Ember Cove ("One world"). Two
+            //     other Showcase worlds rise in turn (FilmAnotherWorld), each in about four seconds: the hand pinches the New
+            //     page ribbon and the page clears on camera, the turn heard with it (round 16 turned it between shots, heard
+            //     and not seen); the island folds up and is named in a wide shot; then a push in on its landmark, so the
+            //     worlds read as different kinds of place. The first turn carries on from the chronicle shot; the next
+            //     cuts back to the same view of the book.
             var newPage = typeof(WorldsmithApp).GetMethod("RequestNewPage", BindingFlags.NonPublic | BindingFlags.Instance);
             Assert.IsNotNull(newPage, "WorldsmithApp.RequestNewPage was renamed; update the capture.");
             var others = MoreShowcaseWorlds(MoreWorldCount);
             if (others.Count < MoreWorldCount)
                 _subjectFailures.Add($"more worlds: only {others.Count} other Showcase worlds to film, not {MoreWorldCount}");
             Action<float> closing = _ => chronicleCamera(1f);
+            var closingFit = true;
             for (var k = 0; k < others.Count; k++)
             {
                 var world = new MoreWorld
                 {
                     Mark = MoreWorldMarks[k], Still = MoreWorldStills[k],
-                    Title = others[k].title.Trim(), Seed = others[k].seed,
+                    Title = others[k].title.Trim(), Seed = others[k].seed, Spec = others[k],
                 };
                 _moreWorlds.Add(world);
                 var yawFrom = MoreWorldYaws[k].start;
                 var yawTo = MoreWorldYaws[k].end;
                 Action<float> worldCamera = t => OrbitAt(OnBook(-0.03f, 0.03f, -0.01f), Mathf.Lerp(yawFrom, yawTo, Ease(t)), 0.88f - 0.05f * t, 0.5f);
-                yield return FilmAnotherWorld(world, submit, newPage, worldCamera);
-                if (world.Filmed) closing = _ => worldCamera(1f);
+                yield return FilmAnotherWorld(world, submit, newPage, _ => chronicleCamera(1f), k == 0, worldCamera);
+                if (world.Filmed && world.Closing != null) { closing = world.Closing; closingFit = world.ClosingFit; }
             }
 
-            //     The film ends on a fade to black over FilmFade.FadeOutSeconds, the sound with it (FilmSound), held on the last
-            //     world's name rather than a hard stop mid-orbit. The fade comes last, after every world.
+            //     The film ends on a fade to black over FilmFade.FadeOutSeconds, the sound with it (FilmSound), held where the
+            //     last world's push in on its landmark ended, with no villager's line up (round 16 faded out on "Are you all
+            //     right, Kesh?"). The fade comes last, after every world.
             var fadeFrames = Mathf.RoundToInt(FilmFade.FadeOutSeconds * Fps);
-            yield return Shot(FilmFade.FadeOutSeconds, closing, fit: true, continues: true,
+            yield return Shot(FilmFade.FadeOutSeconds, closing, fit: closingFit, continues: true,
                               afterFrame: i => _fadeLevel = FilmFade.Level((fadeFrames - 1 - i) / (double)Fps));
             _fadeLevel = 1f;
+            _eachFrame = null;
             _moreNow = null;
             JudgeCut();
             Debug.Log($"[DemoCapture] Cuts: {_cutsJudged} measured against the frames after them; {_cutVoids} opened nearly empty.");
@@ -2030,13 +2035,14 @@ namespace Worldsmith.Tests
 
         // ---- more worlds: a new page, and two other Showcase worlds rising in turn ----------------------------------
         // Round 13's film showed one world only. After the chronicle the New page ribbon turns the page and two other
-        // Showcase worlds rise, each in about three seconds: the ink-to-island moment plays MoreWorldsPace times faster than
-        // the first world's (its sounds all heard, closer together), then the world's name is read whole on the page.
+        // Showcase worlds rise, each in about four seconds: the pinch and the page clearing on camera, the ink-to-island
+        // moment cut into past its ink blot and played MoreWorldsPace times faster than the first world's, the world's name
+        // read whole on the page, and a push in on its landmark.
 
         private const int MoreWorldCount = 2;
         private static readonly string[] MoreWorldMarks = { "second-world", "third-world" };
         private static readonly string[] MoreWorldStills = { "14a-second-world", "14b-third-world" };
-        // Each world's camera drifts across the same arc the first world's creation was filmed on (-20 to -6 degrees), the
+        // Each world's wide shot drifts across the same arc the first world's creation was filmed on (-20 to -6 degrees), the
         // second one way and the third the other, so the seed sentence, the name and the island stay in the frame.
         private static readonly (float start, float end)[] MoreWorldYaws = { (-20f, -12f), (-8f, -16f) };
         /// <summary>
@@ -2044,21 +2050,44 @@ namespace Worldsmith.Tests
         /// 2.2 s. Under 3, since the director steps the moment by at most Motion.MaxDeltaTime (0.1 s) a frame.
         /// </summary>
         private const float MoreWorldsPace = 2.8f;
-        private const float MoreWorldRiseSeconds = 2.3f;   // the paced creation, until the villagers stand and the name lands
-        private const float MoreWorldNameSeconds = 1.0f;   // then the name, read whole on the page
-        private const float MoreWorldMoreSeconds = 1.5f;   // the most a world's shot runs on (held) waiting for its name
-        private const float MoreWorldStillAfter = 0.5f;    // its still: this long after the name is first whole in the frame
+        // The turn: the hand reaches for the New page ribbon's tag and its pinch closes at MoreWorldPinchAt (GhostHand's
+        // pinch closes 0.7 to 1.0 s into its loop); the page clears then, the seed is given and its first words are written
+        // before the cut.
+        private const float MoreWorldTurnSeconds = 1.0f;
+        private const float MoreWorldPinchAt = 0.75f;
+        private const int MoreWorldLetGoFrames = 4;         // the hand lets go this many frames after the page turns
+        // The rise is cut into once the ink has bled (its grey blot, the same for every world, played once, for the first
+        // world) and the island's first layer is up: CreationSequence.InkBleedEnd and one layer's stagger more, about 60%
+        // through the creation. The frames before it run unfilmed and unheard, at most MoreWorldSkipMost.
+        private const float MoreWorldCutInto = CreationSequence.LayerStagger;
+        private const float MoreWorldSkipMost = 3f;
+        private const float MoreWorldWideSeconds = 1.6f;    // the wide shot's drift: the island folding up, standing and named
+        private const float MoreWorldNameSeconds = 1.0f;    // the name, read whole on the page, before the push in
+        private const float MoreWorldMoreSeconds = 1.5f;    // the most the wide shot is held past its drift waiting for the name
+        private const float MoreWorldStillAfter = 0.5f;     // its still: this long after the name is first whole in the frame
         /// <summary>The least time a more world's name must be whole in the frame, or the film fails.</summary>
         private const float MoreWorldNameLeast = 0.8f;
+        // The push in on the landmark: from LandmarkFrom times its distance in to it over MoreWorldLandmarkSeconds, from
+        // above at LandmarkRise (height over distance), near enough that the landmark and the ground round it
+        // (LandmarkContext times its radius, at least LandmarkContextLeast) fill the frame with a tenth to spare.
+        private const float MoreWorldLandmarkSeconds = 1.1f;
+        private const float LandmarkFrom = 1.45f, LandmarkRise = 0.6f;
+        private const float LandmarkNearest = 0.2f, LandmarkFarthest = 0.55f;
+        private const float LandmarkContext = 2.2f, LandmarkContextLeast = 0.05f;
+        /// <summary>A world with no drawn landmark (a volcano, a peak, crystals) is pushed in on its tallest kind of building.</summary>
+        private static readonly string[] LandmarkKinds = { "monument", "tower", "temple" };
 
         /// <summary>One of the more worlds: what it is, and its subject counts (NoteSubjects) while it is filmed.</summary>
         private sealed class MoreWorld
         {
             public string Mark, Still, Title;
             public string Seed;      // as the Showcase file has it, so the app finds it among its own
+            public Worldsmith.Core.WorldSpec Spec;
             public int SeedFrames, SeedShown, NameFrames, NameShown;
             public bool Filmed;      // the page turned and its seed was given
             public bool StillTaken;
+            public Action<float> Closing; // where its last shot left the camera, for the film's fade
+            public bool ClosingFit;
         }
 
         private readonly List<MoreWorld> _moreWorlds = new List<MoreWorld>();
@@ -2093,65 +2122,310 @@ namespace Worldsmith.Tests
             w != null && !string.IsNullOrWhiteSpace(w.seed) && !string.IsNullOrWhiteSpace(w.title) && w.seed.Trim() != Seed;
 
         /// <summary>
-        /// Turns to a new page and films one more world rising on it (about MoreWorldRiseSeconds + MoreWorldNameSeconds):
-        /// two pinches on the New page ribbon (the first arms it, the second turns the page with its sound; the ribbon's
-        /// own call when no pinch reaches it from here), the world's seed given as a picked card gives it, and one shot,
-        /// cut in on <paramref name="camera"/>, while the sentence is written, the island folds up and the name lands;
-        /// held at its end (at most MoreWorldMoreSeconds) until the name has been whole in the frame MoreWorldNameSeconds.
+        /// Turns to a new page and films one more world rising on it, in about four seconds and three shots. The turn
+        /// (MoreWorldTurnSeconds, on <paramref name="turnCamera"/>, carrying on from the shot before when
+        /// <paramref name="turnContinues"/>): the ghost hand pinches the New page ribbon's tag and, as its pinch closes, two
+        /// pinches on the ribbon (the first arms it, the second turns the page with its sound; the ribbon's own call when no
+        /// pinch reaches it from here) clear the page on camera, and the world's seed is given as a picked card gives it.
+        /// The rise, cut into past the ink's blot (MoreWorldCutInto), wide on <paramref name="camera"/> until the name has been
+        /// whole in the frame MoreWorldNameSeconds. Then a push in on the world's landmark (FilmLandmark), with no line up.
+        /// A world whose seed is nocturnal is lit at night (NightHour) from the cut into its rise, so its lanterns show.
         /// </summary>
-        private IEnumerator FilmAnotherWorld(MoreWorld w, MethodInfo submit, MethodInfo newPage, Action<float> camera)
+        private IEnumerator FilmAnotherWorld(MoreWorld w, MethodInfo submit, MethodInfo newPage, Action<float> turnCamera,
+                                             bool turnContinues, Action<float> camera)
         {
             var app = _app;
-            var ribbon = Ribbon(BookView.NewPageId);
-            for (var press = 0; press < 2 && ribbon != null && app.Flow.State != ExperienceState.Open; press++)
-                Tap(ribbon.transform, fromAbove: false);
-            var turnedBy = "two pinches on the New page ribbon";
-            for (var press = 0; press < 2 && app.Flow.State != ExperienceState.Open; press++)
-            {
-                newPage.Invoke(app, null);
-                turnedBy = "the ribbon's own call (no clear pinch on it from here)";
-            }
-            if (app.Flow.State != ExperienceState.Open)
-            {
-                Debug.LogWarning($"[DemoCapture] {w.Mark}: the page did not turn (state {app.Flow.State}), so {w.Title} is not filmed.");
-                _subjectFailures.Add($"{w.Mark}: the page did not turn for {w.Title} (state {app.Flow.State})");
-                yield break;
-            }
-            // The first pinch's note ("pinch the ribbon again") has done its work; left up, it would lie over the new name.
-            app.book.ShowNote("");
-            submit.Invoke(app, new object[] { w.Seed });
-            UseLiveBrain(app.director);
-            if (app.Flow.State == ExperienceState.Open)
-            {
-                Debug.LogWarning($"[DemoCapture] {w.Mark}: the seed \"{w.Seed}\" was refused ({app.Flow.LastError}).");
-                _subjectFailures.Add($"{w.Mark}: the seed of {w.Title} was refused");
-                yield break;
-            }
-            w.Filmed = true;
+            var director = app.director;
+            var nocturnal = w.Spec != null && Worldsmith.Core.WorldBehaviour.For(w.Spec).Nocturnal;
             _seedNow = w.Seed.Trim();
             _moreNow = w;
+
+            // The creation's own clock, so the rise is cut into at the same moment of it for every world.
+            CreationSequence sequence = null;
+            var creationAt = -1f;
+            Action<CreationSequence, float> onCreation = (seq, t) => { sequence = seq; creationAt = t; };
+            director.CreationProgress += onCreation;
+
+            // The turn. The hand takes the ribbon by its paper tag (the words it pinches are its target, as in the app's
+            // own hints); every other line on the book it steps round (GhostHand.KeepOffWords), and should it still lie
+            // over one it lets go early (KeepTurnHandOffWords). The old world's lines come down: the page is about to clear.
+            var ribbon = Ribbon(BookView.NewPageId);
+            if (ribbon != null && app.book.TryGetRibbon(BookView.NewPageId, out var tag))
+                ShowGhost(GhostGesture.Pinch, ribbon.transform, tag - ribbon.transform.position);
+            HushAllSlips();
+            _eachFrame = KeepTurnHandOffWords;
+            var pinchFrame = Mathf.RoundToInt(MoreWorldPinchAt * Fps);
+            var turnedAt = -1;
+            var refused = false;
+            var turnedBy = "two pinches on the New page ribbon";
+            var frame = 0;
+            Action<float> turn = t =>
+            {
+                turnCamera(t);
+                // Before the app's frame, so the cleared page is what this frame films (a world taken away after it would
+                // still be drawn in it).
+                if (frame == pinchFrame)
+                {
+                    for (var press = 0; press < 2 && ribbon != null && app.Flow.State != ExperienceState.Open; press++)
+                        Tap(ribbon.transform, fromAbove: false);
+                    for (var press = 0; press < 2 && app.Flow.State != ExperienceState.Open; press++)
+                    {
+                        newPage.Invoke(app, null);
+                        turnedBy = "the ribbon's own call (no clear pinch on it from here)";
+                    }
+                    if (app.Flow.State == ExperienceState.Open)
+                    {
+                        turnedAt = frame;
+                        // The first pinch's note ("pinch the ribbon again") has done its work; left up, it would lie over the new name.
+                        app.book.ShowNote("");
+                        submit.Invoke(app, new object[] { w.Seed });
+                        UseLiveBrain(director);
+                        refused = app.Flow.State == ExperienceState.Open;
+                        if (!refused) { w.Filmed = true; Time.timeScale = MoreWorldsPace; }
+                    }
+                }
+                if (turnedAt >= 0 && frame == turnedAt + MoreWorldLetGoFrames) HideGhost();
+                frame++;
+            };
+            yield return Shot(MoreWorldTurnSeconds, turn, mark: w.Mark, fit: true, continues: turnContinues);
+            HideGhost();
+            _eachFrame = null;
+            if (turnedAt < 0 || refused)
+            {
+                director.CreationProgress -= onCreation;
+                Time.timeScale = 1f;
+                if (turnedAt < 0)
+                {
+                    Debug.LogWarning($"[DemoCapture] {w.Mark}: the page did not turn (state {app.Flow.State}), so {w.Title} is not filmed.");
+                    _subjectFailures.Add($"{w.Mark}: the page did not turn for {w.Title} (state {app.Flow.State})");
+                }
+                else
+                {
+                    Debug.LogWarning($"[DemoCapture] {w.Mark}: the seed \"{w.Seed}\" was refused ({app.Flow.LastError}).");
+                    _subjectFailures.Add($"{w.Mark}: the seed of {w.Title} was refused");
+                }
+                yield break;
+            }
+
+            // The night town is lit at night, its lanterns glowing; a day town at the held morning. Set before the frames
+            // run unfilmed, so the light has settled by the cut.
+            if (nocturnal && _day != null) _day.HourOverride = NightHour;
+            else HoldDaylight();
+
+            // The ink's blot and the first layer run unfilmed (and unheard), then the cut into the rise.
+            var skipped = 0;
+            var skipMost = Mathf.RoundToInt(MoreWorldSkipMost * Fps);
+            while (skipped < skipMost && app.Flow.State != ExperienceState.Living
+                   && (sequence == null || creationAt < sequence.InkBleedEnd + MoreWorldCutInto))
+            {
+                skipped++;
+                yield return null;
+            }
+            director.CreationProgress -= onCreation;
+            var cutAt = sequence != null && sequence.Duration > 0f ? creationAt / sequence.Duration : 1f;
+
+            // The rise, wide, until the name has been whole in the frame MoreWorldNameSeconds.
             var start = _frame;
             var landed = -1;
-            Time.timeScale = MoreWorldsPace;
             Action<int> watch = i =>
             {
                 // Once the world lives the clock goes back to the film's pace, for the name and the villagers.
                 if (landed < 0 && app.Flow.State == ExperienceState.Living) { landed = _frame; Time.timeScale = 1f; }
                 if (!w.StillTaken && w.NameShown >= Mathf.RoundToInt(MoreWorldStillAfter * Fps)) { w.StillTaken = true; Still(w.Still); }
             };
-            yield return Shot(MoreWorldRiseSeconds + MoreWorldNameSeconds, camera, mark: w.Mark, fit: true, afterFrame: watch);
+            var wideFrames = Mathf.RoundToInt(MoreWorldWideSeconds * Fps);
+            var wideMost = wideFrames + Mathf.RoundToInt(MoreWorldMoreSeconds * Fps);
             var nameFrames = Mathf.RoundToInt(MoreWorldNameSeconds * Fps);
-            var held = 0;
-            while (w.NameShown < nameFrames && held < Mathf.RoundToInt(MoreWorldMoreSeconds * Fps))
+            var widePlan = new ShotPath().Then(MoreWorldWideSeconds, camera, true).Then(MoreWorldMoreSeconds, _ => camera(1f), true);
+            var wide = 0;
+            while (wide < wideMost && w.NameShown < nameFrames)
             {
-                yield return Shot(1f / Fps, _ => camera(1f), fit: true, continues: true, afterFrame: watch);
-                held++;
+                var at = Mathf.Clamp01(wide / (float)Mathf.Max(1, wideFrames - 1));
+                yield return Shot(1f / Fps, _ => camera(at), fit: true, plan: wide == 0 ? widePlan : null, continues: wide > 0, afterFrame: watch);
+                wide++;
             }
             Time.timeScale = 1f;
             if (!w.StillTaken) { w.StillTaken = true; Still(w.Still); }
-            var rose = landed >= 0 ? $"rose and was named {(landed - start) / (float)Fps:F1} s in" : "never finished rising";
-            Debug.Log($"[DemoCapture] {w.Mark}: {w.Title} (\"{w.Seed}\"), the page turned by {turnedBy}; it {rose}, its name whole " +
-                      $"{w.NameShown / (float)Fps:F1} s{(held > 0 ? $" (held {held / (float)Fps:F1} s more for it)" : "")}.");
+            var rose = landed >= 0 ? $"stood and was named {(landed - start) / (float)Fps:F1} s into the wide shot" : "never finished rising";
+            Debug.Log($"[DemoCapture] {w.Mark}: {w.Title} (\"{w.Seed}\"){(nocturnal ? ", a night town, lit at night" : "")}: the page turned by " +
+                      $"{turnedBy}, on camera; the rise cut into {cutAt:P0} through ({skipped} frames unfilmed); it {rose}, its name whole " +
+                      $"{w.NameShown / (float)Fps:F1} s; the wide shot ran {wide / (float)Fps:F1} s.");
+
+            yield return FilmLandmark(w);
+        }
+
+        /// <summary>
+        /// The push in on a more world's landmark (LandmarkOf) for MoreWorldLandmarkSeconds, cut in from the reader's side
+        /// nearest the wide shot's own, at the first turn from which the landmark is in plain sight. No line is up in it:
+        /// a villager who speaks is hushed before the frame is filmed, through the film's fade too, so no world ends on a
+        /// slip. Where the camera ends is the world's Closing, for the fade.
+        /// </summary>
+        private IEnumerator FilmLandmark(MoreWorld w)
+        {
+            if (!LandmarkOf(w.Spec, out var centre, out var radius, out var height, out var what))
+            {
+                Debug.LogWarning($"[DemoCapture] {w.Mark}: no island to push in on.");
+                yield break;
+            }
+            var up = _anchor.up;
+            // A little under its middle, so its foot and the ground round it read too.
+            var aim = centre - up * (height * 0.15f);
+            var flat = Vector3.ProjectOnPlane(_cam.transform.position - centre, up);
+            var baseYaw = flat.sqrMagnitude > 1e-6f ? Vector3.SignedAngle(-_anchor.forward, flat, up) : 0f;
+            Physics.SyncTransforms();
+            var yaw = baseYaw;
+            var distance = LandmarkFarthest;
+            var clear = false;
+            foreach (var turn in new[] { 0f, 15f, -15f, 30f, -30f, 45f, -45f })
+            {
+                var y = baseYaw + turn;
+                var d = LandmarkDistance(aim, centre, radius, height, y);
+                if (turn == 0f) distance = d;
+                if (!LandmarkSeen(LandmarkPlace(aim, y, d), centre, radius, height) ||
+                    !LandmarkSeen(LandmarkPlace(aim, y, d * LandmarkFrom), centre, radius, height)) continue;
+                yaw = y;
+                distance = d;
+                clear = true;
+                break;
+            }
+            DropSightColliders();
+            var from = distance * LandmarkFrom;
+            Action<float> move = t =>
+            {
+                var d = Mathf.Lerp(from, distance, Ease(t));
+                OrbitAt(aim, yaw, d, d * LandmarkRise);
+            };
+            HushAllSlips();
+            _eachFrame = HushAllSlips;
+            yield return Shot(MoreWorldLandmarkSeconds, move);
+            w.Closing = _ => move(1f);
+            w.ClosingFit = false;
+            Debug.Log($"[DemoCapture] {w.Mark}: pushed in on {what} from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; straight on")}), " +
+                      $"from {from:F2} m to {distance:F2} m.");
+        }
+
+        /// <summary>
+        /// What a more world's push in is on, in world space: its drawn landmark (the crystals, a peak, a volcano:
+        /// IslandBuilder.LandmarkBox), else its tallest kind of building (LandmarkKinds: the dune town's Star Stone), else the
+        /// island's middle. <paramref name="radius"/> is its half width and <paramref name="height"/> its height, metres.
+        /// </summary>
+        private bool LandmarkOf(Worldsmith.Core.WorldSpec spec, out Vector3 centre, out float radius, out float height, out string what)
+        {
+            centre = default;
+            radius = height = 0f;
+            what = null;
+            var island = _app.director != null ? _app.director.island : null;
+            if (island == null) return false;
+            var t = island.transform;
+            var scale = Mathf.Max(1e-4f, t.lossyScale.y);
+            if (island.LandmarkBox(out var box))
+            {
+                centre = t.TransformPoint(box.center);
+                radius = box.extents.x * t.lossyScale.x;
+                height = box.size.y * scale;
+                what = "its landmark";
+                return true;
+            }
+            if (spec != null && spec.structures != null)
+                foreach (var kind in LandmarkKinds)
+                    foreach (var s in spec.structures)
+                    {
+                        if (s == null || !string.Equals(s.kind, kind, StringComparison.OrdinalIgnoreCase)) continue;
+                        var piece = island.FindStructure(s.id);
+                        if (piece == null) continue;
+                        var found = false;
+                        var b = default(Bounds);
+                        foreach (var r in piece.GetComponentsInChildren<Renderer>())
+                        {
+                            if (r == null || !r.enabled || r.bounds.size.sqrMagnitude < 1e-10f) continue;
+                            if (!found) { b = r.bounds; found = true; }
+                            else b.Encapsulate(r.bounds);
+                        }
+                        if (!found)
+                        {
+                            var cell = island.CellSize * scale;
+                            b = new Bounds(piece.position + _anchor.up * cell, new Vector3(cell, 2f * cell, cell));
+                        }
+                        centre = b.center;
+                        radius = Mathf.Max(b.extents.x, b.extents.z);
+                        height = b.size.y;
+                        what = string.IsNullOrEmpty(s.name) ? s.kind : s.name;
+                        return true;
+                    }
+            centre = t.TransformPoint(new Vector3(0f, island.TopY, 0f));
+            radius = island.islandSize * 0.25f * t.lossyScale.x;
+            height = radius;
+            what = "the island's middle";
+            return true;
+        }
+
+        private Vector3 LandmarkPlace(Vector3 aim, float yaw, float distance) =>
+            aim + Quaternion.AngleAxis(yaw, _anchor.up) * -_anchor.forward * distance + _anchor.up * (distance * LandmarkRise);
+
+        /// <summary>
+        /// How far out the push in ends at this yaw: as near as LandmarkNearest, drawn back as far as the landmark, top to
+        /// foot, and the ground round it need to sit inside the frame with a tenth to spare; at most LandmarkFarthest.
+        /// Moves the camera (the shot places it again).
+        /// </summary>
+        private float LandmarkDistance(Vector3 aim, Vector3 centre, float radius, float height, float yaw)
+        {
+            OrbitAt(aim, yaw, LandmarkNearest, LandmarkNearest * LandmarkRise);
+            var up = _anchor.up;
+            var reach = Mathf.Max(radius * LandmarkContext, LandmarkContextLeast);
+            var foot = centre - up * (height * 0.5f);
+            _pullPoints.Clear();
+            _pullPoints.Add(centre + up * (height * 0.5f));
+            foreach (var side in new[] { _anchor.right, -_anchor.right, _anchor.forward, -_anchor.forward })
+            {
+                _pullPoints.Add(foot + side * reach);
+                _pullPoints.Add(centre + up * (height * 0.5f) + side * radius);
+            }
+            var pull = PullNeeded(_pullPoints, 0.1f);
+            var along = Mathf.Sqrt(1f + LandmarkRise * LandmarkRise);
+            return Mathf.Clamp(LandmarkNearest + pull / along, LandmarkNearest, LandmarkFarthest);
+        }
+
+        /// <summary>
+        /// Whether the landmark is in plain sight from a place: nothing of the island (its real geometry, as Clear sees it)
+        /// stands between there and its middle or its upper part, short of the landmark itself (and its own sight colliders).
+        /// </summary>
+        private bool LandmarkSeen(Vector3 from, Vector3 centre, float radius, float height)
+        {
+            EnsureSightColliders();
+            foreach (var to in new[] { centre, centre + _anchor.up * (height * 0.35f) })
+            {
+                var d = to - from;
+                var reach = d.magnitude - Mathf.Max(radius, 0.01f) * 1.2f;
+                if (reach <= 0f) continue;
+                if (Physics.Raycast(from, d.normalized, reach, ~(1 << IslandBuilder.LandmarkLayer), QueryTriggerInteraction.Ignore)) return false;
+            }
+            return true;
+        }
+
+        /// <summary>Takes down every villager's line now up (the page is about to clear, or a shot that must end on none).</summary>
+        private void HushAllSlips()
+        {
+            var live = VillagerView.Live;
+            for (var i = live.Count - 1; i >= 0; i--)
+                if (live[i] != null && live[i].Speaking) WorldsmithApp.HushVillager(live[i]);
+        }
+
+        /// <summary>
+        /// Each frame of a page turn (before it is checked or written): the old world's lines come down, and should the hand
+        /// on the ribbon lie over any of the book's words but its own tag's, it lets go at once rather than be filmed there.
+        /// </summary>
+        private void KeepTurnHandOffWords()
+        {
+            HushAllSlips();
+            if (!_ghostOn) return;
+            foreach (var t in BookTexts())
+            {
+                if (_ghostOver != null && t.transform.IsChildOf(_ghostOver)) continue;
+                if (!LabelUp(t, out var rect) || !UnderGhostHand(rect)) continue;
+                Debug.LogWarning($"[DemoCapture] {_shotName}: the hand on the New page ribbon would lie over \"{Snippet(t)}\" at frame {_frame}; it lets go early.");
+                HideGhost();
+                return;
+            }
         }
 
         // ---- the villagers' brain: offline, or the live relay with RELAY_URL ---------------------------------------
