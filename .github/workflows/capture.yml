@@ -9,10 +9,15 @@
 # Passthrough can't be filmed this way: the island sits on a plain dark table, and the footage is
 # labelled an in-engine render wherever it is used.
 #
-# Uses the same three Unity licence secrets as apk.yml. Run it from the Actions tab.
+# Uses the same three Unity licence secrets as apk.yml. Runs on every pull request that touches the Unity project
+# or this workflow, so the sound and text gates guard a change before it merges, and from the Actions tab.
 name: Film in-engine footage
 
 on:
+  pull_request:
+    paths:
+      - "unity/**"
+      - ".github/workflows/capture.yml"
   workflow_dispatch:
 
 concurrency:
