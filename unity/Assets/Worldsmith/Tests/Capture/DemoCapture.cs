@@ -1383,7 +1383,9 @@ namespace Worldsmith.Tests
             }
             // Whole means seen, too: not standing behind a roof or the volcano as the camera sees it.
             var caption = CaptionOf(v);
-            return caption == null || HiddenShare(caption, v) <= HiddenShareMost;
+            if (caption == null) return true;
+            var share = HiddenShare(caption, v, out var middle);
+            return !TooHidden(share, middle);
         }
 
         /// <summary>A villager's words (their "Caption" text), or null.</summary>
@@ -3095,9 +3097,10 @@ namespace Worldsmith.Tests
                 // three of the five spoken lines sliced by the island's own houses and peak, and passed them).
                 if (kind != "text")
                 {
-                    var hidden = HiddenShare(t, kind == "slip" ? t.GetComponentInParent<VillagerView>() : null);
-                    if (hidden > HiddenShareMost)
-                        TextProblem(t, kind, $"is hidden behind the world ({hidden:P0} of it)", serious: Opening || !_leaving.Contains(t));
+                    var hidden = HiddenShare(t, kind == "slip" ? t.GetComponentInParent<VillagerView>() : null, out var middle);
+                    if (TooHidden(hidden, middle))
+                        TextProblem(t, kind, $"is hidden behind the world ({hidden:P0} of it{(middle > 0 ? ", on its middle line" : "")})",
+                                    serious: Opening || !_leaving.Contains(t));
                 }
             }
             for (var a = 0; a < _shown.Count; a++)
@@ -3150,18 +3153,27 @@ namespace Worldsmith.Tests
         }
 
         // ---- hidden behind the world --------------------------------------------------------------------------
-        // A slip or card is sampled at nine points over its words (a 3 by 3 grid a little in from their edges), and a line
+        // A slip or card is sampled at fifteen points over its words (a 5 by 3 grid a little in from their edges), and a line
         // is drawn from the film camera to each. Every solid paper piece of the island, the expansion and the villagers is
         // tested against those lines by its own triangles (after a quick box test), not by its colliders: round 12's
         // volcano had none, so a test by physics would have passed a slip behind it. What is left out: the words' own
         // slip and card, every other text and card (the overlap check's), the rainbow, see-through pieces, the slip's
         // thread, the ghost hand, and the speaker when they stand behind their own slip.
 
-        /// <summary>The most of a slip's or card's words (sample points on screen) that may be hidden: one point in nine.</summary>
+        /// <summary>
+        /// The most of a slip's or card's words (sample points on screen) that may be hidden: two points in fifteen, and
+        /// those only on the top or bottom row; none on the middle row (HiddenMiddleMost), where the words' own line runs.
+        /// Round 9's 3 by 3 grid with one point in nine allowed let a volcano's smoke puff sit on "again" in a slip.
+        /// </summary>
         private const float HiddenShareMost = 0.15f;
+        private const int HiddenMiddleMost = 0;
         private const int OccludersEvery = 15;    // frames between looking up the world's pieces again
-        private static readonly float[] HiddenU = { 0.12f, 0.5f, 0.88f };
+        private static readonly float[] HiddenU = { 0.08f, 0.29f, 0.5f, 0.71f, 0.92f };
         private static readonly float[] HiddenV = { 0.15f, 0.5f, 0.85f };
+        private const int HiddenMiddleRow = 1;    // HiddenV's middle row
+
+        /// <summary>Whether words with this share of their sample points hidden, and this many on the middle row, count as hidden.</summary>
+        private static bool TooHidden(float share, int middleHidden) => middleHidden > HiddenMiddleMost || share > HiddenShareMost;
         private readonly List<MeshRenderer> _occluders = new List<MeshRenderer>();
         private readonly List<MeshRenderer> _occluderFound = new List<MeshRenderer>();
         private readonly HashSet<MeshRenderer> _occluderSeen = new HashSet<MeshRenderer>();
@@ -3174,8 +3186,9 @@ namespace Worldsmith.Tests
         /// in front of, as the film camera sees it (0 when fewer than three points are on screen to judge by).
         /// <paramref name="speaker"/> is the villager the words are theirs, or null for a card.
         /// </summary>
-        private float HiddenShare(TMP_Text text, VillagerView speaker)
+        private float HiddenShare(TMP_Text text, VillagerView speaker, out int middleHidden)
         {
+            middleHidden = 0;
             if (text == null || _cam == null) return 0f;
             var b = text.textBounds;
             if (!(b.size.x > 0f) || !(b.size.y > 0f)) return 0f;
@@ -3187,7 +3200,7 @@ namespace Worldsmith.Tests
             var centre = tt.TransformPoint(b.center);
             var skipSpeaker = speaker != null &&
                               (speaker.HeadTop - eye).sqrMagnitude > (centre - eye).sqrMagnitude;
-            int onScreen = 0, hidden = 0;
+            int onScreen = 0, hidden = 0, middle = 0;
             for (var iu = 0; iu < HiddenU.Length; iu++)
             for (var iv = 0; iv < HiddenV.Length; iv++)
             {
@@ -3196,10 +3209,13 @@ namespace Worldsmith.Tests
                 var vp = _cam.WorldToViewportPoint(point);
                 if (vp.z <= _cam.nearClipPlane || vp.x < 0f || vp.x > 1f || vp.y < 0f || vp.y > 1f) continue;
                 onScreen++;
-                if (Blocked(eye, point, skipSpeaker ? speaker : null)) hidden++;
+                if (!Blocked(eye, point, skipSpeaker ? speaker : null)) continue;
+                hidden++;
+                if (iv == HiddenMiddleRow) middle++;
             }
             if (onScreen < 3) return 0f;
             if (hidden > 0) _hiddenSeen++;
+            middleHidden = middle;
             return hidden / (float)onScreen;
         }
 
