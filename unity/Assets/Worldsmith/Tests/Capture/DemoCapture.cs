@@ -353,25 +353,44 @@ namespace Worldsmith.Tests
 
             //    The sun, and the rainbow inking in: lower than the old sun shot, so the arc stands against the room
             //    instead of lying flat on the page. Held until the arc is whole and a villager who wasn't already
-            //    talking speaks up (the rainbow's line), at most three seconds.
+            //    talking speaks up (the rainbow's line), at most three and a half seconds.
+            //    The rainbow's tenet raises a shrine on the island as the sun comes out: the shot leans its aim a little
+            //    toward it and holds until the shrine has been seen whole, in frame and clear of every speech slip, for
+            //    ShrineHoldSeconds (round 10's sun shot gave it a few pixels by the speaker).
             var islandTop = island.transform.position + island.transform.up * island.TopY;
+            var shrine = NewestShrine(island.transform);
             var sunAim = islandTop + _anchor.up * 0.05f;
+            if (shrine != null)
+            {
+                var foot = shrine.position;
+                sunAim = Vector3.Lerp(sunAim, foot + _anchor.up * 0.05f, ShrineAimPull);
+            }
             VillagerView speaker = null;
             var sunFrames = 0;
+            var shrineFrames = 0;
+            var shrineHold = Mathf.RoundToInt(ShrineHoldSeconds * Fps);
             var sunMin = Mathf.RoundToInt(1.9f * Fps);
-            var sunMax = 3 * Fps;
-            while (sunFrames < sunMax && (sunFrames < sunMin || speaker == null))
+            var sunMax = Mathf.RoundToInt(3.5f * Fps);
+            while (sunFrames < sunMax && (sunFrames < sunMin || speaker == null || (shrine != null && shrineFrames < shrineHold)))
             {
                 var k = sunFrames / (float)sunMax;
                 yield return Shot(1f / Fps, _ => OrbitAt(sunAim, 34f - 10f * k, 0.56f - 0.04f * k, 0.17f), mark: sunFrames == 0 ? "sun" : null,
                                   plan: sunFrames == 0 ? new ShotPath().Then(sunMax / (float)Fps, u => OrbitAt(sunAim, 34f - 10f * u, 0.56f - 0.04f * u, 0.17f)) : null,
                                   continues: sunFrames > 0);
                 if (sunFrames == Mathf.RoundToInt(1.6f * Fps)) Still("09b-rainbow");
+                if (shrine != null && ShrineClear(shrine)) shrineFrames++;
                 sunFrames++;
                 if (speaker == null)
                     foreach (var v in director.Villagers)
                         if (v != null && v.Speaking && !talking.Contains(v)) { speaker = v; break; }
             }
+            if (shrine != null)
+            {
+                var held = $"[DemoCapture] Shrine: \"{shrine.name}\" in frame and clear of the speech slips for {shrineFrames / (float)Fps:F1} s of the sun shot";
+                if (shrineFrames >= shrineHold) Debug.Log(held + ".");
+                else Debug.LogWarning(held + $", under the {ShrineHoldSeconds:F1} s it should have.");
+            }
+            else Debug.Log("[DemoCapture] Shrine: none rose with the sun.");
             var arc = app.weather != null ? app.weather.Rainbow : null;
             Debug.Log($"[DemoCapture] {(arc != null ? $"A rainbow stands over the island (radius {arc.OuterRadius:F3} m)" : "No rainbow after the sun")}; " +
                       $"{(speaker != null ? speaker.name + " speaks up" : "nobody spoke up")} after {sunFrames / (float)Fps:F1} s.");
@@ -1041,8 +1060,7 @@ namespace Worldsmith.Tests
         /// </summary>
         private void PlanLabels(ShotPath plan)
         {
-            foreach (var r in _hiddenText) if (r != null) r.enabled = true;
-            _hiddenText.Clear();
+            BringBackLabels();
             _plan = plan;
             _planAt = 0;
             var down = new List<TMP_Text>();
@@ -1062,6 +1080,16 @@ namespace Worldsmith.Tests
             // What is up as the shot starts, so a label that appears later is told from one that was up all along.
             _labelsUp.Clear();
             foreach (var t in BookTexts()) if (LabelUp(t, out _)) _labelsUp[t] = t.text;
+        }
+
+        /// <summary>
+        /// Shows again every label the last shot's plan kept down (TakeDown), so the next shot's plan, or anything that must
+        /// know what the next shot will show (StretchSpot), starts from the book as the app has it. Films nothing.
+        /// </summary>
+        private void BringBackLabels()
+        {
+            foreach (var r in _hiddenText) if (r != null) r.enabled = true;
+            _hiddenText.Clear();
         }
 
         /// <summary>
@@ -1203,6 +1231,58 @@ namespace Worldsmith.Tests
             return target.id == BookView.NewPageId || target.id == BookView.ChronicleId || target.id == BookView.ComfortId ? target.transform : null;
         }
 
+        // ---- the shrine: seen as it rises -------------------------------------------------------------------
+
+        /// <summary>How long the sun shot holds the newly risen shrine in frame and clear of speech slips, at least.</summary>
+        private const float ShrineHoldSeconds = 1f;
+        /// <summary>How far the sun shot's aim leans from the island's middle toward the shrine (the rainbow stays in).</summary>
+        private const float ShrineAimPull = 0.35f;
+
+        /// <summary>The shrine the sun's tenet raised ("Shrine (Sun)"), else the newest shrine on the island, or null.</summary>
+        private static Transform NewestShrine(Transform island)
+        {
+            Transform newest = null;
+            foreach (var t in island.GetComponentsInChildren<Transform>())
+            {
+                if (t == null || !t.name.StartsWith("Shrine (", StringComparison.Ordinal)) continue;
+                if (t.name == "Shrine (Sun)") return t;
+                newest = t; // children come in the order they were added: the last is the newest
+            }
+            return newest;
+        }
+
+        private readonly List<Vector3> _shrineCorners = new List<Vector3>();
+
+        /// <summary>
+        /// Whether the shrine is on screen this frame: all of it inside the frame (TextSafe in from the edges), standing
+        /// (past half its height as it pops up), and no speech slip (its words, with the paper round them) lying over more
+        /// than a sliver of it.
+        /// </summary>
+        private bool ShrineClear(Transform shrine)
+        {
+            if (shrine == null || !shrine.gameObject.activeInHierarchy || shrine.localScale.y < 0.5f) return false;
+            _shrineCorners.Clear();
+            foreach (var r in shrine.GetComponentsInChildren<Renderer>())
+                if (r != null && r.enabled && r.bounds.size.sqrMagnitude > 1e-10f) AddCorners(r.bounds, _shrineCorners);
+            if (!ViewRect(_shrineCorners, out var at) || !Inside(at, TextSafe)) return false;
+            var area = at.width * at.height;
+            if (area <= 0f) return false;
+            var villagers = _app.director != null ? _app.director.Villagers : null;
+            if (villagers == null) return true;
+            foreach (var v in villagers)
+            {
+                if (v == null || !v.Speaking) continue;
+                foreach (var t in v.GetComponentsInChildren<TMP_Text>())
+                {
+                    if (t == null || t.name != "Caption" || !Showing(t)) continue;
+                    var tr = t.GetComponent<Renderer>();
+                    if (tr == null || !tr.enabled || !ScreenRect(t, out var words)) continue;
+                    if (OverlapArea(Grow(words, 0.015f), at) > 0.1f * area) return false;
+                }
+            }
+            return true;
+        }
+
         // ---- the stretch: where the ghost hands pull apart ------------------------------------------------------
 
         // The stretch's own framing: aimed at the open paper between the seed sentence and the island, from the night shot's
@@ -1211,7 +1291,7 @@ namespace Worldsmith.Tests
         private const float StretchYaw = 24f, StretchDistance = 0.6f, StretchHeight = 0.38f;
         // How much further back (a share of the shot's distance and height) the stretch may stand to find a spot clear of
         // every word, tried in turn; the first that has one is taken.
-        private static readonly float[] StretchWiders = { 0f, 0.12f, 0.24f };
+        private static readonly float[] StretchWiders = { 0f, 0.12f, 0.24f, 0.36f };
         // Heights above the paper the stretch may be held at (the hands' pinch is GhostHand.StretchLift above it): low, so
         // the hands are seen against the page under them.
         private static readonly float[] StretchHeights = { 0f, 0.015f, 0.03f };
@@ -1250,13 +1330,21 @@ namespace Worldsmith.Tests
             var others = new List<(Rect rect, float weight)>();
             var corners = new List<Vector3>();
             var offPaper = 0;
+            // Round 10 put the hands on the seed sentence (cost 0.0161, "no words covered"): the sun and rainbow shots' plans
+            // had kept the page text down, and it was still down here, so the hands were placed as if the page had no words,
+            // and then the stretch shot's own plan showed it again under them. The words the stretch must keep clear of are
+            // the ones its own shot will show: every label the last plan kept down comes back first (the stretch shot plans
+            // its labels afresh straight after this anyway, and no frame is filmed in between).
+            BringBackLabels();
+            var bookTexts = new HashSet<TMP_Text>(BookTexts());
             foreach (var w in StretchWiders)
             {
                 frame(w);
                 Follow();
                 var cam = _cam.transform.position;
 
-                // What the hands must not cover, as rectangles on screen.
+                // What the hands must not cover, as rectangles on screen: every text on show, except a book label this
+                // framing cuts or crowds at the edge (the shot's plan will keep that one off for the whole shot).
                 words.Clear();
                 others.Clear();
                 foreach (var t in UnityEngine.Object.FindObjectsByType<TMP_Text>())
@@ -1264,6 +1352,8 @@ namespace Worldsmith.Tests
                     if (!Showing(t)) continue;
                     var r = t.GetComponent<Renderer>();
                     if (r == null || !r.enabled || !ScreenRect(t, out var rect)) continue;
+                    if (rect.xMax < 0f || rect.xMin > 1f || rect.yMax < 0f || rect.yMin > 1f) continue; // out of the frame
+                    if (bookTexts.Contains(t) && !Inside(rect, PlanSafe)) continue;
                     words.Add(Grow(rect, 0.02f));
                 }
                 if (island != null)
@@ -1319,7 +1409,7 @@ namespace Worldsmith.Tests
             // The shot is framed afresh by its own first frame; leave the camera where the chosen framing put it meanwhile.
             frame(wider);
             Debug.Log($"[DemoCapture] Stretch hands at {(_anchor.InverseTransformPoint(best)).ToString("F2")} in the atlas's frame, " +
-                      $"the shot {wider * 100f:F0}% wider ({tried} spots over the paper and clear of the edge tried, {offPaper} off the paper, cost {bestCost:F4}, " +
+                      $"the shot {wider * 100f:F0}% wider, clear of {words.Count} texts ({tried} spots over the paper and clear of the edge tried, {offPaper} off the paper, cost {bestCost:F4}, " +
                       $"{(bestWords > 0f ? $"covering {bestWords:F4} of the frame's words" : "no words covered")}).");
             return best;
         }

@@ -71,6 +71,65 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void NoSoundHasANeedleClick()
+        {
+            // A lone sample far from the line between its neighbours is a click: round 9's fold was made of them, and
+            // 256 kbps AAC rang one past full scale (round 10's film, +0.3 dBTP).
+            foreach (var sound in All)
+            {
+                var s = PaperSynth.Make(sound);
+                var peak = s.Max(Math.Abs);
+                var worst = 0f;
+                for (var i = 1; i + 1 < s.Length; i++) worst = Math.Max(worst, Math.Abs(s[i] - 0.5f * (s[i - 1] + s[i + 1])));
+                Assert.Less(worst, 0.7f * peak, sound.ToString());
+                // And nothing much between the samples either: the true peak stays close to the sample peak.
+                Assert.LessOrEqual(FilmMaster.TruePeak(s, 1), 1.1f * peak, sound.ToString());
+            }
+        }
+
+        [Test]
+        public void RainPattersWithoutSharpEdges()
+        {
+            var s = PaperSynth.Make(PaperSound.Rain);
+            Assert.IsTrue(s.All(x => !float.IsNaN(x) && !float.IsInfinity(x) && Math.Abs(x) <= PaperSynth.Peak + 1e-6f));
+            var peak = s.Max(Math.Abs);
+            var steps = Enumerable.Range(1, s.Length - 1).Select(i => Math.Abs(s[i] - s[i - 1])).OrderBy(x => x).ToArray();
+            // Round 9's rain: 0.43 of its peak in one step at worst, 0.31 at the 99.99th percentile (the tanh squared its
+            // biggest drops off).
+            Assert.Less(steps[steps.Length - 1], 0.42f * peak, "the sharpest step");
+            Assert.Less(steps[(int)(steps.Length * 0.9999)], 0.28f * peak, "the sharp steps are rare");
+            Assert.LessOrEqual(FilmMaster.TruePeak(s, 1), 1.02f * peak, "no peaks hidden between the samples");
+        }
+
+        [Test]
+        public void ADropSwellsInAndDiesAway()
+        {
+            var rate = PaperSynth.SampleRate;
+            foreach (var pat in new[] { false, true })
+            {
+                var d = PaperSynth.Drop(1f, 0.004f, 3000f, pat, 3);
+                Assert.IsTrue(d.All(x => !float.IsNaN(x) && !float.IsInfinity(x)));
+                var peak = d.Max(Math.Abs);
+                Assert.Greater(peak, 0.05f, "a drop is heard");
+                Assert.Less(Math.Abs(d[0]), 1e-6f, "starts from silence");
+                // Swells in over DropAttack: the first fifth of the attack is a small part of the drop.
+                var early = (int)(0.2f * PaperSynth.DropAttack * rate);
+                Assert.Less(d.Take(Math.Max(1, early)).Max(Math.Abs), 0.15f * peak, "no edge at the start");
+                Assert.GreaterOrEqual(PaperSynth.DropAttack, 0.001f, "at least a millisecond to swell in");
+                // No step sharper than a 4 kHz tone of the drop's own size could make.
+                var step = Enumerable.Range(1, d.Length - 1).Max(i => Math.Abs(d[i] - d[i - 1]));
+                Assert.Less(step, (float)(2 * Math.PI * 4000 / rate) * peak, "no click inside the drop");
+                Assert.Less(d.Skip(d.Length - d.Length / 20).Max(Math.Abs), 0.03f * peak, "dies away, not cut off");
+            }
+            // Bad sizes are clamped, never NaN; the same seed makes the same drop.
+            CollectionAssert.AreEqual(PaperSynth.Drop(1f, 0.003f, 2000f, true, 5), PaperSynth.Drop(7f, 0.003f, 2000f, true, 5));
+            var odd = PaperSynth.Drop(float.NaN, -1f, float.PositiveInfinity, true);
+            Assert.Greater(odd.Length, 0);
+            Assert.IsTrue(odd.All(x => !float.IsNaN(x) && !float.IsInfinity(x)));
+            Assert.IsTrue(PaperSynth.Drop(0.5f, 0.003f, float.NaN, false).All(x => !float.IsNaN(x)));
+        }
+
+        [Test]
         public void RainFadesOutQuicklyWhenTheRainIsCleared()
         {
             const float dt = 1f / 60f, full = 0.6f;

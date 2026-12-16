@@ -395,6 +395,39 @@ namespace Worldsmith.Core
         public static string RainbowCall(Temper temper, StructurePlan place, int pick, string lastSaid) =>
             Fresh(RainbowCall(temper, place, pick), RainbowCall(temper, place, pick + 1), lastSaid, null);
 
+        /// <summary>
+        /// True when a tenet was written for the rainbow the giant raised this turn or the one before (its sun made one
+        /// over the rain): the village is still looking at it, so it talks about the rainbow, not the writing.
+        /// </summary>
+        public static bool RainbowJustRaised(VillageSimulation sim, string tenet) =>
+            sim != null && sim.RainbowTurn >= 0 && sim.Turn - sim.RainbowTurn <= 1 && sim.Turn >= sim.RainbowTurn
+            && !string.IsNullOrEmpty(tenet) && tenet.IndexOf("rainbow", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        /// <summary>
+        /// What a villager says under the giant's rainbow when its tenet is written: the rainbow call when nobody has
+        /// called it out yet, else a second look at it in the speaker's own temper (never the call the village just
+        /// heard, never opening like it).
+        /// </summary>
+        private static string RainbowSay(Who w, StructurePlan place)
+        {
+            if (!SpokeOfRainbow(w.Sim.LastSaid) && !SpokeOfRainbow(w.State.Say))
+                return RainbowCall(w.Temper, place, w.Rng.Next(2), w.Sim.LastSaid);
+            return w.SayByTemper(RainbowAgain);
+        }
+
+        private static bool SpokeOfRainbow(string said) =>
+            !string.IsNullOrEmpty(said) && said.IndexOf("rainbow", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        /// <summary>A second look at the giant's rainbow, once it has been called out: two lines per temper, in Temper order.</summary>
+        public static readonly string[] RainbowAgain =
+        {
+            "It's still there. Mark this day.", "Rain and sun, and now this. Remember it.",
+            "Nobody forget this rainbow! Ever!", "The giant made that! For us!",
+            "Don't blink. It might go.", "It stayed. The rainbow stayed.",
+            "Fine. That is a good rainbow.", "Still showing off up there, giant?",
+            "Every colour there is. Every one.", "Make a wish before it fades!",
+        };
+
         /// <summary>What a villager calls out when the giant's hand brings rain: two lines per temper, in Temper order.</summary>
         public static readonly string[] RainCalls =
         {
@@ -628,6 +661,17 @@ namespace Worldsmith.Core
                     if (written >= 0)
                     {
                         var tenet = line.Substring(written + "It is written:".Length).Trim();
+                        // A tenet written for the rainbow the village is looking at right now: whoever speaks reacts to
+                        // the rainbow itself, in their own voice. Round 10's film had the villager under a fresh rainbow
+                        // say "So it is written.", the line for a tenet, which on screen answers nothing.
+                        if (RainbowJustRaised(sim, tenet))
+                        {
+                            var place = sim.RainbowPlace ?? world.FindStructure(VillagePlaces.Gathering(world));
+                            var who = place != null ? NearestIndex(sim, place.cell, pick) : pick;
+                            var w = At(who);
+                            intent = Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, RainbowShrineLines(w, place)), RainbowSay(w, place));
+                            return who;
+                        }
                         var temple = VillagePlaces.Find(world, "temple") ?? VillagePlaces.Find(world, "monument") ?? VillagePlaces.Gathering(world);
                         intent = Intent(v, V.Pray, temple, V.Calm, Choose(v, new List<KeyValuePair<string, string>>
                         {
