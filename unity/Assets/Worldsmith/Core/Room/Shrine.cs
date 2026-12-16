@@ -25,8 +25,35 @@ namespace Worldsmith.Core.Room
         /// </summary>
         public const float RadiusInCells = 0.8f;
 
-        /// <summary>Villagers keep this much further off (a share of a cell), so they never crowd round and hide it.</summary>
-        public const float ClearInCells = 0.3f;
+        /// <summary>
+        /// Villagers keep this much further off (a share of a cell), so they never crowd round and hide it: an open ring of
+        /// ground round the plinth that reads as the shrine's own.
+        /// </summary>
+        public const float ClearInCells = 0.6f;
+
+        /// <summary>Trees (and crystal shards) within this many cells of the shrine's middle are taken away when it rises.</summary>
+        public const float TreesClearInCells = 1.6f;
+
+        /// <summary>
+        /// ... and in front of it (toward the viewer, -z), out to this many cells and this many cells to either side, so
+        /// nothing stands between the viewer and the hand.
+        /// </summary>
+        public const float FrontClearInCells = 3.2f, FrontHalfWidthInCells = 1.1f;
+
+        /// <summary>
+        /// Whether a tree standing at (<paramref name="dx"/>, <paramref name="dz"/>) from a shrine's middle (island-local
+        /// metres, -z toward the viewer) is taken away when the shrine rises: inside the ring of
+        /// <see cref="TreesClearInCells"/>, or in the lane in front of it. <paramref name="reach"/> is how far the tree's
+        /// boughs spread. False for anything that isn't a number.
+        /// </summary>
+        public static bool Clears(float dx, float dz, float cell, float reach = 0f)
+        {
+            if (float.IsNaN(dx) || float.IsNaN(dz) || float.IsInfinity(dx) || float.IsInfinity(dz) || !(cell > 0f)) return false;
+            var r = float.IsNaN(reach) || float.IsInfinity(reach) ? 0f : Math.Max(0f, reach);
+            var ring = TreesClearInCells * cell + r;
+            if (dx * dx + dz * dz <= ring * ring) return true;
+            return dz < 0f && -dz <= FrontClearInCells * cell + r && Math.Abs(dx) <= FrontHalfWidthInCells * cell + r;
+        }
 
         /// <summary>Where nobody may stand round a shrine, as a share of an island cell.</summary>
         public static float KeepOffInCells => RadiusInCells + ClearInCells;

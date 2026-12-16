@@ -240,32 +240,43 @@ namespace Worldsmith.Core.Audio
             return s;
         }
 
-        // A small cheer from the two settlers: two voices, one a little higher and a beat behind, each a short "hey!"
-        // whose pitch lifts and falls, made of its harmonics (none above VoiceTop, so it never buzzes) weighted by two
-        // vowel formants gliding from "eh" to "ay", with a touch of breath. Each voice swells in over 30 ms and fades
-        // over its last 0.18 s.
+        // A small, soft cheer from the settlers, heard from across the table: three voices, each a little higher and a
+        // beat behind the one before, each a short breathy "hey!" whose pitch lifts and falls, made of its harmonics (none
+        // above CheerTop, so it never buzzes) weighted by two vowel formants gliding from "eh" to "ay", half of it breath
+        // (noise through the same two formants). Each voice swells in over 60 ms and fades over its last 0.2 s, and the
+        // whole is rolled off above 3.6 kHz: a cheer, not a shout.
         private static float[] Cheer(int n, int rate, Random rng)
         {
             var s = new float[n];
-            AddVoice(s, rate, rng, 0, 255f + 25f * (float)rng.NextDouble(), 0.62f, 1f);
-            AddVoice(s, rate, rng, (int)((0.09f + 0.05f * rng.NextDouble()) * rate), 330f + 30f * (float)rng.NextDouble(), 0.58f, 0.8f);
-            Soften(s, rate, 5000f);
-            Edges(s, rate, 0.004f, 0.06f);
+            AddVoice(s, rate, rng, 0, 240f + 25f * (float)rng.NextDouble(), 0.6f, 1f, CheerBreath, CheerTop, 0.06f, 0.2f);
+            AddVoice(s, rate, rng, (int)((0.08f + 0.05f * rng.NextDouble()) * rate), 310f + 30f * (float)rng.NextDouble(), 0.56f, 0.75f, CheerBreath, CheerTop, 0.06f, 0.2f);
+            AddVoice(s, rate, rng, (int)((0.19f + 0.06f * rng.NextDouble()) * rate), 275f + 30f * (float)rng.NextDouble(), 0.5f, 0.55f, CheerBreath, CheerTop, 0.06f, 0.2f);
+            Soften(s, rate, 3600f);
+            Edges(s, rate, 0.012f, 0.08f);
             return s;
         }
 
-        /// <summary>Harmonics of a cheering voice stop under this, Hz.</summary>
+        /// <summary>Harmonics of a voice stop under this, Hz.</summary>
         private const float VoiceTop = 4200f;
+        /// <summary>The cheer's voices stop lower, so it reads as soft and far.</summary>
+        public const float CheerTop = 3000f;
+        /// <summary>How much of a cheering voice is breath (0 none, 1 all).</summary>
+        public const float CheerBreath = 0.45f;
 
-        private static void AddVoice(float[] s, int rate, Random rng, int start, float pitch, float seconds, float level)
+        private static void AddVoice(float[] s, int rate, Random rng, int start, float pitch, float seconds, float level,
+                                     float breathShare = 0.12f, float top = VoiceTop, float attackSeconds = 0.03f, float releaseSeconds = 0.18f)
         {
             var length = Math.Min(s.Length - start, (int)(seconds * rate));
             if (length <= 0) return;
             double phase = 0;
             var breath = new BandPass(1800f, 0.7f, rate);
+            // Breath shaped like the vowel: noise through its two formants.
+            var airLow = new BandPass(600f, 1.6f, rate);
+            var airHigh = new BandPass(1900f, 2f, rate);
+            var b = Math.Max(0f, Math.Min(1f, breathShare));
             var vibrato = 5.5f + (float)rng.NextDouble();
-            var attack = 0.03f * rate;
-            var release = 0.18f * rate;
+            var attack = Math.Max(1f, attackSeconds * rate);
+            var release = Math.Max(1f, releaseSeconds * rate);
             for (var i = 0; i < length; i++)
             {
                 var u = (float)i / length;
@@ -276,13 +287,15 @@ namespace Worldsmith.Core.Audio
                 var f1 = 560f + 80f * u;
                 var f2 = 1750f + 450f * u;
                 var v = 0f;
-                for (var k = 1; k * f0 < VoiceTop; k++)
+                for (var k = 1; k * f0 < top; k++)
                 {
                     var fk = k * f0;
                     var weight = Formant(fk, f1, 130f) + 0.55f * Formant(fk, f2, 220f) + 0.03f;
                     v += weight / k * (float)Math.Sin(k * phase);
                 }
-                v += 0.12f * breath.Next(Noise(rng));
+                var noise = Noise(rng);
+                if (b <= 0.12f) v += 0.12f * breath.Next(noise);
+                else v = (1f - b) * v + b * 2.2f * (airLow.Next(noise) + 0.6f * airHigh.Next(noise));
                 var env = i < attack ? 0.5f - 0.5f * (float)Math.Cos(Math.PI * i / attack)
                         : i > length - release ? 0.5f + 0.5f * (float)Math.Cos(Math.PI * (i - (length - release)) / release) : 1f;
                 s[start + i] += v * env * level;
@@ -527,6 +540,59 @@ namespace Worldsmith.Core.Audio
     /// and ends at full level with no slope, so a new length or depth never makes a step. Always finite, between
     /// 1 - <see cref="DeepestDip"/> and 1. Each bed gets its own seed, so two beds never breathe together.
     /// </summary>
+    /// <summary>
+    /// How the island's beds share the air between day and night: the crickets come up with the night grade and the
+    /// shore (sea or wind) gives way to them by as much, so the two together keep the same power through dusk and dawn
+    /// and nothing steps when the light turns; the rain ducks the shore by its own level. Every bed follows its level over
+    /// CrossfadeSeconds, so a cut from night to a dawn crossfades the beds with the light. Engine-free; every value finite.
+    /// </summary>
+    public static class BedMix
+    {
+        /// <summary>The shore's level by day, and the crickets' at full night (shares of the app's volume).</summary>
+        public const float ShoreLevel = 0.09f, CricketLevel = 0.07f;
+        /// <summary>The night grade over which the crickets come in.</summary>
+        public const float CricketsFrom = 0.3f, CricketsFull = 0.8f;
+        /// <summary>How much of the shore's power a full shower takes (0.6 of its level, as before).</summary>
+        public const float RainDuck = 0.64f;
+        /// <summary>A bed moves from silence to its full level (or back) over this many seconds.</summary>
+        public const float CrossfadeSeconds = 0.6f;
+
+        /// <summary>How far into the night the crickets are, 0 to 1.</summary>
+        public static float NightShare(float night)
+        {
+            if (float.IsNaN(night) || float.IsInfinity(night)) return 0f;
+            return Math.Max(0f, Math.Min(1f, (night - CricketsFrom) / (CricketsFull - CricketsFrom)));
+        }
+
+        /// <summary>The crickets' level at a night grade: equal power, so their rise is heard evenly.</summary>
+        public static float Crickets(float night) => CricketLevel * (float)Math.Sqrt(NightShare(night));
+
+        /// <summary>
+        /// The shore's level at a night grade and with the rain at <paramref name="rain"/> of its full level (0 to 1):
+        /// it gives the crickets as much power as they take, so shore and crickets together keep the shore's own.
+        /// </summary>
+        public static float Shore(float night, float rain)
+        {
+            var give = NightShare(night) * (CricketLevel * CricketLevel) / (ShoreLevel * ShoreLevel);
+            var r = float.IsNaN(rain) || float.IsInfinity(rain) ? 0f : Math.Max(0f, Math.Min(1f, rain));
+            return ShoreLevel * (float)Math.Sqrt(Math.Max(0f, 1f - give) * Math.Max(0f, 1f - RainDuck * r));
+        }
+
+        /// <summary>
+        /// A bed's level one frame on: toward <paramref name="target"/> by at most <paramref name="full"/> over
+        /// CrossfadeSeconds. Never negative, never past the larger of the two, always a number.
+        /// </summary>
+        public static float Toward(float level, float target, float dt, float full)
+        {
+            if (float.IsNaN(level) || float.IsInfinity(level) || level < 0f) level = 0f;
+            if (float.IsNaN(target) || float.IsInfinity(target) || target < 0f) target = 0f;
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || !(dt > 0f)) return level;
+            if (float.IsNaN(full) || float.IsInfinity(full) || !(full > 0f)) full = Math.Max(level, target);
+            var step = full * dt / CrossfadeSeconds;
+            return target > level ? Math.Min(target, level + step) : Math.Max(target, level - step);
+        }
+    }
+
     public sealed class BedSwell
     {
         public const float Shortest = 6f, Longest = 11f;

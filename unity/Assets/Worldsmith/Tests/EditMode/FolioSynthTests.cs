@@ -96,6 +96,72 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void EachBedIsTwoSidesThatDontMoveTogether()
+        {
+            // Round 12's film: every bed was one mono loop, the same in both ears. Each is now made twice from other
+            // noise, one for each side, and the two are near unrelated.
+            foreach (var sound in All.Where(FolioSynth.IsBed))
+            {
+                Assert.AreEqual(2, FolioSynth.Takes(sound), sound.ToString());
+                var left = FolioSynth.Make(sound, 1);
+                var right = FolioSynth.Make(sound, 2);
+                Assert.IsNull(FolioSynth.Fault(right), sound.ToString());
+                Assert.AreEqual(left.Length, right.Length, "the two sides loop together");
+                CollectionAssert.AreEqual(left, FolioSynth.Make(sound), "the left is the bed as it always was");
+                double xy = 0, xx = 0, yy = 0;
+                for (var i = 0; i < left.Length; i++) { xy += left[i] * right[i]; xx += left[i] * left[i]; yy += right[i] * right[i]; }
+                Assert.Less(Math.Abs(xy / Math.Sqrt(xx * yy)), 0.3, sound.ToString());
+                var biggest = 0f;
+                for (var i = 1; i < right.Length; i++) biggest = Math.Max(biggest, Math.Abs(right[i] - right[i - 1]));
+                Assert.LessOrEqual(Math.Abs(right[0] - right[right.Length - 1]), biggest, $"{sound}: the right side loops without a seam too");
+            }
+        }
+
+        [Test]
+        public void TheTickIsRolledOffAboveSixKilohertz()
+        {
+            // Round 12's film: the card press snapped (its click was bare noise, bright to 20 kHz). Now hardly anything is
+            // left above 8 kHz, and no sample stands out from its neighbours like a click.
+            for (var seed = 1; seed <= FolioSynth.Takes(FolioSound.Tick); seed++)
+            {
+                var s = FolioSynth.Tick(seed);
+                Assert.Less(Above(s, 8000f), 0.005, $"take {seed}: share of its energy above 8 kHz");
+                // No needle: no sample far from the line between its neighbours (a 3 kHz tone is 0.08 of its peak off it).
+                var peak = s.Max(Math.Abs);
+                for (var i = 1; i + 1 < s.Length; i++)
+                    Assert.Less(Math.Abs(s[i] - 0.5f * (s[i - 1] + s[i + 1])), 0.15f * peak, $"take {seed} at {i}");
+            }
+            var white = new float[FolioSynth.SampleRate / 10];
+            var rng = new Random(5);
+            for (var i = 0; i < white.Length; i++) white[i] = (float)(rng.NextDouble() * 2 - 1);
+            Assert.Greater(Above(white, 8000f), 0.4, "the measure itself hears the top of white noise");
+            FolioSynth.LowPass(white, FolioSynth.SampleRate, FolioSynth.TickTop);
+            Assert.Less(Above(white, 8000f), 0.1);
+        }
+
+        /// <summary>The share of a sound's energy above <paramref name="hz"/>: what passes two cascaded two-pole high-passes there.</summary>
+        internal static double Above(float[] s, float hz, int rate = FolioSynth.SampleRate)
+        {
+            double w = 2 * Math.PI * hz / rate, alpha = Math.Sin(w) / (2 * 0.70710678), cos = Math.Cos(w), a0 = 1 + alpha;
+            double b0 = (1 + cos) / 2 / a0, b1 = -(1 + cos) / a0, b2 = b0, a1 = -2 * cos / a0, a2 = (1 - alpha) / a0;
+            var y = s.Select(v => (double)v).ToArray();
+            for (var stage = 0; stage < 2; stage++)
+            {
+                double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+                for (var i = 0; i < y.Length; i++)
+                {
+                    var x = y[i];
+                    var o = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+                    x2 = x1; x1 = x; y2 = y1; y1 = o;
+                    y[i] = o;
+                }
+            }
+            double all = 0, high = 0;
+            for (var i = 0; i < s.Length; i++) { all += (double)s[i] * s[i]; high += y[i] * y[i]; }
+            return all > 0 ? high / all : 0;
+        }
+
+        [Test]
         public void SameSeedSameSound()
         {
             CollectionAssert.AreEqual(FolioSynth.Make(FolioSound.Bird, 2), FolioSynth.Make(FolioSound.Bird, 2));

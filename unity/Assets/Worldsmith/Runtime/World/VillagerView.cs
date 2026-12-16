@@ -108,6 +108,10 @@ namespace Worldsmith.World
         private float _spotCheckAt;
         private float _slipRise = SlipLift;   // the slip's lower edge above the top of the head, metres (below it when low)
         private float _slipNearEdge = SlipAside; // the slip's near edge from the villager's middle, metres
+        // When the world hides every spot (SlipSide.PullToward), the slip is drawn in toward the eye by this share of its
+        // distance, scaled alike so it looks the same: what it is drawn to now (eased) and what it is heading for.
+        private float _pull = 1f, _pullTarget = 1f;
+        private bool _pullSnap = true;
         private bool _captionShown = true;
         private float _bob;
         private float _stand; // flat in the ink until the creation stands them up (SetStandUp)
@@ -326,6 +330,7 @@ namespace Worldsmith.World
             var above = new SlipSide.Spot(usual, SlipSide.Hang.Above);
             _slipRise = SlipLift + _slipClear;
             _slipNearEdge = SlipAside;
+            _pullTarget = 1f;
             if (cam == null) return above;
             var eye = cam.transform.position;
             var forward = cam.transform.forward;
@@ -335,8 +340,11 @@ namespace Worldsmith.World
             var near = Mathf.Max(0.05f, Vector3.Dot(head - eye, forward));
             // A metre up the villager's up is this much of a metre up the view (the camera looks down on the table).
             var upScale = Mathf.Max(0.3f, Vector3.Dot(transform.up, viewUp));
-            var lowAside = FootRadius + SlipLowAside;
-            var slip = new SlipSide.Slip(_slipSize.x / near, _slipSize.y * upScale / near, (SlipLift + _slipClear) * upScale / near,
+            // Hung low, the slip's near edge clears the speaker's whole figure as the eye sees it (a hat brim, a tool),
+            // not just its feet.
+            var lowAside = Mathf.Max(FootRadius, BodyAcross(right)) + SlipLowAside;
+            // The slip stands up the view (it turns to the camera's up), so its height in the view is its own.
+            var slip = new SlipSide.Slip(_slipSize.x / near, _slipSize.y / near, (SlipLift + _slipClear) * upScale / near,
                                          SlipAside / near, lowAside / near, SlipOverClimb * upScale / near);
 
             SlipSide.Arc? arc = null;
@@ -378,16 +386,109 @@ namespace Worldsmith.World
 
             var headX = Across(head, eye, forward, right);
             var headY = Rise(head, eye, forward, viewUp);
-            var spot = SlipSide.Place(usual, headX, headY, slip, arc, KeepClear, current);
+            // What the world hides of each spot's slip: sight lines from the eye to a grid over the slip.
+            MeasureHidden(headX, headY, slip, arc, near, eye, forward, right, viewUp);
+            var spot = SlipSide.Place(usual, headX, headY, slip, arc, KeepClear, current, _hiddenOf);
             var rect = SlipSide.Rect(spot, headX, headY, slip, arc);
             var rise = (rect.Y0 - headY) * near / upScale;
             if (!float.IsNaN(rise) && !float.IsInfinity(rise))
             {
-                _slipRise = Mathf.Clamp(rise, -_slipSize.y - 0.01f, SlipLift + SlipClimb + SlipOverClimb);
+                _slipRise = Mathf.Clamp(rise, -_slipSize.y / upScale - 0.01f, SlipLift + SlipClimb + SlipOverClimb);
                 _slipNearEdge = spot.Low ? lowAside : SlipAside;
             }
             else spot = current ?? above;
+            // Hidden wherever it hangs: drawn in along the eye's line until it stands in front of what hid it.
+            var at = SpotIndex(spot);
+            _pullTarget = Hidden[at] > SlipSide.PullFrom ? SlipSide.PullToward(1f, Nearest[at], SlipPullMargin / near) : 1f;
             return spot;
+        }
+
+        // A slip drawn toward the eye stands this far in front of what hid it, metres.
+        private const float SlipPullMargin = 0.012f;
+
+        // What the world hides of each of the six spots (0 to 1), and the nearest thing that hid it, as a share of the
+        // distance to the slip; filled by MeasureHidden, read by SlipSide.Place through _hiddenOf.
+        private static readonly float[] Hidden = new float[8];
+        private static readonly float[] Nearest = new float[8];
+        private static readonly System.Func<SlipSide.Spot, float> _hiddenOf = s => Hidden[SpotIndex(s)];
+        private static readonly RaycastHit[] SightHits = new RaycastHit[16];
+        private static readonly SlipSide.Hang[] AllHangs = { SlipSide.Hang.Above, SlipSide.Hang.Low, SlipSide.Hang.Over };
+
+        private static int SpotIndex(SlipSide.Spot s) => Mathf.Clamp(s.GetHashCode(), 0, Hidden.Length - 1);
+
+        /// <summary>
+        /// For each spot a slip may take, the share of a grid of sight lines from the eye to the slip's rectangle (at the
+        /// head's depth) that something stands across: a building, the landmark, anything with a collider, but never the
+        /// speaker itself, a villager (their hit boxes are larger than they are), the ground's hit box (it spans the
+        /// island's height), the book or a card. Also the nearest such thing, as a share of the way to the slip.
+        /// </summary>
+        private void MeasureHidden(float headX, float headY, SlipSide.Slip slip, SlipSide.Arc? arc, float near,
+                                   Vector3 eye, Vector3 forward, Vector3 right, Vector3 viewUp)
+        {
+            for (var i = 0; i < Hidden.Length; i++) { Hidden[i] = 0f; Nearest[i] = 1f; }
+            GestureInput.SyncPhysicsOnce();
+            foreach (var hang in AllHangs)
+                for (var sideIndex = 0; sideIndex < 2; sideIndex++)
+                {
+                    var spot = new SlipSide.Spot(sideIndex == 0 ? 1f : -1f, hang);
+                    if (hang == SlipSide.Hang.Over && !(arc.HasValue && arc.Value.Valid)) continue;
+                    var rect = SlipSide.Rect(spot, headX, headY, slip, arc);
+                    if (!rect.Valid) continue;
+                    var blocked = 0;
+                    var nearest = 1f;
+                    for (var gi = 0; gi < SlipSide.GridSteps; gi++)
+                        for (var gj = 0; gj < SlipSide.GridSteps; gj++)
+                        {
+                            SlipSide.GridPoint(rect, gi, gj, out var x, out var y);
+                            var p = eye + forward * near + right * (near * Mathf.Tan(x)) + viewUp * (near * Mathf.Tan(y));
+                            var hit = SightBlocked(eye, p);
+                            if (hit < 1f) { blocked++; nearest = Mathf.Min(nearest, hit); }
+                        }
+                    var at = SpotIndex(spot);
+                    Hidden[at] = SlipSide.Hidden(blocked, SlipSide.GridSteps * SlipSide.GridSteps);
+                    Nearest[at] = nearest;
+                }
+        }
+
+        /// <summary>The share of the way from the eye to <paramref name="to"/> at which the first thing that hides it stands, or 1 when nothing does.</summary>
+        private float SightBlocked(Vector3 eye, Vector3 to)
+        {
+            var d = to - eye;
+            var length = d.magnitude;
+            if (!(length > 0.01f)) return 1f;
+            var n = Physics.RaycastNonAlloc(eye, d / length, SightHits, length - 0.003f, ~0, QueryTriggerInteraction.Ignore);
+            var best = 1f;
+            for (var i = 0; i < n; i++)
+            {
+                var c = SightHits[i].collider;
+                if (c == null || c.transform.IsChildOf(transform)) continue;
+                if (c.GetComponentInParent<VillagerView>() != null) continue;
+                var t = c.GetComponentInParent<HandTargetable>();
+                if (t != null && t.kind != TargetKind.Structure) continue;
+                best = Mathf.Min(best, Mathf.Clamp01(SightHits[i].distance / length));
+            }
+            return best;
+        }
+
+        private static readonly System.Collections.Generic.List<Renderer> BodyRenderers = new System.Collections.Generic.List<Renderer>();
+
+        /// <summary>How far the dressed figure reaches across the view (along <paramref name="right"/>) from its middle, metres.</summary>
+        private float BodyAcross(Vector3 right)
+        {
+            if (_body == null) return 0f;
+            _body.GetComponentsInChildren(false, BodyRenderers);
+            var reach = 0f;
+            var me = transform.position;
+            for (var i = 0; i < BodyRenderers.Count; i++)
+            {
+                var r = BodyRenderers[i];
+                if (r == null || !r.enabled || r is ParticleSystemRenderer) continue;
+                var b = r.bounds;
+                var e = Mathf.Abs(b.extents.x * right.x) + Mathf.Abs(b.extents.y * right.y) + Mathf.Abs(b.extents.z * right.z);
+                reach = Mathf.Max(reach, Mathf.Abs(Vector3.Dot(b.center - me, right)) + e);
+            }
+            BodyRenderers.Clear();
+            return float.IsNaN(reach) || float.IsInfinity(reach) ? 0f : Mathf.Min(reach, _figure * 2f);
         }
 
         /// <summary>
@@ -412,6 +513,7 @@ namespace Worldsmith.World
                 if (v == null) continue;
                 v._spotCheckAt = 0f;
                 v._spotAfresh = true;
+                v._pullSnap = true;
             }
         }
 
@@ -553,6 +655,8 @@ namespace Worldsmith.World
             // landmark the line names (SpotFor); it checks again while it shows.
             var cam = SlipView;
             _spot = SpotFor(cam, null);
+            _pull = _pullTarget;
+            _pullSnap = false;
             _spotCheckAt = Time.time + SpotEvery;
             _slipRollSet = -1f;
             _alphaSet = -1f;
@@ -640,15 +744,26 @@ namespace Worldsmith.World
             var half = _slipSize.x * 0.5f;
             var side = _spot.Side;
             var anchor = head + up * _slipRise + right * (side * (half + _slipNearEdge));
-            var away = anchor - cam.transform.position;
-            var rot = away.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(away, up) : _caption.transform.rotation;
-            _caption.transform.SetPositionAndRotation(anchor - rot * new Vector3(_slipCentreX, _slipBottom, 0f), rot);
+            var eye = cam.transform.position;
+            var away = anchor - eye;
+            // Square to the camera, its up the camera's up (not the villager's), so it reads level in the frame even
+            // when the view looks down on the table or rolls.
+            var rot = away.sqrMagnitude > 1e-8f ? Billboard(away, cam.transform.up, up) : _caption.transform.rotation;
+            // Drawn in toward the eye when the world hides it everywhere (SpotFor), scaled alike: the same as the eye sees it.
+            var k = Mathf.Clamp(_pull, SlipSide.PullLeast, 1f);
+            var at = anchor - rot * new Vector3(_slipCentreX, _slipBottom, 0f);
+            _caption.transform.SetPositionAndRotation(eye + (at - eye) * k, rot);
+            var scaleWanted = new Vector3(k, k, k);
+            if (_caption.transform.localScale != scaleWanted) _caption.transform.localScale = scaleWanted;
 
             if (_thread == null) return;
             var from = head + up * 0.001f;
+            var slipRight = rot * Vector3.right;
+            var slipUp = rot * Vector3.up;
             // To the near lower corner; hung low beside the shoulders, to the near upper corner.
-            var to = anchor - right * (side * Mathf.Max(0f, half - 0.006f));
-            if (_spot.Low) to += up * Mathf.Max(0f, _slipSize.y - 0.004f);
+            var to = anchor - slipRight * (side * Mathf.Max(0f, half - 0.006f));
+            if (_spot.Low) to += slipUp * Mathf.Max(0f, _slipSize.y - 0.004f);
+            to = eye + (to - eye) * k;
             var d = to - from;
             var length = d.magnitude;
             if (length < 1e-5f) return;
@@ -825,6 +940,9 @@ namespace Worldsmith.World
                         _spot = SpotFor(slipCam, _spotAfresh ? (SlipSide.Spot?)null : _spot);
                         _spotAfresh = false;
                     }
+                    // Drawn in (or let back) toward the eye over about a fifth of a second; at once after a cut.
+                    _pull = _pullSnap ? _pullTarget : Mathf.Lerp(_pull, _pullTarget, 1f - Mathf.Exp(-dt * 10f));
+                    _pullSnap = false;
                     if (slipCam != null) PlaceSpeech(slipCam);
                 }
             }
@@ -854,7 +972,19 @@ namespace Worldsmith.World
             var side = SpeechSideFor(transform.position, _island.transform.position, cam.transform);
             var at = HeadTop + up * (0.006f + 0.008f * k) - right * (side * 0.004f);
             var away = at - cam.transform.position;
-            _exclaim.SetPositionAndRotation(at, away.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(away, up) : _exclaim.rotation);
+            _exclaim.SetPositionAndRotation(at, away.sqrMagnitude > 1e-8f ? Billboard(away, cam.transform.up, up) : _exclaim.rotation);
+        }
+
+        /// <summary>
+        /// A paper tab turned to face along <paramref name="away"/> (from the eye), standing up the camera's up, or the
+        /// villager's when the camera's up lies along the way it faces.
+        /// </summary>
+        private static Quaternion Billboard(Vector3 away, Vector3 camUp, Vector3 fallbackUp)
+        {
+            var upward = Vector3.ProjectOnPlane(camUp, away);
+            if (upward.sqrMagnitude < 1e-8f) upward = Vector3.ProjectOnPlane(fallbackUp, away);
+            if (upward.sqrMagnitude < 1e-8f) return Quaternion.LookRotation(away);
+            return Quaternion.LookRotation(away, upward);
         }
 
         /// <summary>How far the dressed figure reaches from its middle, metres: what must stay clear of walls and boughs.</summary>

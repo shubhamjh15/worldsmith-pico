@@ -28,9 +28,25 @@ namespace Worldsmith.Core.Audio
                 case FolioSound.Tick:
                 case FolioSound.Whisper: return 2;
                 case FolioSound.Bird: return 3;
+                case FolioSound.Ambience:
+                case FolioSound.Sea:
+                case FolioSound.Wind:
+                case FolioSound.Crickets: return BedSides; // the left and the right
                 default: return 1;
             }
         }
+
+        /// <summary>
+        /// Each bed is made twice, one for the left and one for the right (side 0 and 1): the same sound from other
+        /// noise, so the two sides don't move together and the bed is wide rather than a mono point between the ears.
+        /// For Make, seed 1 is the left and seed 2 the right.
+        /// </summary>
+        public const int BedSides = 2;
+
+        private static int Side(int seed) => seed == 2 ? 1 : 0;
+
+        /// <summary>The noise seed of a bed's side: the bed's own seed for the left (0), another for the right (1).</summary>
+        public static int SideSeed(int seed, int side) => side == 1 ? seed * 31 + 1013 : seed;
 
         /// <summary>Whether the sound is a looping bed (it loops without a seam) rather than a one-shot (it fades to silence).</summary>
         public static bool IsBed(FolioSound sound) =>
@@ -46,10 +62,10 @@ namespace Worldsmith.Core.Audio
                 case FolioSound.Whisper: return Whisper(seed);
                 case FolioSound.Bird: return Bird(seed);
                 case FolioSound.Shimmer: return Shimmer();
-                case FolioSound.Ambience: return Ambience();
-                case FolioSound.Sea: return Shore(sea: true);
-                case FolioSound.Wind: return Shore(sea: false);
-                case FolioSound.Crickets: return Crickets();
+                case FolioSound.Ambience: return Ambience(Side(seed));
+                case FolioSound.Sea: return Shore(sea: true, Side(seed));
+                case FolioSound.Wind: return Shore(sea: false, Side(seed));
+                case FolioSound.Crickets: return Crickets(Side(seed));
                 default: throw new ArgumentOutOfRangeException(nameof(sound));
             }
         }
@@ -90,7 +106,13 @@ namespace Worldsmith.Core.Audio
             return s;
         }
 
-        /// <summary>A soft wooden tick, 70 ms: two quickly damped resonances and a tiny click of noise at the start.</summary>
+        /// <summary>The tick's top, Hz: above it the tick is rolled off at 24 dB an octave, so a card press is wood, not a snap.</summary>
+        public const float TickTop = 6000f;
+
+        /// <summary>
+        /// A soft wooden tick, 70 ms: two quickly damped resonances and a soft breath of noise at the start (a raised-cosine
+        /// swell over 2.5 ms, never a bare click), rolled off above TickTop (two two-pole low-passes).
+        /// </summary>
         public static float[] Tick(int seed)
         {
             var rate = SampleRate;
@@ -99,17 +121,37 @@ namespace Worldsmith.Core.Audio
             var rng = new Random(seed * 7907 + 3);
             var f1 = 1750f + 60f * seed;
             var f2 = 2900f + 90f * seed;
+            const float clickSeconds = 0.0025f;
             for (var i = 0; i < n; i++)
             {
                 var t = (float)i / rate;
                 var body = Sin(2f * Pi * f1 * t) * Exp(-t / 0.009f)
                          + 0.45f * Sin(2f * Pi * f2 * t) * Exp(-t / 0.005f);
-                var click = t < 0.0015f ? (float)(rng.NextDouble() * 2.0 - 1.0) * (1f - t / 0.0015f) * 0.6f : 0f;
+                var click = t < clickSeconds ? (float)(rng.NextDouble() * 2.0 - 1.0) * Sin(Pi * t / clickSeconds) * 0.3f : 0f;
                 s[i] = body + click;
             }
-            Fade(s, rate, 0.0005f, 0.01f);
+            LowPass(s, rate, TickTop);
+            LowPass(s, rate, TickTop);
+            Fade(s, rate, 0.0008f, 0.01f);
             Normalize(s, 0.5f);
             return s;
+        }
+
+        /// <summary>A two-pole (Butterworth) low-pass in place, from silence.</summary>
+        public static void LowPass(float[] s, int rate, float cutoff)
+        {
+            if (s == null || s.Length == 0 || rate <= 0 || !(cutoff > 0f) || cutoff >= 0.49f * rate) return;
+            double w = 2 * Math.PI * cutoff / rate, alpha = Math.Sin(w) / (2 * 0.70710678), cos = Math.Cos(w), a0 = 1 + alpha;
+            double b0 = (1 - cos) / 2 / a0, b1 = (1 - cos) / a0, b2 = b0, a1 = -2 * cos / a0, a2 = (1 - alpha) / a0;
+            double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+            for (var i = 0; i < s.Length; i++)
+            {
+                double x = s[i];
+                if (double.IsNaN(x) || double.IsInfinity(x)) x = 0;
+                var y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+                x2 = x1; x1 = x; y2 = y1; y1 = y;
+                s[i] = (float)y;
+            }
         }
 
         /// <summary>
@@ -152,13 +194,13 @@ namespace Worldsmith.Core.Audio
         /// <summary>The ambience loop's length, seconds.</summary>
         public const float AmbienceSeconds = 11.3f;
 
-        public static float[] Ambience()
+        public static float[] Ambience(int side = 0)
         {
             var rate = SampleRate;
             var n = (int)(AmbienceSeconds * rate);
             var overlap = rate / 2;
             var raw = new float[n + overlap];
-            var rng = new Random(4241);
+            var rng = new Random(SideSeed(4241, side));
             float brown = 0f, lp = 0f, air = 0f;
             var lpA = 1f - Exp(-2f * Pi * 900f / rate);
             var airA = 1f - Exp(-2f * Pi * 3000f / rate);
@@ -268,13 +310,13 @@ namespace Worldsmith.Core.Audio
         /// (each with a brighter hiss as it breaks); or, without a sea, wind over sand or snow, a band of noise that
         /// gusts more slowly. Nothing under 80 Hz. Whole cycles and a crossfaded end, so the loop has no seam.
         /// </summary>
-        public static float[] Shore(bool sea)
+        public static float[] Shore(bool sea, int side = 0)
         {
             var rate = SampleRate;
             var n = 16 * rate;
             var overlap = rate;
             var raw = new float[n + overlap];
-            var rng = new Random(sea ? 7307 : 7309);
+            var rng = new Random(SideSeed(sea ? 7307 : 7309, side));
             float low = 0f, hiss = 0f, hpState = 0f, hpPrev = 0f;
             var lowA = 1f - Exp(-2f * Pi * (sea ? 420f : 700f) / rate);
             var hissA = 1f - Exp(-2f * Pi * 4200f / rate);
@@ -323,12 +365,12 @@ namespace Worldsmith.Core.Audio
         /// Four seconds of crickets: a few insects, each a high tone (4.2 to 5 kHz) trilled about 30 times a second in
         /// short bursts, at their own pace, so the chorus never lines up. No burst crosses the loop point, so it has no seam.
         /// </summary>
-        public static float[] Crickets()
+        public static float[] Crickets(int side = 0)
         {
             var rate = SampleRate;
             var n = 4 * rate;
             var s = new float[n];
-            var rng = new Random(9029);
+            var rng = new Random(SideSeed(9029, side));
             for (var c = 0; c < 3; c++)
             {
                 var hz = 4200f + 380f * c + (float)rng.NextDouble() * 120f;

@@ -129,6 +129,63 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheBedsKeepTheirPowerThroughDuskAndDawn()
+        {
+            // Round 12's film fell about 8 dB at the cut to the bridge's dawn: the crickets went and nothing took their
+            // place. Shore and crickets together now keep the shore's own power at every night grade.
+            for (var night = 0f; night <= 1.0001f; night += 0.02f)
+            {
+                var shore = BedMix.Shore(night, 0f);
+                var crickets = BedMix.Crickets(night);
+                Assert.AreEqual(BedMix.ShoreLevel * BedMix.ShoreLevel, shore * shore + crickets * crickets, 1e-6f, $"night {night}");
+            }
+            Assert.AreEqual(0f, BedMix.Crickets(0f));
+            Assert.AreEqual(BedMix.CricketLevel, BedMix.Crickets(1f), 1e-6f);
+            Assert.AreEqual(BedMix.ShoreLevel * 0.6f, BedMix.Shore(0f, 1f), 1e-5f, "a full shower ducks the shore as before");
+            foreach (var bad in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+            {
+                Assert.IsFalse(float.IsNaN(BedMix.Shore(bad, bad)) || float.IsInfinity(BedMix.Shore(bad, bad)));
+                Assert.IsFalse(float.IsNaN(BedMix.Crickets(bad)) || float.IsInfinity(BedMix.Crickets(bad)));
+                Assert.IsFalse(float.IsNaN(BedMix.Toward(bad, bad, bad, bad)));
+            }
+
+            // A cut from full night to dawn (the film's bridge: the light comes up over 1.4 s): frame by frame, the beds
+            // follow the light and their sum never steps.
+            float sea = BedMix.Shore(1f, 0f), cr = BedMix.Crickets(1f);
+            var before = sea * sea + cr * cr;
+            var low = before;
+            const float dt = 1f / 60f;
+            for (var t = 0f; t < 3f; t += dt)
+            {
+                var night = 1f - Math.Min(1f, t / 1.4f);
+                sea = BedMix.Toward(sea, BedMix.Shore(night, 0f), dt, BedMix.ShoreLevel);
+                cr = BedMix.Toward(cr, BedMix.Crickets(night), dt, BedMix.CricketLevel);
+                var now = sea * sea + cr * cr;
+                Assert.Less(Math.Abs(10 * Math.Log10(now / before)), 0.5, $"at {t:F2} s");
+                low = Math.Min(low, now);
+                before = now;
+            }
+            Assert.Greater(10 * Math.Log10(low / (BedMix.ShoreLevel * BedMix.ShoreLevel)), -2.0, "never more than 2 dB down through the dawn");
+            Assert.AreEqual(0f, cr, 1e-6f, "the crickets are gone by day");
+            Assert.AreEqual(BedMix.ShoreLevel, sea, 1e-6f);
+        }
+
+        [Test]
+        public void TheCheerIsSoftAndBreathy()
+        {
+            // Round 12's film: the cheer was a bright two-voice shout. It is now three soft, breathy voices with nothing
+            // much above 4 kHz, swelling in over 12 ms.
+            for (var seed = 1; seed <= 3; seed++)
+            {
+                var s = PaperSynth.Make(PaperSound.Cheer, seed);
+                Assert.Less(FolioSynthTests.Above(s, 4000f, PaperSynth.SampleRate), 0.01, $"take {seed}");
+                var peak = s.Max(Math.Abs);
+                for (var i = 1; i < PaperSynth.SampleRate * 12 / 1000; i++)
+                    Assert.Less(Math.Abs(s[i] - s[i - 1]), 0.05f * peak, $"take {seed} at {i}");
+            }
+        }
+
+        [Test]
         public void NoSoundHasANeedleClick()
         {
             // A lone sample far from the line between its neighbours is a click: round 9's fold was made of them, and

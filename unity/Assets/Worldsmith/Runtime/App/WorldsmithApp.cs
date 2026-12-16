@@ -102,6 +102,9 @@ namespace Worldsmith.App
             gestures.Intent += OnIntent;
             gestures.HoverEntered += OnHoverEntered;
             gestures.SwipeReference = book.transform; // a page swipe is a sweep across the book, left to right or back
+            // The landmark's sight colliders stop the gaze's sight lines, not a pinch or a palm: those look through the
+            // mountain to the ground, a villager or a card, as they always have.
+            gestures.layers &= ~(1 << IslandBuilder.LandmarkLayer);
             if (gaze != null) gaze.Moment += OnGaze;
 
             _memory = new CoachingMemory(rememberCoaching);
@@ -675,8 +678,9 @@ namespace Worldsmith.App
         {
             var sim = director != null ? director.Simulation : null;
             if (sim == null) { _shownDay = null; return; } // the book clears the day between worlds; show it again on the next
-            // "Day 2" by day, "Night 2" after dusk: a stretch into the evening shows in the footer too.
-            var footer = Worldsmith.Core.Design.Daylight.Footer(sim.Day, sim.Hour);
+            // "Day 2" by day, "Night 2" after dusk: a stretch into the evening shows in the footer too. The hour is the one
+            // the light shows (a held or stretched hour included), so the footer turns with the night grade.
+            var footer = Worldsmith.Core.Design.Daylight.Footer(sim.Day, DayCycleView.ShownHour(sim.Hour));
             if (footer == _shownDay) return;
             _shownDay = footer;
             if (book != null) book.SetDay(_shownDay);

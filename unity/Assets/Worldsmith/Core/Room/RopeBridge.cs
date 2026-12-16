@@ -59,6 +59,38 @@ namespace Worldsmith.Core.Room
             return pop <= 0f ? (built >= at ? 1f : 0f) : Clamp01((built - at) / pop);
         }
 
+        /// <summary>The most a plank is laid early or late, as a share of the gap between planks: never out of turn.</summary>
+        public const float JitterMostOfGap = 0.3f;
+
+        /// <summary>
+        /// When plank <paramref name="i"/> of <paramref name="count"/> goes down, as a share of the build: evenly from 0
+        /// to <paramref name="last"/>, each early or late by up to <paramref name="jitter"/> (a share of the build, as
+        /// many seconds as the knocks should wander over the build's length), never more than JitterMostOfGap of the
+        /// gap between planks, so they still go down in order and the knocks never bunch; the first plank goes down at
+        /// 0 and none after <paramref name="last"/>. The same <paramref name="seed"/> lays them the same way.
+        /// </summary>
+        public static float LaidAt(int i, int count, float last, float jitter, int seed)
+        {
+            if (count <= 0) return 0f;
+            var end = float.IsNaN(last) || float.IsInfinity(last) ? 1f : Clamp01(last);
+            var k = Math.Max(0, Math.Min(count - 1, i));
+            var at = k / (float)count * end;
+            if (k == 0) return 0f;
+            var j = float.IsNaN(jitter) || float.IsInfinity(jitter) ? 0f : Math.Max(0f, jitter);
+            j = Math.Min(j, JitterMostOfGap * end / count);
+            return Math.Max(0f, Math.Min(end, at + j * (2f * Hash01(seed, k) - 1f)));
+        }
+
+        private static float Hash01(int seed, int i)
+        {
+            unchecked
+            {
+                var h = (uint)seed * 2654435761u ^ (uint)i * 2246822519u;
+                h ^= h >> 15; h *= 2246822507u; h ^= h >> 13; h *= 3266489909u; h ^= h >> 16;
+                return (h & 0xFFFFFF) / (float)0x1000000;
+            }
+        }
+
         /// <summary>How near the newest plank the porter walks before setting the next one down (share of what is built).</summary>
         public const float PorterReach = 0.96f;
 
