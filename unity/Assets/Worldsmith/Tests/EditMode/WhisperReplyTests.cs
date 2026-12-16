@@ -52,7 +52,7 @@ namespace Worldsmith.Tests
         {
             var w = World();
             StringAssert.StartsWith("Rest first?", WhisperReply.For("Rest first. Your hands will know the way.", V(w, "m"), w.villagers, w, 0));
-            StringAssert.StartsWith("Tell everyone the giant chose me?", WhisperReply.For("Tell everyone the giant chose you.", V(w, "m"), w.villagers, w, 0));
+            StringAssert.StartsWith("The giant chose me?", WhisperReply.For("Tell everyone the giant chose you.", V(w, "m"), w.villagers, w, 0));
             Assert.AreEqual("The answer is in the oldest thing I own", WhisperReply.Echo("The answer is in the oldest thing you own."));
             Assert.AreEqual("Use my nets, not my doubts", WhisperReply.Echo("Use your nets, not your doubts."));
             // A long first sentence is cut to its first few words, never ending on a dangling "a" or "the".
@@ -74,7 +74,7 @@ namespace Worldsmith.Tests
             Assert.AreEqual(wry, WhisperReply.For(words, V(w, "m"), w.villagers, w, 0), "deterministic");
             foreach (var line in new[] { wry, gentle, bold })
             {
-                StringAssert.StartsWith("Look up tonight?", line);
+                StringAssert.StartsWith("A new star?", line);
                 StringAssert.DoesNotContain("Now the sky talks", line);
             }
         }
@@ -154,6 +154,55 @@ namespace Worldsmith.Tests
                 if (said.Contains(word)) return true;
             }
             return false;
+        }
+
+        [Test]
+        public void AWhisperAboutTheGroundFindsTheIslandPlaceItMeans()
+        {
+            var w = World();
+            w.structures.Add(new StructurePlan { id = "terraces", kind = "farm", name = "Ash Terraces", cell = new Cell(10, 10) });
+            Assert.AreEqual("terraces", WhisperReply.PlaceIn(w, "The ash remembers your footsteps.")?.id);
+            Assert.AreEqual("watch", WhisperReply.PlaceIn(w, "Something sleeps under the Ember Watch.")?.id);
+            Assert.IsNull(WhisperReply.PlaceIn(w, "Rest first. Your hands will know the way."));
+            foreach (var id in new[] { "m", "i", "t" })
+                for (var pick = 0; pick < 2; pick++)
+                {
+                    var line = WhisperReply.For("The ash remembers your footsteps.", V(w, id), w.villagers, w, pick);
+                    StringAssert.StartsWith("The Ash Terraces remember me?", line);
+                    Assert.LessOrEqual(line.Length, WhisperReply.MaxLength, line);
+                }
+        }
+
+        [Test]
+        public void NoReplyIsFillerThatCouldFollowAnything()
+        {
+            var worlds = ShowcaseWorlds.Load();
+            if (worlds.Count == 0) Assert.Ignore("Showcase worlds not found");
+            var filler = new[] { "says a cloud", "the sky has opinions", "now the sky talks" };
+            foreach (var world in worlds.Values)
+                foreach (var v in world.villagers)
+                    for (var day = 1; day <= 3; day++)
+                        foreach (var card in WhisperCards.For(v, world.villagers, day, world))
+                            for (var pick = 0; pick < 2; pick++)
+                            {
+                                var line = WhisperReply.For(card, v, world.villagers, world, pick);
+                                Assert.AreEqual(line, WhisperReply.For(card, v, world.villagers, world, pick), "deterministic");
+                                foreach (var f in filler) StringAssert.DoesNotContain(f, line.ToLowerInvariant(), card);
+                                // The answer is the villager's own, not the whisper said back word for word.
+                                Assert.AreNotEqual(card.TrimEnd('.', '!'), line.TrimEnd('?', '.', '!'), card);
+                            }
+        }
+
+        [Test]
+        public void EachTemperAnswersTheSameWhisperDifferently()
+        {
+            var w = World();
+            w.villagers.Add(new VillagerPlan { id = "s", name = "Sol", home = "home", goal = "Mend the nets", personality = "steady and patient" });
+            w.villagers.Add(new VillagerPlan { id = "d", name = "Dov", home = "home", goal = "Name every star", personality = "dreamy, full of wonder" });
+            const string words = "Rest first. Your hands will know the way.";
+            var lines = new HashSet<string>();
+            foreach (var v in w.villagers) lines.Add(WhisperReply.For(words, v, w.villagers, w, 0));
+            Assert.AreEqual(w.villagers.Count, lines.Count, string.Join(" | ", lines) + " / " + string.Join(",", w.villagers.ConvertAll(v => VillageText.TemperOf(v.personality).ToString())));
         }
     }
 }

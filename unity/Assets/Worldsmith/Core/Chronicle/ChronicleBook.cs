@@ -69,12 +69,17 @@ namespace Worldsmith.Core.Chronicle
                 var last = _entries[_entries.Count - 1];
                 if (last.Day == day && last.Text == text) return false;
             }
-            var entry = new ChronicleEntry { Day = Math.Max(1, day), Text = text, ByPlayer = byPlayer };
+            // A tenet is the village writing down one of the giant's deeds: it goes in the player's red ink too.
+            var entry = new ChronicleEntry { Day = Math.Max(1, day), Text = text, ByPlayer = byPlayer || IsTenet(text) };
             _entries.Add(entry);
             if (_entries.Count > MaxEntries) _entries.RemoveAt(0);
             Added?.Invoke(entry);
             return true;
         }
+
+        /// <summary>True for a line the village wrote as a tenet about the giant ("It is written: ...").</summary>
+        public static bool IsTenet(string text) =>
+            !string.IsNullOrEmpty(text) && text.IndexOf("It is written", StringComparison.Ordinal) >= 0;
 
         /// <summary>
         /// Lays every entry out into pages. Each page opens with a dated heading ("Day 3"), repeated when a day
@@ -83,16 +88,108 @@ namespace Worldsmith.Core.Chronicle
         /// and each gap is paid for out of the page's line budget, so spacing never pushes text off the page. An
         /// entry stays whole on one page: if it doesn't fit under what is already there, it starts the next page.
         /// Only an entry longer than a whole page is split, and then never so that one line is left alone on a page.
+        /// Pages are filled from the newest entry back, so the last page (where the chronicle opens) holds as many of
+        /// the latest entries as fit, never a lone line at the end of a long book; the first page takes what is left.
         /// </summary>
-        public List<ChroniclePage> Paginate()
+        public List<ChroniclePage> Paginate() => Paginate(0);
+
+        /// <summary>
+        /// As <see cref="Paginate()"/>, but the last page (where the chronicle opens) holds at least the newest
+        /// <paramref name="newestOnLastPage"/> entries, and the giant's own newest deed too when it is one of the
+        /// PlayerDeedReach entries just before them, so the reader sees the latest of the story with their part in it.
+        /// To make room that page may run over the line budget by up to <see cref="LastPageStretch"/> (the book shrinks
+        /// its text to fit); entries that still don't fit go to the page before, newest kept first. 0 lays the book out
+        /// as Paginate().
+        /// </summary>
+        public List<ChroniclePage> Paginate(int newestOnLastPage)
+        {
+            var room = Math.Max(2, LinesPerPage);
+            var want = WantedOnLastPage(Math.Max(0, newestOnLastPage));
+            var stretch = want > 0 ? Math.Max(room, (int)(room * LastPageStretch)) : room;
+            var groups = new List<List<ChronicleEntry>>();
+            var group = new List<ChronicleEntry>();
+            var newest = true;
+            var lastRoom = room;
+            for (var i = _entries.Count - 1; i >= 0; i--)
+            {
+                var e = _entries[i];
+                if (Wrap(e.Text, CharsPerLine).Count == 0) continue;
+                group.Insert(0, e);
+                var limit = newest && group.Count <= want ? stretch : room;
+                if (group.Count > 1 && Cost(group) > limit)
+                {
+                    group.RemoveAt(0);
+                    if (newest) lastRoom = Math.Max(room, Math.Min(stretch, Cost(group)));
+                    newest = false;
+                    groups.Insert(0, group);
+                    group = new List<ChronicleEntry> { e };
+                }
+            }
+            if (group.Count > 0)
+            {
+                if (newest) lastRoom = Math.Max(room, Math.Min(stretch, Cost(group)));
+                groups.Insert(0, group);
+            }
+
+            var pages = new List<ChroniclePage>();
+            for (var g = 0; g < groups.Count; g++) pages.AddRange(Layout(groups[g], g == groups.Count - 1 ? lastRoom : room));
+            if (pages.Count == 0) pages.Add(new ChroniclePage());
+            return pages;
+        }
+
+        /// <summary>
+        /// How far the last page may run over its line budget to keep the newest entries together. BookView lets the
+        /// chronicle's text shrink to LastPageScale of its size for it, which holds this many more lines.
+        /// </summary>
+        public const float LastPageStretch = 1.6f;
+        /// <summary>The smallest the book's text may shrink to on a stretched last page (1 / LastPageStretch).</summary>
+        public const float LastPageScale = 1f / LastPageStretch;
+
+        /// <summary>How far before the newest entries the giant's own latest deed is still brought onto the last page.</summary>
+        public const int PlayerDeedReach = 2;
+
+        /// <summary>
+        /// The newest <paramref name="want"/> entries, reaching back up to PlayerDeedReach more for the giant's own
+        /// latest deed (if the page can hold them all; otherwise the newest win).
+        /// </summary>
+        private int WantedOnLastPage(int want)
+        {
+            if (want <= 0) return 0;
+            var seen = 0;
+            for (var i = _entries.Count - 1; i >= 0; i--)
+            {
+                if (Wrap(_entries[i].Text, CharsPerLine).Count == 0) continue;
+                seen++;
+                if (_entries[i].ByPlayer) return Math.Max(want, seen);
+                if (seen >= want + PlayerDeedReach) break;
+            }
+            return want;
+        }
+
+        /// <summary>Lines, headings and gaps the entries take laid out together on one fresh page.</summary>
+        private int Cost(List<ChronicleEntry> entries)
+        {
+            var used = 0;
+            int? day = null;
+            for (var k = 0; k < entries.Count; k++)
+            {
+                var e = entries[k];
+                var heading = k == 0 || day != e.Day;
+                used += Wrap(e.Text, CharsPerLine).Count + (heading ? 1 : 0) + (k > 0 ? 1 : 0);
+                day = e.Day;
+            }
+            return used;
+        }
+
+        /// <summary>Lays entries out in order from a fresh page, turning pages as they fill.</summary>
+        private List<ChroniclePage> Layout(List<ChronicleEntry> entries, int room)
         {
             var pages = new List<ChroniclePage>();
             var page = new ChroniclePage();
             pages.Add(page);
             int? day = null;
-            var room = Math.Max(2, LinesPerPage);
 
-            foreach (var e in _entries)
+            foreach (var e in entries)
             {
                 var lines = Wrap(e.Text, CharsPerLine);
                 if (lines.Count == 0) continue;

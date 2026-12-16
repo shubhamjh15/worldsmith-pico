@@ -409,5 +409,61 @@ namespace Worldsmith.Tests
             StringAssert.Contains("\"agenda\":", json);
             StringAssert.Contains("Bo (b)", json);
         }
+
+        [Test]
+        public void SunThatRaisesARainbowIsWrittenAtOnce()
+        {
+            // The film's order: rain over the farm, then the open palm. One of each is enough for a tenet (and a shrine).
+            var sim = new VillageSimulation(World());
+            var brain = new OfflineVillageBrain();
+            var faith = new Faith();
+            sim.Faith = faith;
+            sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over Pumpkin Farm");
+            Assert.IsNull(faith.Record(IntentKind.Rain, sim.Day));
+            Tick(sim, brain);
+            sim.RecordPlayerAction("The clouds parted over Pumpkin Farm and warm light poured down from a giant hand");
+            var tenet = faith.Record(IntentKind.Sun, sim.Day);
+            Assert.IsNotNull(tenet);
+            StringAssert.Contains("rainbow", tenet);
+            StringAssert.Contains("Pumpkin Farm", tenet);
+
+            // Sun with no rain before it is no wonder.
+            var plain = new VillageSimulation(World());
+            var other = new Faith();
+            plain.Faith = other;
+            plain.RecordPlayerAction("The clouds parted over Pumpkin Farm and warm light poured down from a giant hand");
+            Assert.IsNull(other.Record(IntentKind.Sun, plain.Day));
+        }
+
+        [Test]
+        public void TheRainLineAndTheRainbowLineNeverOpenAlike()
+        {
+            // The film's beat: rain over a place, then the open palm and a rainbow. The two calls follow each other on
+            // screen, so they must not sound like one villager saying "Oh..." twice; and every take says the same.
+            List<string> Said(int seed)
+            {
+                var world = World();
+                var sim = new VillageSimulation(world);
+                var brain = new OfflineVillageBrain(seed);
+                var said = new List<string>();
+                sim.VillagerSpoke += v => said.Add(v.Say);
+                sim.RecordPlayerAction("A giant hand darkened the sky and rain poured over Pumpkin Farm");
+                Tick(sim, brain);
+                sim.RecordPlayerAction("The clouds parted over Pumpkin Farm and warm light poured down from a giant hand");
+                Tick(sim, brain);
+                return said;
+            }
+            for (var seed = 1; seed <= 12; seed++)
+            {
+                var said = Said(seed);
+                CollectionAssert.AreEqual(said, Said(seed), "deterministic");
+                Assert.IsTrue(said.Any(l => l.ToLowerInvariant().Contains("rainbow")), string.Join(" | ", said));
+                Assert.IsTrue(said.Any(l => l.ToLowerInvariant().Contains("rain") && !l.ToLowerInvariant().Contains("rainbow")), string.Join(" | ", said));
+                for (var i = 1; i < said.Count; i++)
+                    Assert.AreNotEqual(OfflineVillageBrain.Opener(said[i - 1]), OfflineVillageBrain.Opener(said[i]),
+                        $"seed {seed}: \"{said[i - 1]}\" then \"{said[i]}\"");
+                foreach (var l in said) StringAssert.DoesNotStartWith("Oh...", l);
+            }
+        }
     }
 }

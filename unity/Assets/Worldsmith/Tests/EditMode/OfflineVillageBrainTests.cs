@@ -122,5 +122,58 @@ namespace Worldsmith.Tests
             sim.Advance(2f);
             Assert.AreEqual(2, sim.Villagers.Count);
         }
+
+        [Test]
+        public void RainAndRainbowCallsNeverOpenAlike()
+        {
+            var place = new StructurePlan { id = "farm", kind = "farm", name = "Ash Terraces" };
+            foreach (Temper t in System.Enum.GetValues(typeof(Temper)))
+            {
+                var rain = new[] { OfflineVillageBrain.RainCalls[(int)t * 2], OfflineVillageBrain.RainCalls[(int)t * 2 + 1] };
+                foreach (var p in new[] { place, null })
+                    for (var pick = 0; pick < 2; pick++)
+                    {
+                        var bow = OfflineVillageBrain.RainbowCall(t, p, pick);
+                        Assert.LessOrEqual(bow.Length, OfflineVillageBrain.MaxSay, bow);
+                        Assert.AreNotEqual("oh", OfflineVillageBrain.Opener(bow), bow);
+                        foreach (var r in rain)
+                        {
+                            Assert.AreNotEqual("oh", OfflineVillageBrain.Opener(r), r);
+                            Assert.AreNotEqual(OfflineVillageBrain.Opener(r), OfflineVillageBrain.Opener(bow), $"{t}: \"{r}\" then \"{bow}\"");
+                        }
+                        // After a line that opened like this call, the other call is taken.
+                        var after = OfflineVillageBrain.RainbowCall(t, p, pick, bow);
+                        Assert.AreNotEqual(OfflineVillageBrain.Opener(bow), OfflineVillageBrain.Opener(after), $"{t}: {bow} / {after}");
+                    }
+            }
+            Assert.AreEqual("oh", OfflineVillageBrain.Opener("Oh... rain."));
+        }
+
+        [Test]
+        public void OnlyAVillagerWhoMadeSomethingSaysLookWhatIMade()
+        {
+            Assert.IsTrue(OfflineVillageBrain.MadeSomething("Forge a bell loud enough to warn the whole cove"));
+            Assert.IsTrue(OfflineVillageBrain.MadeSomething("Build a boat"));
+            Assert.IsFalse(OfflineVillageBrain.MadeSomething("Be the first to read the mountain's moods"));
+            Assert.IsFalse(OfflineVillageBrain.MadeSomething(null));
+            Assert.AreEqual("bell", OfflineVillageBrain.MadeThing("Forge a bell loud enough to warn the whole cove"));
+            Assert.AreEqual("nets", OfflineVillageBrain.MadeThing("Mend the nets before the storm"));
+            Assert.IsNull(OfflineVillageBrain.MadeThing("Fill the smokehouse before the storm season"));
+            Assert.AreEqual("Look what I made! My lantern!", OfflineVillageBrain.CelebrateCall(Temper.Dreamy, "Carve a lantern"));
+            foreach (Temper t in System.Enum.GetValues(typeof(Temper)))
+            {
+                // A finished making goal names what was made, so the line has something to point at.
+                var made = OfflineVillageBrain.CelebrateCall(t, "Forge a bell loud enough to warn the whole cove");
+                StringAssert.Contains("bell", made);
+                Assert.LessOrEqual(made.Length, OfflineVillageBrain.MaxSay, made);
+                StringAssert.DoesNotContain("Look! Look what I made!", made);
+            }
+            foreach (Temper t in System.Enum.GetValues(typeof(Temper)))
+            {
+                var line = OfflineVillageBrain.CelebrateCall(t, "Be the first to read the mountain's moods");
+                StringAssert.DoesNotContain("made", line);
+                StringAssert.DoesNotContain("Come and see", line);
+            }
+        }
     }
 }

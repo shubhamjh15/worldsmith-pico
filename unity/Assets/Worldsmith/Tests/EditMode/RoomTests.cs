@@ -262,5 +262,30 @@ namespace Worldsmith.Tests
             for (var i = 0; i < 3; i++) f.Record(IntentKind.Sun, 1);
             StringAssert.StartsWith("The village is curious about the giant. They hold that: the giant's open palm", f.Summary());
         }
+
+        [Test]
+        public void AWonderIsWrittenTheFirstTime()
+        {
+            var f = new Faith();
+            Tenet raised = null;
+            f.TenetRaised += t => raised = t;
+            f.Wonder(IntentKind.Sun, "the Ash Terraces and raised a rainbow");
+            Assert.IsTrue(f.WonderPending(IntentKind.Sun));
+            var line = f.Record(IntentKind.Sun, 1);
+            Assert.IsNotNull(line);
+            StringAssert.Contains("rainbow", line);
+            StringAssert.Contains("Ash Terraces", line);
+            Assert.AreEqual(IntentKind.Sun, raised?.Deed);
+            Assert.IsFalse(f.WonderPending(IntentKind.Sun));
+            // Written once, wonder or not.
+            f.Wonder(IntentKind.Sun, "the Ash Terraces and raised a rainbow");
+            Assert.IsNull(f.Record(IntentKind.Sun, 2));
+            Assert.IsNull(f.Record(IntentKind.Sun, 2));
+            Assert.AreEqual(1, f.Tenets.Count);
+            // Other deeds still need their three times, and a wonder can't be made of a non-deed.
+            f.Wonder(IntentKind.OpenChronicle, "the book");
+            Assert.IsFalse(f.WonderPending(IntentKind.OpenChronicle));
+            Assert.IsNull(f.Record(IntentKind.Rain, 2));
+        }
     }
 }
