@@ -11,6 +11,12 @@ namespace Worldsmith.App
         public const string TimeForward = "Time only runs forward. Pull your hands apart.";
         public const string ComfortOn = "Comfort on: worlds open with a short fade, and villagers move gently.";
         public const string ComfortOff = "Comfort off: worlds rise in full.";
+        /// <summary>The guided tour began (launched with the "tour" extra or -tour).</summary>
+        public const string TourStarted = "A guided tour: the book plays itself for a minute. Pinch anything to take over.";
+        /// <summary>The player made a gesture of their own during the tour.</summary>
+        public const string TourStopped = "Tour stopped. The book is yours.";
+        /// <summary>The tour made its last move.</summary>
+        public const string TourDone = "That's the tour. Pinch the New page ribbon twice to grow your own world.";
         /// <summary>The first page waited with no hands, no controllers and nothing picked, and opened a world itself.</summary>
         public static string NoInputOpened(string title) =>
             $"No hands or controllers found, so {(string.IsNullOrWhiteSpace(title) ? "a ready world" : title.Trim())} opened by itself.";

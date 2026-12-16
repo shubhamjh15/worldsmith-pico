@@ -112,12 +112,20 @@ tracking.
   deploy but not deployed for this release. Showcase mode exercises every system except the network call.
 - **Hands or controllers:** if the app sees no hands or controllers for a few seconds, the book asks you to hold your
   hands up. The app pauses when the headset loses focus and puts the book back in front of you after a recenter.
+- **Guided tour (main, after v0.2.0):** launch with
+  `adb shell am start -S -n com.shubhamjh15.worldsmith/com.unity3d.player.UnityPlayerActivity --ez tour true` and the
+  book plays itself for about a minute, through gestures injected into the same input path a pinch or a palm takes:
+  Ember Cove rises, a villager is whispered to, rain, sun and its rainbow, six hours pass, the chronicle opens and
+  closes. Each move waits for the moment before it, a move that misses is tried again four times and then skipped,
+  and any gesture of your own stops the tour. The log has a `[Worldsmith] Guided tour:` line per move. If the
+  activity name differs on your build, `adb shell cmd package resolve-activity --brief com.shubhamjh15.worldsmith`
+  prints it. Not yet run in the emulator.
 
 ### Troubleshooting
 
 | Problem | Try this |
 | --- | --- |
-| No hands seen | In the emulator, check that webcam hand simulation is on and the camera is allowed, sit in good light with a plain background, and hold both hands in view. On a headset, put the controllers down so hand tracking takes over, or keep them and use the controller column above (v0.3.0 and later; v0.2.0 declares hands only). About 5 seconds after launch the log has a line starting `[Worldsmith] Inputs:` that says whether the hand subsystem is running and how many controllers are connected. |
+| No hands seen | Launch the guided tour above to see everything without hands. In the emulator, check that webcam hand simulation is on and the camera is allowed, sit in good light with a plain background, and hold both hands in view. On a headset, put the controllers down so hand tracking takes over, or keep them and use the controller column above (v0.3.0 and later; v0.2.0 declares hands only). About 5 seconds after launch the log has a line starting `[Worldsmith] Inputs:` that says whether the hand subsystem is running and how many controllers are connected. |
 | No passthrough (black behind the book) | From v0.3.0 the log says `[Worldsmith] Passthrough on (launch)` at start and again on each resume; send us that part of the log. v0.2.0 relies on the project setting alone and never turns see-through on from code. |
 | Black screen after launch | Give it a few seconds to load. If it stays black, quit the app and launch it again, then capture logcat (below). |
 | Old build or odd behaviour | Reinstall over the old one: `adb uninstall com.shubhamjh15.worldsmith`, then install again as above. |

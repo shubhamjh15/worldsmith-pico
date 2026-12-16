@@ -41,6 +41,8 @@ namespace Worldsmith.App
         public float creationWatchdogSeconds = 20f;
         [Tooltip("With a headset on and no hands or controllers seen: a 2 s look at a seed card picks it, and after 25 s of nothing the first page opens the first Showcase world (Ember Cove) by itself.")]
         public bool noInputFallback = true;
+        [Tooltip("Play the guided tour at launch: the book plays itself for about a minute, and any gesture of the player's own stops it. On a headset or emulator the launch asks for it with the intent extra \"tour\"; elsewhere with -tour.")]
+        public bool tourOnStart = false;
         [Tooltip("Camera clip planes for a tabletop world: close enough for hands, far enough for the room.")]
         public float nearClip = 0.05f;
         public float farClip = 20f;
@@ -119,7 +121,17 @@ namespace Worldsmith.App
 
             book.ShowClosed();
             if (openOnStart) Flow.OpenBook();
+            if (WorldsmithTour.Requested(tourOnStart) && !TryGetComponent<WorldsmithTour>(out _))
+                gameObject.AddComponent<WorldsmithTour>().app = this;
         }
+
+        /// <summary>The first Showcase world (Ember Cove), the one a hands-free first page opens: the guided tour picks it too.</summary>
+        private WorldSpec FirstShowcase() =>
+            _showcase.Find(w => w != null && !string.IsNullOrEmpty(w.title) && w.title.IndexOf("Ember", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            ?? _showcase.Find(w => w != null && !string.IsNullOrEmpty(w.seed));
+
+        /// <summary>The seed of FirstShowcase, or null.</summary>
+        internal string FirstShowcaseSeed => FirstShowcase()?.seed;
 
         private void OnDestroy()
         {
@@ -749,8 +761,7 @@ namespace Worldsmith.App
             }
             else if (step.AutoOpen && Flow.State == ExperienceState.Open)
             {
-                var world = _showcase.Find(w => w != null && !string.IsNullOrEmpty(w.title) && w.title.IndexOf("Ember", System.StringComparison.OrdinalIgnoreCase) >= 0)
-                            ?? _showcase.Find(w => w != null && !string.IsNullOrEmpty(w.seed));
+                var world = FirstShowcase();
                 if (world == null || string.IsNullOrEmpty(world.seed))
                 {
                     Debug.LogWarning("[Worldsmith] No hands or controllers for 25 s, but no Showcase world to open.");
