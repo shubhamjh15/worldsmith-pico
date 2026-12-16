@@ -158,6 +158,7 @@ jobs:
           restore-keys: library-capture-
 
       - name: Run the capture test in Unity
+        id: capture
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -199,6 +200,7 @@ jobs:
           ls capture/frames | wc -l || true
 
       - name: Join the frames and the sound into video
+        id: join
         # Also after a failed capture test (bad sound or text fails it on purpose), so the fault can be watched.
         if: ${{ !cancelled() }}
         run: |
@@ -248,6 +250,7 @@ jobs:
           ls -la capture
 
       - name: Check the soundtrack
+        id: sound
         # Fails the job (the artifacts above are still uploaded) when the sound has the faults rounds 4 and 5 had: a true
         # peak over -1 dBTP after encoding; the waveform stuck, at full scale or at any loud level, for over 20 ms (a real
         # sound never holds still that long; a broken engine take or a limiter pinning a block does); a sample that isn't
@@ -318,12 +321,51 @@ jobs:
           grep -E "\[DemoCapture\] (Sound|Text)" capture/editor.log | tail -n 12 || true
           exit $fail
 
+      # T1 (round 10): the film shipped from a failed run twice, because a failed cut was uploaded under the same names as a
+      # good one. Now, when any step above failed (the capture test, the join, the sound check) or the run was cancelled, the
+      # videos are renamed FAILED-worldsmith-in-engine-*.mp4, a FAILED.txt says which steps failed, and the artifact is
+      # worldsmith-in-engine-failed. It is still uploaded, to be watched, but can't be taken for the review cut by mistake.
+      - name: Mark a failed film
+        if: ${{ failure() || cancelled() }}
+        env:
+          CAPTURE: ${{ steps.capture.outcome }}
+          JOIN: ${{ steps.join.outcome }}
+          SOUND: ${{ steps.sound.outcome }}
+        run: |
+          mkdir -p capture
+          for f in capture/worldsmith-in-engine-*.mp4; do
+            [ -e "$f" ] || continue
+            mv "$f" "capture/FAILED-$(basename "$f")"
+          done
+          {
+            echo "This film FAILED. Do not ship it: it is uploaded only to be watched."
+            echo "capture test: ${CAPTURE:-not run}; join: ${JOIN:-not run}; sound check: ${SOUND:-not run}"
+            grep -o '<message><!\[CDATA\[\[DemoCapture\][^]]*' capture/results.xml 2>/dev/null | sed 's/^<message><!\[CDATA\[//' | head -n 3 || true
+          } > capture/FAILED.txt
+          cat capture/FAILED.txt
+          ls -la capture/*.mp4 2>/dev/null || true
+          echo "::error::The film failed; its videos are uploaded as FAILED-*.mp4 in the worldsmith-in-engine-failed artifact."
+
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ success() }}
         with:
           name: worldsmith-in-engine
           path: |
             capture/*.mp4
+            capture/audio.wav
+            capture/stills/
+            capture/shots.txt
+            capture/results.xml
+            capture/editor.log
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() || cancelled() }}
+        with:
+          name: worldsmith-in-engine-failed
+          path: |
+            capture/FAILED.txt
+            capture/FAILED-*.mp4
             capture/audio.wav
             capture/stills/
             capture/shots.txt

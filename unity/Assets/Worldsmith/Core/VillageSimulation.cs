@@ -492,7 +492,28 @@ namespace Worldsmith.Core
             if (string.IsNullOrWhiteSpace(description)) return;
             Remember($"Village: {description.Trim()}");
             AddHistory(description);
+            // A crossing begun or a new ground named (ExpansionPlanner's chronicle lines), so the village can talk about it.
+            if (ExpansionPlanner.TryReadFounded(description, out var noun, out var ground))
+            {
+                Crossing = noun;
+                NewGround = ground;
+                NewGroundDay = Day;
+            }
+            else if (ExpansionPlanner.TryReadStarted(description, out noun))
+            {
+                Crossing = noun;
+                CrossingDay = Day;
+                NewGround = null;
+                NewGroundDay = -1;
+            }
         }
+
+        /// <summary>The village's latest crossing off the book ("bridge", "rope", "ladder") and the day it began, or null and -1.</summary>
+        public string Crossing { get; private set; }
+        public int CrossingDay { get; private set; } = -1;
+        /// <summary>The ground that crossing reached ("Far Table") and the day it was named, or null and -1 while it is still being laid.</summary>
+        public string NewGround { get; private set; }
+        public int NewGroundDay { get; private set; } = -1;
 
         // ---------- A village turn ----------
 

@@ -272,7 +272,7 @@ namespace Worldsmith.Core
             var friend = w.Friend;
             if (friend != null && w.Rng.Next(5) < 3)
             {
-                var say = w.Chance(2) ? TalkSay(w, friend.name) : null;
+                var say = w.Chance(2) ? TalkSay(w, friend) : null;
                 return Intent(w, V.Talk, friend.id, w.Pick(V.Calm, V.Joyful), Choose(w, TalkLines(w, friend)), say);
             }
             var gather = w.World.FindStructure(VillagePlaces.Gathering(w.World));
@@ -298,8 +298,13 @@ namespace Worldsmith.Core
                     var place = world.FindStructure(at ?? VillagePlaces.Gathering(world));
                     if (WorldBehaviour.IsSilent(ev))
                         return Intent(w, V.Celebrate, place?.id, w.Pick(V.Calm, V.Joyful), Choose(w, SilentFestivalLines(w, place)), null);
-                    var say = w.Chance(2) ? w.SayByTemper($"A good {w.Waking} for it.", "Save some for later.", "Come on, everyone, dance!", "Louder! Again!",
-                        "Isn't it lovely?", "Come and sit with us.", "Mind my feet, please.", "Who taught you to dance?", "It feels like a dream.", "Look at all the lights!") : null;
+                    // With a crossing just laid or new ground just reached, that is what the feast talks about (round 10's
+                    // film said "Isn't it lovely?" on the new bridge at dawn).
+                    var crossing = CrossingCalls(w.Sim);
+                    string say = null;
+                    if (w.Chance(2))
+                        say = w.SayByTemper(crossing ?? new[] { $"A good {w.Waking} for it.", "Save some for later.", "Come on, everyone, dance!", "Louder! Again!",
+                            "Isn't it lovely?", "Come and sit with us.", "Mind my feet, please.", "Who taught you to dance?", "It feels like a dream.", "Look at all the lights!" });
                     return Intent(w, V.Celebrate, place?.id, V.Joyful, Choose(w, FestivalLines(w, place)), say);
                 }
                 case "drought":
@@ -322,6 +327,49 @@ namespace Worldsmith.Core
                 }
             }
             return null;
+        }
+
+        /// <summary>
+        /// What the village calls out about its newest crossing off the book, two lines per temper in Temper order: about
+        /// the bridge, rope or ladder while it is new, and about the ground it reached once that is named ("To Far Table,
+        /// everyone!"). Null unless a crossing began or a ground was named today or yesterday (VillageSimulation.Crossing).
+        /// </summary>
+        public static string[] CrossingCalls(VillageSimulation sim)
+        {
+            if (sim?.Crossing == null) return null;
+            var n = sim.Crossing;
+            var over = n == "ladder" ? "up" : n == "rope" ? "down" : "across";
+            var g = sim.NewGround;
+            if (g != null && sim.Day - sim.NewGroundDay <= 1)
+            {
+                var gc = VillageText.Capital(g);
+                return Fit(new[]
+                {
+                    $"{gc} is ours now.", $"The {n} held. Good.",
+                    $"To {g}, everyone!", $"First feast on {g}!",
+                    $"Mind the {n} to {g}, please.", $"{gc} feels like home already.",
+                    $"{gc}. Bigger than it looked.", $"We'll want a longer {n} next.",
+                    $"Can you see the book from {g}?", $"Is {g} in the story now?",
+                }, n, over);
+            }
+            if (sim.CrossingDay < 0 || sim.Day - sim.CrossingDay > 1) return null;
+            return Fit(new[]
+            {
+                $"Steady on the {n}, everyone.", $"One step at a time on the {n}.",
+                $"Who's first {over} the {n}?", $"Off the book we go!",
+                $"Careful on the {n}, please.", $"Look how far the {n} reaches.",
+                $"A {n} off the book. What next?", $"Don't look down from the {n}.",
+                $"Where does the {n} end, I wonder?", "There's more world past the edge!",
+            }, n, over);
+        }
+
+        /// <summary>Swaps a line a long ground name makes too long for a short one about the crossing itself.</summary>
+        private static string[] Fit(string[] lines, string n, string over)
+        {
+            for (var i = 0; i < lines.Length; i++)
+                if (lines[i].Length > MaxSay || lines[i].Split(' ').Length > MaxSayWords)
+                    lines[i] = (i & 1) == 0 ? $"The {n} held!" : $"Who's next {over} the {n}?";
+            return lines;
         }
 
         // ---------- Whispers, answers, goals and gifts ----------
@@ -499,8 +547,10 @@ namespace Worldsmith.Core
         }
 
         /// <summary>
-        /// What a villager answers when asked "What do you think it means?": a line, in their temper, that names the
-        /// giant's deed it is about (NewestDeed), at most MaxSay long; null when there is no deed to name.
+        /// What a villager answers when asked "What do you think it means?": the thought first, in their temper, then a
+        /// short question that names the giant's deed it is about (NewestDeed): "It cares, I think. Why else a rainbow?".
+        /// At most MaxSay long; null when there is no deed to name. Round 10's judges read the old answer, which opened
+        /// by retelling the deed ("The giant's rain and sun made a rainbow."), as the one literal sentence of the night.
         /// </summary>
         public static string Meaning(VillageSimulation sim, Temper temper, int pick)
         {
@@ -517,19 +567,20 @@ namespace Worldsmith.Core
                 default: thought = second ? "It's watching us." : "It listens."; break;
             }
             // With the place when it fits; without it when a long name would make the line too long.
-            var line = $"{DeedWords(deed, where != null ? VillageText.Place(where, null) : null)} {thought}";
-            return line.Length <= MaxSay ? line : $"{DeedWords(deed, null)} {thought}";
+            var line = $"{thought} {WhyElse(deed, where != null ? VillageText.Place(where, null) : null)}";
+            return line.Length <= MaxSay ? line : $"{thought} {WhyElse(deed, null)}";
         }
 
-        private static string DeedWords(string deed, string p)
+        /// <summary>The deed as the answer's closing question. A rainbow needs no place: there is only ever the one.</summary>
+        private static string WhyElse(string deed, string p)
         {
             switch (deed)
             {
-                case "rainbow": return p != null ? $"The giant's sun made a rainbow over {p}." : "The giant's rain and sun made a rainbow.";
-                case "drought": return "The giant's rain broke the drought.";
-                case "gift": return p != null ? $"The giant left a gift by {p}." : "The giant left us a gift.";
-                case "sun": return p != null ? $"The giant's palm parted the clouds over {p}." : "The giant's palm parted the clouds.";
-                default: return p != null ? $"The giant brought rain to {p}." : "The giant's hand brought us rain.";
+                case "rainbow": return "Why else a rainbow?";
+                case "drought": return "Why else end the drought?";
+                case "gift": return p != null ? $"Why else leave a gift by {p}?" : "Why else leave us a gift?";
+                case "sun": return p != null ? $"Why else part the clouds over {p}?" : "Why else part the clouds?";
+                default: return p != null ? $"Why else send rain to {p}?" : "Why else send us rain?";
             }
         }
 
@@ -783,6 +834,7 @@ namespace Worldsmith.Core
         {
             "a", "an", "the", "my", "our", "his", "her", "their", "new", "big", "small", "little", "great", "proper", "first",
             "to", "for", "with", "of", "in", "on", "at", "up", "out", "and", "it", "them", "something", "every", "each", "some",
+            "whole", "all", "entire", // "Light the whole square": the square, not "My whole!"
         };
 
         /// <summary>True when the goal ("Forge a bell loud enough...") was to make or mend a thing that now stands to be seen.</summary>

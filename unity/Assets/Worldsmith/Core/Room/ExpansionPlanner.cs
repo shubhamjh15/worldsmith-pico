@@ -97,6 +97,42 @@ namespace Worldsmith.Core.Room
         public static string FoundedLine(Expansion e, int day) =>
             $"Day {day}. The {Noun(e.Link)} held. They named the new ground {e.OutpostName}.";
 
+        /// <summary>Reads a StartedLine back: the crossing's noun ("bridge", "rope", "ladder"). False for any other line.</summary>
+        public static bool TryReadStarted(string line, out string noun)
+        {
+            noun = null;
+            const string began = "The village began a ";
+            var at = line?.IndexOf(began, StringComparison.Ordinal) ?? -1;
+            if (at < 0) return false;
+            noun = NounAt(line, at + began.Length);
+            return noun != null;
+        }
+
+        /// <summary>Reads a FoundedLine back: the crossing's noun and the new ground's name. False for any other line.</summary>
+        public static bool TryReadFounded(string line, out string noun, out string ground)
+        {
+            noun = ground = null;
+            const string named = "named the new ground ";
+            var at = line?.IndexOf(named, StringComparison.Ordinal) ?? -1;
+            var held = line?.IndexOf(" held.", StringComparison.Ordinal) ?? -1;
+            if (at < 0 || held < 0 || held > at) return false;
+            var the = line.LastIndexOf("The ", held, StringComparison.Ordinal);
+            noun = the >= 0 ? NounAt(line, the + 4) : null;
+            ground = line.Substring(at + named.Length).Trim().TrimEnd('.').Trim();
+            if (ground.Length == 0) ground = null;
+            return noun != null && ground != null;
+        }
+
+        private static string NounAt(string line, int start)
+        {
+            foreach (var link in new[] { LinkKind.Bridge, LinkKind.Rope, LinkKind.Ladder })
+            {
+                var noun = Noun(link);
+                if (string.CompareOrdinal(line, start, noun, 0, noun.Length) == 0) return noun;
+            }
+            return null;
+        }
+
         private string NameFor(SurfaceKind kind)
         {
             _namesUsed.TryGetValue(kind, out var n);

@@ -10,7 +10,7 @@ on:
         description: 'Run id of a successful "Cut devlog videos" run'
         required: false
       capture_run:
-        description: 'Run id of a successful "Film in-engine footage" run'
+        description: 'Run id of a "Film in-engine footage" run (a failed one comes through as FAILED-*.mp4)'
         required: false
       remove:
         description: 'Delete the review draft instead'
@@ -38,9 +38,20 @@ jobs:
           run-id: ${{ inputs.devlog_run }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
+        id: film
         if: ${{ inputs.capture_run != '' }}
+        continue-on-error: true
         with:
           name: worldsmith-in-engine
+          path: media
+          run-id: ${{ inputs.capture_run }}
+          github-token: ${{ github.token }}
+      # A failed film is uploaded as worldsmith-in-engine-failed, its videos named FAILED-worldsmith-in-engine-*.mp4
+      # (capture.yml), so it can still be watched here but never passes for a good cut.
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.capture_run != '' && steps.film.outcome != 'success' }}
+        with:
+          name: worldsmith-in-engine-failed
           path: media
           run-id: ${{ inputs.capture_run }}
           github-token: ${{ github.token }}
@@ -54,12 +65,17 @@ jobs:
           mapfile -t files < <(find media -maxdepth 2 -type f -name '*.mp4' | sort)
           [ "${#files[@]}" -gt 0 ] || { echo "No videos found"; exit 1; }
           # Shot marks, stills and logs ride along in one zip, so the trailer can be cut from the marks.
-          extras=$(find media -type f \( -name 'shots.txt' -o -name '*.png' -o -name '*.jpg' -o -name 'results.xml' -o -name '*.log' \) | sort)
+          extras=$(find media -type f \( -name 'shots.txt' -o -name '*.png' -o -name '*.jpg' -o -name 'results.xml' -o -name '*.log' -o -name 'FAILED.txt' \) | sort)
           if [ -n "$extras" ]; then echo "$extras" | zip -q -j media/extras.zip -@; files+=(media/extras.zip); fi
-          old=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$DRAFT\") | .id")
+          old=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft and (.name | startswith(\"$DRAFT\"))) | .id")
           for id in $old; do gh api -X DELETE "repos/$GH_REPO/releases/$id"; done
-          gh release create "$DRAFT-${{ github.run_id }}" --draft --title "$DRAFT" \
-            --notes "Videos for the owner to review. Draft only: not public, and deleted after review." "${files[@]}"
+          notes="Videos for the owner to review. Draft only: not public, and deleted after review."
+          title="$DRAFT"
+          if find media -maxdepth 2 -type f -name 'FAILED-*.mp4' | grep -q .; then
+            title="$DRAFT (FAILED film)"
+            notes="$notes The in-engine film is from a FAILED run (FAILED-*.mp4; see FAILED.txt in extras.zip): do not ship it."
+          fi
+          gh release create "$DRAFT-${{ github.run_id }}" --draft --title "$title" --notes "$notes" "${files[@]}"
 
   remove:
     if: ${{ inputs.remove }}
@@ -72,6 +88,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          for id in $(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$DRAFT\") | .id"); do
+          for id in $(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft and (.name | startswith(\"$DRAFT\"))) | .id"); do
             gh api -X DELETE "repos/$GH_REPO/releases/$id"
           done

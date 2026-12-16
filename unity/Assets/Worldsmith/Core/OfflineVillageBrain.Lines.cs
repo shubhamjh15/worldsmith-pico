@@ -316,12 +316,117 @@ namespace Worldsmith.Core
                 .If(bond >= 1, $"Back to {f}. After what the giant stirred up, we have things to say.");
         }
 
-        private static string TalkSay(Who w, string f) => w.SayByTemper(
-            $"How did it go, {f}?", $"Sit down, {f}. You've earned it.",
-            $"{f}! Sit, tell me everything.", $"{f}! You'll never guess my day.",
-            $"Long {w.Waking}, {f}?", $"Are you all right, {f}?",
-            $"Still standing, {f}?", $"Your day can't beat mine, {f}.",
-            $"Did you see the sky, {f}?", NewestDeed(w.Sim, out _) != null ? AskWhatItMeans(f) : $"Did you dream last night, {f}?");
+        /// <summary>
+        /// What a villager says on turning to a friend: about the friend's own work (TalkAbout) when their role, goal or
+        /// workplace is known, and a plain greeting only when none is. A dreamy villager still asks what the giant's
+        /// newest deed means. Round 10's film ended on "Are you all right, Kesh?", said to the grove keeper who counts
+        /// water in sips.
+        /// </summary>
+        private static string TalkSay(Who w, VillagerPlan friend)
+        {
+            var f = friend.name;
+            var lines = new[]
+            {
+                $"How did it go, {f}?", $"Sit down, {f}. You've earned it.",
+                $"{f}! Sit, tell me everything.", $"{f}! You'll never guess my day.",
+                $"Long {w.Waking}, {f}?", $"Are you all right, {f}?",
+                $"Still standing, {f}?", $"Your day can't beat mine, {f}.",
+                $"Did you see the sky, {f}?", NewestDeed(w.Sim, out _) != null ? AskWhatItMeans(f) : $"Did you dream last night, {f}?",
+            };
+            var t = (int)w.Temper * 2;
+            var asks = w.Temper == Temper.Dreamy && NewestDeed(w.Sim, out _) != null;
+            for (var pick = 0; pick < 2; pick++)
+            {
+                if (asks && pick == 1) continue; // the question about the giant's deed stays
+                var about = TalkAbout(w.Sim, w.Temper, friend, pick);
+                if (about != null) lines[t + pick] = about;
+            }
+            return w.SayByTemper(lines);
+        }
+
+        /// <summary>
+        /// A line said to <paramref name="friend"/> about their own work, in the speaker's temper: their role ("No rest
+        /// for a grove keeper, eh, Kesh?"), their goal ("Tobin! How's the bell coming?") or the place it
+        /// is done ("How goes it at the Date Grove, Kesh?"). In a drought, someone whose work is water hears about the
+        /// well. Two lines per temper (pick 0 and 1); when one can't be written within MaxSay and MaxSayWords the other,
+        /// or a plainer one, is given; null
+        /// when the friend has no role, goal or workplace to talk about.
+        /// </summary>
+        public static string TalkAbout(VillageSimulation sim, Temper temper, VillagerPlan friend, int pick)
+        {
+            if (sim == null || friend == null || string.IsNullOrWhiteSpace(friend.name)) return null;
+            var f = friend.name;
+            var state = sim.Find(friend.id);
+            var goalText = VillageText.Clean(state?.Goal ?? friend.goal);
+            var goal = goalText.Length > 0 ? VillageText.GoalFragment(goalText) : null;
+            // The thing being made or mended ("bell" for "Forge a bell loud enough..."), asked after as a thing; not for a
+            // goal that only works on a place ("Light the whole square").
+            var g0 = goal?.ToLowerInvariant();
+            var thing = g0 != null && (AfterVerb(g0, MakingVerbs) != null || AfterVerb(g0, MendingVerbs) != null) ? MadeThing(goalText) : null;
+            // "Mend the nets": the nets are; "Grind a lens": the lens is.
+            var many = thing != null && thing.EndsWith("s", StringComparison.Ordinal) && !thing.EndsWith("ss", StringComparison.Ordinal)
+                       && !System.Text.RegularExpressions.Regex.IsMatch(g0, $@"\ban? ([a-z'-]+ )?{System.Text.RegularExpressions.Regex.Escape(thing)}\b");
+            var roleText = VillageText.Clean(friend.role).ToLowerInvariant();
+            var role = roleText.Length > 0 ? roleText : null;
+            var a = role == null ? null : ("aeiou".IndexOf(role[0]) >= 0 ? "an " : "a ") + role;
+            // Where the work is done: the goal's place, else the role's; never a house ("Did Dune House behave today?").
+            var at = sim.World.FindStructure(state?.GoalPlace ?? VillagePlaces.GoalPlace(sim.World, friend, goalText));
+            if (at == null || at.kind == "house") at = sim.World.FindStructure(VillagePlaces.RolePlace(sim.World, friend));
+            if (at != null && at.kind == "house") at = null;
+            var p = at != null ? VillageText.Place(at, null) : null;
+
+            string first, second;
+            var work = ((role ?? "") + " " + goalText).ToLowerInvariant();
+            if (sim.Drought != null && (work.Contains("water") || work.Contains("well") || VillagePlaces.RoleKind(friend) == "well"))
+            {
+                first = $"{f}, the well's a hand lower.";
+                second = $"Every drop counts now, {f}.";
+            }
+            else
+            {
+                switch (temper)
+                {
+                    case Temper.Bold:
+                        first = role != null ? $"{f}! Best {role} on the island!" : null;
+                        second = thing != null ? (many ? $"{f}! How are the {thing} coming?" : $"{f}! How's the {thing} coming?") : goal != null ? $"{f}! You'll {goal} yet!" : null;
+                        break;
+                    case Temper.Gentle:
+                        first = a != null ? $"Long day for {a}, {f}?" : null;
+                        second = p != null ? $"Rest, {f}. {VillageText.Capital(p)} will keep." : null;
+                        break;
+                    case Temper.Wry:
+                        first = a != null ? $"No rest for {a}, eh, {f}?" : null;
+                        second = p != null ? $"Did {p} behave today, {f}?" : null;
+                        break;
+                    case Temper.Dreamy:
+                        first = a != null ? $"What's it like, being {a}, {f}?" : null;
+                        second = p != null ? $"Do you dream about {p}, {f}?" : null;
+                        break;
+                    default:
+                        first = p != null ? $"How goes it at {p}, {f}?" : null;
+                        second = thing != null ? (many ? $"Are the {thing} done yet, {f}?" : $"Is the {thing} done yet, {f}?") : goal != null ? $"{f}, still set to {goal}?" : null;
+                        break;
+                }
+            }
+            // Plainer lines on the same work, for when a long name or goal leaves a temper's own line too long.
+            var back = p != null ? $"Back from {p}, {f}?" : null;
+            var busy = a != null ? $"Busy day for {a}, {f}?" : null;
+            string zero = null;
+            foreach (var line in new[] { first, second, back, busy }) if (Sayable(line)) { zero = line; break; }
+            if ((pick & 1) == 0) return zero;
+            // The second line differs from the first wherever there is another to say.
+            foreach (var line in new[] { second, first, busy, back }) if (Sayable(line) && line != zero) return line;
+            return zero;
+        }
+
+        // Goals that work on a thing already there, which can still be asked after: "Are the nets done yet?".
+        private static readonly string[] MendingVerbs = { "mend", "fix", "repair", "grind" };
+
+        /// <summary>Most words a spoken line built from a villager's role or goal may have: a slip reads at a glance.</summary>
+        public const int MaxSayWords = 8;
+
+        private static bool Sayable(string line) =>
+            line != null && line.Length <= MaxSay && line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length <= MaxSayWords;
 
         private static Pool SleepLines(Who w)
         {

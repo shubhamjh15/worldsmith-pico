@@ -340,7 +340,14 @@ namespace Worldsmith.Tests
                 var gazeFrames = Mathf.RoundToInt(6.5f * Fps) + gazeMore;
                 var lineNote = $"{hero.name}'s line up for {heroSpoke / (float)Fps:F1} s, shown whole for {heroSlipShown / (float)Fps:F1} s" +
                                $"{(gazeMore > 0 ? $" (the shot ran {gazeMore / (float)Fps:F1} s on for it)" : "")}, the camera drawn back at most {_gazePullMost:F2} m";
-                if (heroSpoke == 0) Debug.LogWarning($"[DemoCapture] Gaze: {hero.name} never spoke in the gaze shot; the line could not be shown.");
+                if (heroSpoke == 0)
+                {
+                    // Round 18: a gaze with no line at all only warned, while a line shown too briefly failed. The offline brain
+                    // always answers the stare, so with it silence fails the film too; the live relay words its own turns, so
+                    // with it the miss still only warns (as the faith question's does).
+                    Debug.LogWarning($"[DemoCapture] Gaze: {hero.name} never spoke in the gaze shot; the line could not be shown.");
+                    if (!_liveBrain) _subjectFailures.Add($"gaze: {hero.name} never spoke in the gaze shot");
+                }
                 else if (heroSlipShown < lineFrames)
                 {
                     Debug.LogWarning($"[DemoCapture] Gaze: {lineNote}, under {GazeLineSeconds:F1} s.");
@@ -385,7 +392,26 @@ namespace Worldsmith.Tests
                 });
                 yield return Shot(0.9f, reach, mark: "reach", plan: whisperPlan);
                 HideGhost();
+                // Round 18: the cards the film takes are the hero's own. Rounds 10 and 17 filmed the hand pinching Mara and the
+                // fan of her neighbour Ilsa opening instead (Ilsa's day 1 cards, "Start before dawn...", where Mara's hold
+                // "Ilsa talks about you when you leave.", the mischief card whose reply is the film's best joke). The pinch is
+                // now aimed only along a ray the app's own pick lands on the hero (Reaches), and checked after it: should the
+                // fan still open for someone else, the hero is pinched again, which opens theirs in its place.
+                LogWhisperDeck(director, hero);
                 Tap(hero.transform);
+                var listener = WhisperListener();
+                if (listener != null && listener != hero)
+                {
+                    Debug.LogWarning($"[DemoCapture] Whisper: the pinch on {hero.name} opened {listener.name}'s cards; pinching {hero.name} again.");
+                    Tap(hero.transform);
+                    listener = WhisperListener();
+                    if (listener != null && listener != hero)
+                    {
+                        // A neighbour answering a whisper the hand gave the hero reads as a mistake on screen: it fails the film.
+                        Debug.LogWarning($"[DemoCapture] Whisper: the cards are still {listener.name}'s, not {hero.name}'s.");
+                        _subjectFailures.Add($"whisper: the pinch on {hero.name} opened {listener.name}'s cards");
+                    }
+                }
                 // The cards float between the reader and the villager, so once they show the camera stays where
                 // the reader was (the fan faces them) and steps back along its line of sight, aimed between the
                 // fan and the villager, so the whole fan and the villager share the frame.
@@ -431,7 +457,13 @@ namespace Worldsmith.Tests
                     cardPressed = true;
                     Tap(card.transform);
                 }
-                if (card == null) Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
+                if (card == null)
+                {
+                    // Round 18: a film without its whisper only warned. The cards come from Core, not the brain, so none at all
+                    // fails the film.
+                    Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
+                    _subjectFailures.Add($"whisper: no cards appeared for {heroName}");
+                }
                 else Debug.Log($"[DemoCapture] Whisper: the ghost hand pinched \"{card.Text}\"{(pressedAt >= 0 ? $" at {pressedAt / (float)Fps:F2} s into the whisper shot" : " (no hand: picked at the shot's end)")}.");
                 // Hold on the fan while it folds: the hand lets go and leaves, the picked card flies into the villager. The hand
                 // goes on the first fold frame (round 9 kept it to the fourth, and it jumped over the card as the card flew).
@@ -467,9 +499,15 @@ namespace Worldsmith.Tests
             // and land in rings on the island top. The palm's beat before it is filmed from higher (RainPalmHeight, about 27
             // degrees down), so the flat palm reads as lying over the roofs, not as a hand raised to the lens (round 9: from
             // 13 degrees up it read as a wave or a "stop"); the camera eases down to RainHeight as the rain starts.
+            // Round 18: the palm's beat is filmed 30% nearer (RainPalmDistance and RainPalmHeight, the same 27 degrees down),
+            // since round 10's flat palm stood only 11% of the frame high, small and cream on a cream island; the camera
+            // eases out to the rain's own distance as it comes down.
             var rainAim = palmAt + _anchor.up * 0.1f;
-            Action<float> rainCamera = t => OrbitAt(rainAim, 64f - 12f * t, 0.68f,
-                                                    Mathf.Lerp(RainPalmHeight, RainHeight, Ease(Mathf.Clamp01(t * RainShotSeconds / RainDropSeconds))));
+            Action<float> rainCamera = t =>
+            {
+                var drop = Ease(Mathf.Clamp01(t * RainShotSeconds / RainDropSeconds));
+                OrbitAt(rainAim, 64f - 12f * t, Mathf.Lerp(RainPalmDistance, RainDistance, drop), Mathf.Lerp(RainPalmHeight, RainHeight, drop));
+            };
             _handsTallest = 0f;
             yield return Shot(1.2f, t => rainCamera(0f), mark: "rain-palm",
                               plan: new ShotPath().Then(1.2f, t => rainCamera(0f)).Then(RainShotSeconds, rainCamera),
@@ -682,14 +720,21 @@ namespace Worldsmith.Tests
             {
                 var shrineAt = ShrineCentre(shrine);
                 var shrineYaw = ShrineSide(shrine, shrineAt, sayYaw);
-                Action<float> shrineCamera = t => OrbitAt(shrineAt, shrineYaw + 6f * t, Mathf.Lerp(ShrinePushFrom, ShrinePushTo, Ease(t)),
-                                                          Mathf.Lerp(0.1f, 0.07f, Ease(t)));
+                // Round 10's push-in sped up into the cut (a frame difference of 23 at 1719, still 15 at 1728): its turn ran at
+                // one speed to the last frame and its push only slowed in the last few. Now the turn and the push share one
+                // ease (ShrineEase) that comes to rest ShrineSettleFrames before the cut, so the camera all but stops over the
+                // shot's last six frames.
+                var pushFrames = Mathf.RoundToInt(ShrinePushSeconds * Fps);
+                Action<float> shrineCamera = t =>
+                {
+                    var e = ShrineEase(t, pushFrames);
+                    OrbitAt(shrineAt, shrineYaw + 6f * e, Mathf.Lerp(ShrinePushFrom, ShrinePushTo, e), Mathf.Lerp(0.1f, 0.07f, e));
+                };
                 var seen = 0;
                 _steady = true;
                 yield return Shot(ShrinePushSeconds, shrineCamera, at: ShrinePushSeconds * 0.8f, still: "09d-shrine", mark: "shrine",
                                   afterFrame: _ => { if (ShrineClear(shrine)) seen++; });
                 _steady = false;
-                var pushFrames = Mathf.RoundToInt(ShrinePushSeconds * Fps);
                 Debug.Log($"[DemoCapture] Shrine: the push-in showed \"{shrine.name}\" whole, in plain sight and clear of the slips on {seen} of {pushFrames} frames" +
                           $"{(seen * 2 < pushFrames && _shrineWhy != null ? $" (last miss: {_shrineWhy})" : "")}.");
                 if (seen * 2 < pushFrames)
@@ -906,9 +951,12 @@ namespace Worldsmith.Tests
                     Title = others[k].title.Trim(), Seed = others[k].seed, Spec = others[k],
                 };
                 _moreWorlds.Add(world);
-                var yawFrom = MoreWorldYaws[k].start;
-                var yawTo = MoreWorldYaws[k].end;
-                Action<float> worldCamera = t => OrbitAt(OnBook(-0.03f, 0.03f, -0.01f), Mathf.Lerp(yawFrom, yawTo, Ease(t)), 0.88f - 0.05f * t, 0.5f);
+                // Round 10 filmed a black wedge of the room's floor past the desk's far right corner through both worlds (up to
+                // 3.3% of the frame): the arc is turned, as little as it takes, until its whole drift keeps the frame on the desk.
+                var worldAim = OnBook(-0.03f, 0.03f, -0.01f);
+                Action<float, float> worldPose = (yaw, t) => OrbitAt(worldAim, yaw, 0.88f - 0.05f * t, 0.5f);
+                var (yawFrom, yawTo) = YawsOnDesk(world.Mark, MoreWorldYaws[k].start, MoreWorldYaws[k].end, worldPose);
+                Action<float> worldCamera = t => worldPose(Mathf.Lerp(yawFrom, yawTo, Ease(t)), t);
                 yield return FilmAnotherWorld(world, submit, newPage, _ => chronicleCamera(1f), k == 0, worldCamera);
                 if (world.Filmed && world.Closing != null) { closing = world.Closing; closingFit = world.ClosingFit; }
             }
@@ -924,6 +972,9 @@ namespace Worldsmith.Tests
             _moreNow = null;
             JudgeCut();
             Debug.Log($"[DemoCapture] Cuts: {_cutsJudged} measured against the frames after them; {_cutVoids} opened nearly empty.");
+            Debug.Log($"[DemoCapture] Desk: the more worlds' camera drawn in to stay on the desk on {_deskInFrames} frames (at most {_deskInMost:F2} m); " +
+                      $"{_deskVoidFrames} frames checked for floor past the desk's edge in a corner, at worst {_deskVoidWorst:P1} of the frame" +
+                      $"{(_deskVoidWorstShot != null ? $" ({_deskVoidWorstShot})" : "")}.");
 
             LogTextCheck();
             LogSubjects();
@@ -1065,6 +1116,7 @@ namespace Worldsmith.Tests
                 // jumped from the stretch's framing to night's on the first night frame), and a shot without it lets go.
                 if (fit) FitBook(snap: i == 0 && !continues);
                 else LetGoOfFit();
+                KeepOnDesk(snap: i == 0 && !continues);
                 Follow();
                 // On a cut the slips on show pick their spots afresh for the new frame, rather than keep the spot they had
                 // for the last shot's view until their next check (the rainbow gate allows a slip two frames on the arc).
@@ -1083,6 +1135,7 @@ namespace Worldsmith.Tests
                 afterFrame?.Invoke(i);
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
                 NoteCutLight();
+                NoteDeskVoid();
                 if (_sound != null) _sound.Keep = true; // this frame's sound goes with this frame
                 if (i == stillFrame && still != null) Still(still);
                 _planAt++;
@@ -2497,16 +2550,30 @@ namespace Worldsmith.Tests
         private const float CloseSeconds = 2f;
         /// <summary>The least height a weather palm should stand on screen, a share of the frame (round 12: 8%).</summary>
         private const float PalmLeastHeight = 0.15f;
-        // The rain shot: its length, the camera's height over the aim for the palm's beat and for the rain, and how long
-        // it takes to come down from the one to the other once the rain starts.
-        private const float RainShotSeconds = 5f, RainPalmHeight = 0.35f, RainHeight = 0.16f, RainDropSeconds = 1.2f;
+        /// <summary>
+        /// Under this height a weather palm fails the film (round 10's rain palm stood 11% high and only warned). Both palm
+        /// shots are measured the same way (NoteHandsHeight: the tallest the ghost hand stood in any frame of the shot); the
+        /// sun palm stood 26 to 28% high in rounds 9 and 10, well clear of it.
+        /// </summary>
+        private const float PalmFailHeight = 0.13f;
+        // The rain shot: its length, the camera's height over the aim and its distance out for the palm's beat and for the
+        // rain, and how long it takes to come from the one to the other once the rain starts. The palm's beat was 0.68 m out
+        // and 0.35 m up until round 18; now 30% nearer at the same 27 degrees down.
+        private const float RainShotSeconds = 5f, RainDropSeconds = 1.2f;
+        private const float RainPalmDistance = 0.68f * 0.7f, RainPalmHeight = 0.35f * 0.7f;
+        private const float RainDistance = 0.68f, RainHeight = 0.16f;
 
-        /// <summary>Logs how tall the weather palm stood on screen in the shot just filmed (_handsTallest), with a warning under PalmLeastHeight.</summary>
+        /// <summary>
+        /// Logs how tall the weather palm stood on screen in the shot just filmed (_handsTallest), with a warning under
+        /// PalmLeastHeight; under PalmFailHeight it fails the film.
+        /// </summary>
         private void NotePalmSize(string shot)
         {
             var note = $"[DemoCapture] {shot}: the palm stood at most {_handsTallest:P0} of the frame high.";
             if (_handsTallest < PalmLeastHeight) Debug.LogWarning(note + $" (under {PalmLeastHeight:P0})");
             else Debug.Log(note);
+            if (_handsTallest < PalmFailHeight)
+                _subjectFailures.Add($"{shot}: the palm stood at most {_handsTallest:P0} of the frame high, under {PalmFailHeight:P0}");
         }
         /// <summary>The share of the arc's points on screen a frame's slips may cover.</summary>
         private const float RainbowCoverShare = 0.25f;
@@ -3093,6 +3160,20 @@ namespace Worldsmith.Tests
         // than round 12's 0.3 to 0.2 m in 1.2 s, which read as a nudge: from where the island stands round it to the shrine
         // filling the frame's middle.
         private const float ShrinePushSeconds = 1.6f, ShrinePushFrom = 0.4f, ShrinePushTo = 0.16f;
+        /// <summary>Frames before the cut the shrine push-in has come to rest by.</summary>
+        private const int ShrineSettleFrames = 3;
+
+        /// <summary>
+        /// The shrine push-in's ease over a shot of <paramref name="frames"/> frames: smootherstep (no jolt in speed or in its
+        /// change at either end), done ShrineSettleFrames before the last frame and held there, so over the last six frames the
+        /// camera moves at under a twentieth of its top speed.
+        /// </summary>
+        private static float ShrineEase(float t, int frames)
+        {
+            var settle = frames > ShrineSettleFrames + 1 ? 1f - ShrineSettleFrames / (float)(frames - 1) : 1f;
+            var u = Mathf.Clamp01(t / settle);
+            return u * u * u * (u * (u * 6f - 15f) + 10f);
+        }
 
         /// <summary>
         /// The side to push in on the shrine from: of yaws around the one given (the rainbow shot's), the first whose start
@@ -4161,6 +4242,156 @@ namespace Worldsmith.Tests
             for (var i = 0; i < data.Length; i++) data[i] = (byte)(data[i] * k + 0.5f);
         }
 
+        // ---- the desk's edge: the more worlds keep the frame on the desk ----------------------------------------------
+        // Once the room is open (OpenTheRoom) the capture table is a desk with an edge, over a floor near black. Round 10
+        // filmed a black wedge of that floor in the top right corner through both more worlds (1:23.8 to 1:30.5, up to 3.3% of
+        // the frame), which the cut gate, looking at a cut's first frames only, let through. So for the more worlds the four
+        // corners of the frame are cast onto the desk's top: their wide arcs are turned until no pose of the drift sees past
+        // its edge (YawsOnDesk), and any frame whose fit still does is drawn in along its line of sight, as little as it takes
+        // (KeepOnDesk). Then every frame of their shots is measured (NoteDeskVoid): near-black pixels in a corner of the frame
+        // whose ray misses the desk are floor past its edge, and more than DeskVoidMost of the frame fails the film.
+        private const float DeskMostIn = 0.25f;        // metres the camera may be drawn in to keep the frame on the desk
+        private const float DeskYawMostTurn = 12f;     // degrees a more world's arc may be turned to keep on the desk
+        private const float DeskVoidMost = 0.015f;     // share of the frame a corner's void may take
+        private const float DeskVoidReach = 0.4f;      // a corner: where x and y from it, as shares of the frame, add up to less
+        private const int DeskVoidStep = 16;           // pixels between samples
+        private bool _roomOpen;
+        private float _deskIn, _deskInMost, _deskVoidWorst;
+        private int _deskInFrames, _deskVoidFrames;
+        private string _deskVoidWorstShot;
+        private readonly HashSet<string> _deskVoidFailed = new HashSet<string>();
+        private static readonly Vector2[] FrameCorners = { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f) };
+
+        /// <summary>Whether the ray through a viewport point misses the desk's top (it goes past its edge, or never comes down to it).</summary>
+        private bool PastDesk(Vector2 viewport)
+        {
+            if (_table == null) return false;
+            var ray = _cam.ViewportPointToRay(new Vector3(viewport.x, viewport.y, 0f));
+            // In the desk's own frame the cube is a unit box: its top is y = 0.5, its edges x and z = +-0.5.
+            var o = _table.InverseTransformPoint(ray.origin);
+            var v = _table.InverseTransformVector(ray.direction);
+            if (v.y > -1e-6f) return true;
+            var t = (0.5f - o.y) / v.y;
+            if (t <= 0f) return true;
+            var hit = o + v * t;
+            return Mathf.Abs(hit.x) > 0.5f || Mathf.Abs(hit.z) > 0.5f;
+        }
+
+        /// <summary>Whether any corner of the frame, from where the camera is now, sees past the desk.</summary>
+        private bool CornersPastDesk()
+        {
+            foreach (var c in FrameCorners) if (PastDesk(c)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// A more world's wide arc, turned as little as it takes (at most DeskYawMostTurn degrees either way) so that no pose of
+        /// its drift sees past the desk. The arc as given when it already keeps on the desk, when the room isn't open, or when
+        /// no turn does (KeepOnDesk then draws the camera in).
+        /// </summary>
+        private (float start, float end) YawsOnDesk(string mark, float start, float end, Action<float, float> pose)
+        {
+            if (!_roomOpen || _table == null) return (start, end);
+            var t = _cam.transform;
+            var keepPos = t.position;
+            var keepRot = t.rotation;
+            var chosen = float.NaN;
+            for (var step = 0f; step <= DeskYawMostTurn && float.IsNaN(chosen); step += 2f)
+                foreach (var turn in step == 0f ? new[] { 0f } : new[] { step, -step })
+                {
+                    var clear = true;
+                    for (var k = 0; k <= 8 && clear; k++)
+                    {
+                        var u = k / 8f;
+                        pose(Mathf.Lerp(start + turn, end + turn, Ease(u)), u);
+                        clear = !CornersPastDesk();
+                    }
+                    if (clear) { chosen = turn; break; }
+                }
+            t.SetPositionAndRotation(keepPos, keepRot);
+            if (float.IsNaN(chosen))
+            {
+                Debug.LogWarning($"[DemoCapture] {mark}: no turn of the wide arc within {DeskYawMostTurn:F0} degrees keeps every corner on the desk; the camera is drawn in instead.");
+                return (start, end);
+            }
+            if (chosen != 0f) Debug.Log($"[DemoCapture] {mark}: the wide arc turned {chosen:F0} degrees, so the frame keeps on the desk.");
+            return (start + chosen, end + chosen);
+        }
+
+        /// <summary>
+        /// For the more worlds' shots once the room is open: draws the camera in along its line of sight, as little as it takes
+        /// (at most DeskMostIn), until no corner of the frame sees past the desk. In at once when it must, out slowly.
+        /// </summary>
+        private void KeepOnDesk(bool snap)
+        {
+            if (!_roomOpen || _table == null || _moreNow == null) { _deskIn = 0f; return; }
+            var t = _cam.transform;
+            var from = t.position;
+            var need = 0f;
+            if (CornersPastDesk())
+            {
+                t.position = from + t.forward * DeskMostIn;
+                if (CornersPastDesk()) need = DeskMostIn;
+                else
+                {
+                    float lo = 0f, hi = DeskMostIn;
+                    for (var k = 0; k < 10; k++)
+                    {
+                        var mid = (lo + hi) * 0.5f;
+                        t.position = from + t.forward * mid;
+                        if (CornersPastDesk()) lo = mid;
+                        else hi = mid;
+                    }
+                    need = hi;
+                }
+            }
+            _deskIn = snap ? need : Mathf.Max(need, Mathf.Lerp(_deskIn, need, 0.08f));
+            t.position = from + t.forward * _deskIn;
+            if (_deskIn > 1e-4f)
+            {
+                _deskInFrames++;
+                _deskInMost = Mathf.Max(_deskInMost, _deskIn);
+            }
+        }
+
+        /// <summary>
+        /// Measures the frame just written in the more worlds' shots: the share of the frame that is near black (under
+        /// CutDarkLuma), in a corner (DeskVoidReach), and seen past the desk's edge. Over DeskVoidMost fails the film, once a shot.
+        /// </summary>
+        private void NoteDeskVoid()
+        {
+            if (!_roomOpen || _table == null || _moreNow == null || _fadeLevel < 0.999f) return;
+            var data = _frameTex.GetRawTextureData<byte>();
+            int w = _frameTex.width, h = _frameTex.height;
+            if (data.Length < w * h * 3) return; // RGB24, rows packed, the bottom row first
+            int all = 0, past = 0;
+            for (var y = DeskVoidStep / 2; y < h; y += DeskVoidStep)
+                for (var x = DeskVoidStep / 2; x < w; x += DeskVoidStep)
+                {
+                    all++;
+                    var vx = (x + 0.5f) / w;
+                    var vy = (y + 0.5f) / h;
+                    var near = Mathf.Min(vx, 1f - vx) + Mathf.Min(vy, 1f - vy);
+                    if (near >= DeskVoidReach) continue;
+                    var i = (y * w + x) * 3;
+                    var l = (0.2126f * data[i] + 0.7152f * data[i + 1] + 0.0722f * data[i + 2]) / 255f;
+                    if (l >= CutDarkLuma || !PastDesk(new Vector2(vx, vy))) continue;
+                    past++;
+                }
+            if (all == 0) return;
+            _deskVoidFrames++;
+            var share = past / (float)all;
+            if (share > _deskVoidWorst)
+            {
+                _deskVoidWorst = share;
+                _deskVoidWorstShot = $"{_shotName}, frame {_frame - 1}";
+            }
+            if (share <= DeskVoidMost || !_deskVoidFailed.Add(_shotName)) return;
+            var what = $"desk: {_shotName} showed the floor past the desk's edge in a corner, {share:P1} of the frame at frame {_frame - 1} (over {DeskVoidMost:P1})";
+            Debug.LogWarning($"[DemoCapture] {what}.");
+            _subjectFailures.Add(what);
+        }
+
         // ---- the void gate: no cut opens on an empty frame ------------------------------------------------------
         // Round 9's bridge cut opened on two frames of black void (the room not built yet), which the text check, looking
         // at words only, let through. Each cut's first CutFrames frames are measured (their mean luma and the share of the
@@ -4455,6 +4686,7 @@ namespace Worldsmith.Tests
         private void OpenTheRoom()
         {
             if (_table == null) return;
+            _roomOpen = true;
             var book = _app.book.transform;
             // Book-space: the desk runs from well behind the left page to DeskEdge past the spine, and far back.
             const float deskEdge = 0.46f, deskLeft = -1.6f, deskNear = -0.9f, deskFar = 1.4f, deskThick = 0.04f;
@@ -4625,7 +4857,7 @@ namespace Worldsmith.Tests
         {
             var aim = Centre(target);
             var ray = new Ray(_cam.transform.position, (aim - _cam.transform.position).normalized);
-            if (!Hits(ray, target))
+            if (!Reaches(ray, target))
             {
                 // Something in the way: a hand reaches in past the roofs, so look for an angle from which the
                 // target is the first thing a pinch meets, steep angles first, starting from the camera's side.
@@ -4639,7 +4871,7 @@ namespace Worldsmith.Tests
                     {
                         var dir = Quaternion.AngleAxis(yaw, up) * side * Mathf.Cos(tilt * Mathf.Deg2Rad) + up * Mathf.Sin(tilt * Mathf.Deg2Rad);
                         var reach = new Ray(aim + dir * 0.35f, -dir);
-                        if (Hits(reach, target)) { ray = reach; found = true; }
+                        if (Reaches(reach, target)) { ray = reach; found = true; }
                     }
                 if (!found)
                 {
@@ -4676,23 +4908,96 @@ namespace Worldsmith.Tests
             return false;
         }
 
+        /// <summary>
+        /// Whether a pinch along the ray reaches the target: the first thing it meets is the target (Hits) and, for a villager,
+        /// the app's own pick lands on that villager too (AppPick: its ray, and the help it gives a near miss), so a pinch
+        /// meant for one villager can't open a neighbour's cards.
+        /// </summary>
+        private bool Reaches(Ray ray, Transform target)
+        {
+            if (!Hits(ray, target)) return false;
+            var aimed = target.GetComponentInParent<HandTargetable>();
+            if (aimed == null || aimed.kind != TargetKind.Villager) return true;
+            if (!AppPick(ray, out var picked)) return true; // the app's pick can't be read here: Hits alone
+            return picked == aimed;
+        }
+
+        private static MethodInfo _needsAssist, _assist;
+
+        /// <summary>
+        /// What the app's GestureInput would pick for a pinch along the ray, as its OnGesture does: the first thing its ray
+        /// meets, or, when that is nothing, the ground or the atlas, its near-miss help (Assist). False when the app's private
+        /// helpers can't be found (renamed), so the caller falls back to its own check.
+        /// </summary>
+        private bool AppPick(Ray ray, out HandTargetable picked)
+        {
+            picked = null;
+            var input = _app != null ? _app.gestures : null;
+            if (input == null) return false;
+            const BindingFlags any = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
+            if (_needsAssist == null) _needsAssist = typeof(GestureInput).GetMethod("NeedsAssist", any);
+            if (_assist == null) _assist = typeof(GestureInput).GetMethod("Assist", any, null, new[] { typeof(Ray), typeof(Vector3).MakeByRefType() }, null);
+            if (_needsAssist == null || _assist == null) return false;
+            Physics.SyncTransforms();
+            if (Physics.Raycast(ray, out var hit, input.maxDistance, input.layers, QueryTriggerInteraction.Collide))
+                picked = hit.collider.GetComponentInParent<HandTargetable>();
+            if ((bool)_needsAssist.Invoke(null, new object[] { picked }))
+            {
+                var args = new object[] { ray, Vector3.zero };
+                picked = _assist.Invoke(input, args) as HandTargetable;
+            }
+            return true;
+        }
+
+        /// <summary>The villager the app's whisper cards are open for (WorldsmithApp._listening), or null.</summary>
+        private VillagerView WhisperListener()
+        {
+            var field = typeof(WorldsmithApp).GetField("_listening", BindingFlags.NonPublic | BindingFlags.Instance);
+            return field != null ? field.GetValue(_app) as VillagerView : null;
+        }
+
+        /// <summary>Logs the three cards the hero's whisper will offer today (as the app deals them), and whether one names Ilsa.</summary>
+        private static void LogWhisperDeck(WorldDirector director, VillagerView hero)
+        {
+            var sim = director != null ? director.Simulation : null;
+            var plan = hero != null && hero.State != null ? hero.State.Plan : null;
+            if (sim == null || sim.World == null || plan == null) return;
+            var cards = WhisperCards.For(plan, sim.World.villagers, sim.Day, sim.World);
+            var ilsa = cards.Find(c => c != null && c.IndexOf(WhisperNeighbour, StringComparison.Ordinal) >= 0);
+            Debug.Log($"[DemoCapture] Whisper: {hero.name}'s cards on day {sim.Day}: \"{string.Join("\" / \"", cards)}\"; " +
+                      $"{(ilsa != null ? $"the film takes \"{ilsa}\"" : $"none names {WhisperNeighbour}, so the film takes another neighbour's or the bottom card")}.");
+        }
+
         // ---- the whisper choice ---------------------------------------------------------------------------------
         private const float WhisperShotSeconds = 2.4f;    // the fan up, the hand reaching in, and the pinch closing on a card
         private const float WhisperHandAt = 1.3f;         // when the ghost hand starts to reach for the card, seconds in
         private const float WhisperFoldMinSeconds = 0.3f; // the least the camera holds on the fan as it folds
         private const float WhisperFoldMaxSeconds = 0.6f; // ... and the most, waiting for the last card to go
 
+        /// <summary>The neighbour whose whisper card the film takes when the hero's cards name her.</summary>
+        private const string WhisperNeighbour = "Ilsa";
+
         /// <summary>
-        /// The whisper card the film takes: the one that names Ilsa, else one that names another villager of this world (a
-        /// rumour about a neighbour makes the reply that sounds most like a person), else the bottom card of the stack.
+        /// The whisper card the film takes: the gossip card about Ilsa ("Ilsa talks about you when you leave.", whose reply,
+        /// "What does Ilsa say about me? Typical.", is the film's best joke), else another mischief card that names her, else
+        /// any card that names her, else one that names another villager of this world (a rumour about a neighbour makes the
+        /// reply that sounds most like a person), else the bottom card of the stack. Round 10's judges asked for the Ilsa card
+        /// to be pinned: the deck's draw had decided the joke.
         /// </summary>
         private static CardView WhisperCardToTake(Transform island, List<Worldsmith.Core.VillagerPlan> villagers, string heroName)
         {
-            CardView named = null;
+            CardView named = null, ilsa = null;
+            var ilsaRank = 0;
             foreach (var c in UnityEngine.Object.FindObjectsByType<CardView>())
             {
                 if (c == null || string.IsNullOrEmpty(c.Text) || c.transform.parent != island || c.Leaving) continue;
-                if (c.Text.IndexOf("Ilsa", StringComparison.Ordinal) >= 0) return c;
+                if (c.Text.IndexOf(WhisperNeighbour, StringComparison.Ordinal) >= 0)
+                {
+                    var rank = c.Text.IndexOf("talks about you", StringComparison.OrdinalIgnoreCase) >= 0 ? 3
+                             : c.Intent == (int)WhisperIntent.Mischief ? 2 : 1;
+                    if (rank > ilsaRank) { ilsa = c; ilsaRank = rank; }
+                    continue;
+                }
                 if (named != null || villagers == null) continue;
                 foreach (var v in villagers)
                 {
@@ -4700,7 +5005,7 @@ namespace Worldsmith.Tests
                     if (c.Text.IndexOf(v.name, StringComparison.Ordinal) >= 0) { named = c; break; }
                 }
             }
-            return named ?? LowestWhisperCard(island);
+            return ilsa ?? named ?? LowestWhisperCard(island);
         }
 
         /// <summary>Whether any whisper card still hangs on the island (folding or flying included).</summary>
