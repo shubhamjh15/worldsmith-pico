@@ -573,8 +573,10 @@ namespace Worldsmith.Tests
             //    over the pages (never past their edge into the room: round 6 filmed two specks floating beyond the far edge),
             //    on no words at all (the footer's day included, as wide as "Night N" will be), and as little as it can over the
             //    island or a rainbow, nearest the island among equals. Round 11's low framing had no such spot at all (the
-            //    hands stood across "Day 1"), so the framings tried first look down on the open left page from high over
-            //    the reader's side, where the hands fit between the seed sentence and the footer. Night then eases out from
+            //    hands stood across "Day 1"), and round 12's answer, 74 degrees down from a metre off, made the island a flat
+            //    map and the hands 3% of the frame; so the framings look down on the open left page from the reader's side
+            //    at no more than 55 degrees, near enough that the hands stand at least 9% of the frame high (a gate of the
+            //    film's own), the island kept in the frame. Night then eases out from
             //    the same framing, so the two are one camera move, and their labels are planned as one. The coach's own
             //    stretch hands are kept out of the sun and rainbow shots. Held still: no turn toward a speech slip here.
             var stretchAt = StretchSpot(out var stretchFraming);
@@ -595,9 +597,16 @@ namespace Worldsmith.Tests
                                       ticks++;
                                   }
                                   NoteHandOverPaper();
+                                  NoteHandsHeight();
                               });
             _steady = false;
             HideGhost();
+            // Round 12's hands were 3% of the frame high: a stretch whose hands never stand StretchLeastHands high fails.
+            Debug.Log($"[DemoCapture] Stretch: filmed {stretchFraming.Elevation:F0} degrees down; the hands stood at most {_handsTallest:P0} of the frame high.");
+            if (_handsTallest < StretchLeastHands)
+                _subjectFailures.Add($"stretch: the ghost hands stood at most {_handsTallest:P0} of the frame high, under {StretchLeastHands:P0}");
+            if (stretchFraming.Elevation > StretchMostElevation + 0.5f)
+                _subjectFailures.Add($"stretch: filmed {stretchFraming.Elevation:F0} degrees down, steeper than {StretchMostElevation:F0}");
             Debug.Log($"[DemoCapture] Stretch: {ticks} clock ticks; the hands' least share over the paper while shown {(_handOverPaper <= 1f ? _handOverPaper.ToString("P0") : "n/a")}.");
             // Round 6's stretch hands floated in the dark past the page's far edge: a hand mostly off the paper fails the film.
             if (_handOverPaper < HandOverPaperLeast)
@@ -2017,21 +2026,35 @@ namespace Worldsmith.Tests
         {
             public Vector3 Aim;
             public float Yaw, Distance, Height;
+
+            /// <summary>Degrees the camera looks down on the aim from above the paper.</summary>
+            public float Elevation => Mathf.Atan2(Height, Mathf.Max(1e-4f, Distance)) * Mathf.Rad2Deg;
         }
 
-        // The stretch's framings, tried in turn; the first with a spot clear of every word is taken. First, high over the
-        // reader's side of the open left page (aim across and away on the atlas, degrees above the paper, metres from the
-        // aim): seen from there, the hands' whole reach fits on the paper between the seed sentence and the footer, with
-        // the island whole on the right. Round 11's framing (low, from the night shot's side) is kept after them: from
-        // there the hands' standing reach is taller on screen than the paper between the seed sentence and the footer.
-        private static readonly (float across, float away, float elevation, float range)[] StretchHigh =
+        // The stretch's framings, every one tried: over the reader's side of the open left page (aim across and away on the
+        // atlas, degrees above the paper, metres from the aim, yaw), never steeper than StretchMostElevation and near
+        // enough that the hands stand StretchLeastHands of the frame high. Round 12 took the first framing with a clear
+        // spot, 74 degrees down from a metre off: the island was a flat map and the hands 3% of the frame, cream on cream.
+        // Round 11's framing (low, from the night shot's side) is kept after them.
+        private static readonly (float across, float away, float elevation, float range, float yaw)[] StretchHigh = StretchHighFramings();
+
+        private static (float, float, float, float, float)[] StretchHighFramings()
         {
-            (-0.14f, -0.02f, 74f, 1.05f),
-            (-0.16f, -0.02f, 74f, 1f),
-            (-0.18f, -0.04f, 74f, 1f),
-            (-0.16f, -0.02f, 68f, 0.9f),
-            (-0.16f, -0.02f, 64f, 0.82f),
-        };
+            var list = new List<(float, float, float, float, float)>();
+            foreach (var elevation in new[] { 55f, 51f, 47f })
+                foreach (var range in new[] { 0.64f, 0.74f, 0.86f })
+                    foreach (var yaw in new[] { 0f, -12f, 12f })
+                        list.Add((-0.14f, -0.02f, elevation, range, yaw));
+            return list.ToArray();
+        }
+
+        /// <summary>The steepest the stretch may be filmed, degrees above the paper (round 12: 74, a god's-eye map).</summary>
+        private const float StretchMostElevation = 55f;
+        /// <summary>The least height of the two hands' outline on screen, a share of the frame: a gesture that reads.</summary>
+        private const float StretchLeastHands = 0.09f;
+        // Costs: per degree of elevation over 45, per share of the frame the hands fall short of 14%, and per share of the
+        // island's outline outside the frame (it is what the stretch acts on: it stays in the shot).
+        private const float StretchElevationCost = 0.02f, StretchSmallHandsCost = 1f, StretchIslandOutCost = 0.5f;
         private const float StretchAimAcross = -0.05f, StretchAimAway = 0.01f;
         private const float StretchYaw = 24f, StretchDistance = 0.6f, StretchHeight = 0.38f;
         // How much further back (a share of the shot's distance and height) round 11's framing may stand, tried in turn.
@@ -2078,7 +2101,11 @@ namespace Worldsmith.Tests
             var bestWords = float.MaxValue;
             var bestSubjects = false;
             var bestIndex = -1;
+            var bestBig = false;
+            var bestTall = 0f;
             framing = default;
+            var handPoints = new List<Vector3>();
+            var steep = 0;
             var tried = 0;
             var words = new List<Rect>();
             var others = new List<(Rect rect, float weight)>();
@@ -2098,6 +2125,7 @@ namespace Worldsmith.Tests
             foreach (var candidate in StretchFramings())
             {
                 index++;
+                if (candidate.Elevation > StretchMostElevation + 0.01f) { steep++; continue; }
                 // The labels this framing's plan would keep down, as PlanLabels will decide them for the shot.
                 planned.Clear();
                 KeepDownFor(StretchPlan(candidate), planned);
@@ -2111,13 +2139,21 @@ namespace Worldsmith.Tests
                 var cam = _cam.transform.position;
                 StretchWords(planned, words);
                 others.Clear();
+                // The framing's own costs: how steep it looks down, and how much of the island it leaves out of the frame.
+                var framingCost = StretchElevationCost * Mathf.Max(0f, candidate.Elevation - 45f);
                 if (island != null)
                 {
                     corners.Clear();
                     var half = island.islandSize * 0.5f;
                     for (var k = 0; k < 8; k++)
                         corners.Add(island.transform.TransformPoint(new Vector3(k % 2 == 0 ? -half : half, (k / 4) == 0 ? 0f : island.TopY + 0.04f, (k / 2) % 2 == 0 ? -half : half)));
-                    if (ViewRect(corners, out var ir)) others.Add((ir, StretchIslandWeight));
+                    if (ViewRect(corners, out var ir))
+                    {
+                        others.Add((ir, StretchIslandWeight));
+                        var area = Mathf.Max(1e-6f, ir.width * ir.height);
+                        framingCost += StretchIslandOutCost * (1f - OverlapArea(ir, new Rect(0f, 0f, 1f, 1f)) / area);
+                    }
+                    else framingCost += StretchIslandOutCost;
                 }
                 var arc = _app.weather != null ? _app.weather.Rainbow : null;
                 if (arc != null)
@@ -2153,26 +2189,32 @@ namespace Worldsmith.Tests
                             if (IntoThings(corners)) { intoThings++; continue; }
                             if (OverPaper(corners) < StretchOverPaper) { offPaper++; continue; }
                             tried++;
+                            // The hands' own outline (no safety margin) on screen: how tall the gesture reads.
+                            var tall = StretchReach(at, cam, up, handPoints, margin: false) && ViewRect(handPoints, out var hands) ? hands.height : 0f;
+                            var big = tall >= StretchLeastHands;
                             var covered = 0f;
                             foreach (var rect in words) covered += OverlapArea(reach, rect);
                             var cost = covered > 0f ? 1f + 10f * covered : 0f;
                             foreach (var (rect, weight) in others) cost += weight * OverlapArea(reach, rect);
                             cost += StretchNearIsland * Vector3.Distance(pinch, islandTop);
-                            // A framing that keeps the subjects up beats any that doesn't; then the cheaper spot.
-                            if ((subjects && !bestSubjects) || (subjects == bestSubjects && cost < bestCost))
+                            cost += framingCost + StretchSmallHandsCost * Mathf.Max(0f, 0.14f - tall);
+                            // A framing that keeps the subjects up beats any that doesn't; then hands big enough to read beat
+                            // hands that aren't; then the cheaper spot.
+                            if ((subjects && !bestSubjects) || (subjects == bestSubjects && ((big && !bestBig) || (big == bestBig && cost < bestCost))))
                             {
-                                bestCost = cost; bestWords = covered; bestSubjects = subjects; best = at;
+                                bestCost = cost; bestWords = covered; bestSubjects = subjects; best = at; bestBig = big; bestTall = tall;
                                 framing = candidate; bestIndex = index; wordCount = words.Count;
                             }
                         }
-                if (bestSubjects && bestWords <= 0f) break; // a spot clear of every word, the subjects up: no need to look further
             }
             if (bestIndex < 0) framing = StretchFallback();
             // The shot is framed afresh by its own first frame; leave the camera where the chosen framing put it meanwhile.
             StretchHold(framing)(0f);
             var aim = _anchor.InverseTransformPoint(framing.Aim);
             Debug.Log($"[DemoCapture] Stretch hands at {(_anchor.InverseTransformPoint(best)).ToString("F2")} in the atlas's frame, " +
-                      $"framing {bestIndex} (aim {aim.ToString("F2")}, yaw {framing.Yaw:F0}, {framing.Distance:F2} m out, {framing.Height:F2} m up), " +
+                      $"framing {bestIndex} (aim {aim.ToString("F2")}, yaw {framing.Yaw:F0}, {framing.Distance:F2} m out, {framing.Height:F2} m up, " +
+                      $"{framing.Elevation:F0} degrees down; {steep} steeper than {StretchMostElevation:F0} passed over), hands {bestTall:P0} of the frame high " +
+                      $"({(bestBig ? "big enough" : $"under {StretchLeastHands:P0}")}), " +
                       $"clear of {wordCount} texts ({tried} spots over the paper and clear of the edge tried, {offPaper} off the paper or over the island, " +
                       $"{intoThings} into the island, a building or the paper, {subjectsDown} framings that would keep the seed sentence or the name down, cost {bestCost:F4}, " +
                       $"{(bestWords > 0f ? $"covering {bestWords:F4} of the frame's words" : "no words covered")}).");
@@ -2182,11 +2224,11 @@ namespace Worldsmith.Tests
         /// <summary>The stretch's framings in the order StretchSpot tries them: StretchHigh, then round 11's, further back in turn.</summary>
         private IEnumerable<StretchFraming> StretchFramings()
         {
-            foreach (var (across, away, elevation, range) in StretchHigh)
+            foreach (var (across, away, elevation, range, yaw) in StretchHigh)
                 yield return new StretchFraming
                 {
                     Aim = OnBook(across, 0.03f, away),
-                    Yaw = 0f,
+                    Yaw = yaw,
                     Distance = range * Mathf.Cos(elevation * Mathf.Deg2Rad),
                     Height = range * Mathf.Sin(elevation * Mathf.Deg2Rad),
                 };
@@ -2272,7 +2314,7 @@ namespace Worldsmith.Tests
         /// side, each hand (about 17 cm long at full size, scaled by GhostHand.StretchScale) standing up and out from its
         /// pinch, with a margin all round for its width and the turn it keeps toward the scene.
         /// </summary>
-        private static bool StretchReach(Vector3 at, Vector3 viewer, Vector3 up, List<Vector3> into)
+        private static bool StretchReach(Vector3 at, Vector3 viewer, Vector3 up, List<Vector3> into, bool margin = true)
         {
             into.Clear();
             var toward = Vector3.ProjectOnPlane(at - viewer, up);
@@ -2281,7 +2323,8 @@ namespace Worldsmith.Tests
             var right = Vector3.Cross(up, toward);
             var centre = at + up * GhostHand.StretchLift;
             var length = 0.17f * GhostHand.StretchScale;
-            var margin = 0.035f * GhostHand.StretchScale + 0.01f;
+            // Half the hand's width, and (unless only its outline is wanted) a centimetre more for its turn toward the scene.
+            var around = 0.035f * GhostHand.StretchScale + (margin ? 0.01f : 0f);
             foreach (var half in new[] { GhostHand.StretchStart, GhostHand.StretchHalf })
                 foreach (var side in new[] { -1f, 1f })
                 {
@@ -2291,8 +2334,8 @@ namespace Worldsmith.Tests
                     var hand = tip - GhostHand.StretchFingers(right, up, toward, side) * length;
                     foreach (var p in new[] { tip, hand })
                         for (var k = 0; k < 8; k++)
-                            into.Add(p + up * (k % 2 == 0 ? -margin : margin) + toward * ((k / 2) % 2 == 0 ? -margin : margin)
-                                       + right * (k < 4 ? -margin : margin));
+                            into.Add(p + up * (k % 2 == 0 ? -around : around) + toward * ((k / 2) % 2 == 0 ? -around : around)
+                                       + right * (k < 4 ? -around : around));
                 }
             return true;
         }
@@ -2385,6 +2428,18 @@ namespace Worldsmith.Tests
         private readonly List<Vector3> _handPoints = new List<Vector3>();
 
         /// <summary>Measures how much of the ghost hand (every shown piece's box) lies over the open pages this frame.</summary>
+        private float _handsTallest;   // the tallest the ghost hands have stood on screen this shot, a share of the frame
+
+        /// <summary>Notes how tall the ghost hand's pieces stand together on screen this frame (_handsTallest).</summary>
+        private void NoteHandsHeight()
+        {
+            HandRects(_handRects);
+            if (_handRects.Count == 0) return;
+            float y0 = float.MaxValue, y1 = float.MinValue;
+            foreach (var r in _handRects) { y0 = Mathf.Min(y0, r.yMin); y1 = Mathf.Max(y1, r.yMax); }
+            _handsTallest = Mathf.Max(_handsTallest, Mathf.Clamp01(y1) - Mathf.Clamp01(y0));
+        }
+
         private void NoteHandOverPaper()
         {
             var hand = GhostHand.Current;
