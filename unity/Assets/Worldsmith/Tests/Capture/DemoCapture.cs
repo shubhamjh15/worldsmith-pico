@@ -74,6 +74,7 @@ namespace Worldsmith.Tests
             Directory.CreateDirectory(_frames);
             Directory.CreateDirectory(_stills);
             File.WriteAllText(Path.Combine(root, "shots.txt"), "");
+            File.WriteAllText(Path.Combine(root, "crops.txt"), "");
 
             Time.captureFramerate = Fps;
             SceneManager.LoadScene("Worldsmith");
@@ -982,6 +983,7 @@ namespace Worldsmith.Tests
                       $"{_deskVoidFrames} frames checked for floor past the desk's edge in a corner, at worst {_deskVoidWorst:P1} of the frame" +
                       $"{(_deskVoidWorstShot != null ? $" ({_deskVoidWorstShot})" : "")}.");
 
+            FinishCrop();
             LogTextCheck();
             LogSubjects();
             VillagerView.SlipCamera = null;
@@ -1101,9 +1103,17 @@ namespace Worldsmith.Tests
         private IEnumerator Shot(float seconds, Action<float> move, float at = -1f, string still = null, string mark = null, bool fit = false,
                                  ShotPath plan = null, bool continues = false, Action<int> afterFrame = null)
         {
-            // Where each shot starts, by frame, so the trailer can be cut from the film without guessing.
-            if (mark != null) File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "shots.txt"), $"{mark} {_frame}\n");
-            if (mark != null) _shotName = mark;
+            // Where each shot starts, by frame, so the trailer can be cut from the film without guessing: every cut, not
+            // only the marked ones (round 11's shots.txt left out five hard cuts, the night close and the coda's inner
+            // shots among them). A cut with no mark of its own is named for the marked shot before it, numbered:
+            // "night.1", "night.2". A marked shot that carries on the one before is still written, as before.
+            if (mark != null) { _shotName = mark; _shotPart = 0; }
+            if (mark != null || !continues)
+            {
+                var label = mark ?? $"{_shotName}.{++_shotPart}";
+                File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "shots.txt"), $"{label} {_frame}\n");
+                StartCrop(label);
+            }
             if (!continues) _shotStart = _frame; // a cut: the text check holds the next OpeningFrames frames to no problem at all
             var frames = Mathf.RoundToInt(seconds * Fps);
             var stillFrame = at >= 0f ? Mathf.RoundToInt(at * Fps) : -1;
@@ -1292,6 +1302,7 @@ namespace Worldsmith.Tests
             far = near + dir * SeedFarther;
         }
         private string _shotName = "opening";
+        private int _shotPart;   // cuts since the last marked shot, for the names of unmarked ones in shots.txt
 
         private void ShowGhost(GhostGesture gesture, Vector3 at)
         {
@@ -4094,6 +4105,8 @@ namespace Worldsmith.Tests
                     if (covered > 0.03f * rect.width * rect.height) TextProblem(text, kind, "lies under the ghost hand", serious: true);
                 }
 
+            NoteCrop();
+
             // A problem not seen this check has ended; one seen in more than LastingFrames frames in a row fails the film.
             _textGone.Clear();
             foreach (var key in _textRuns.Keys) if (!_textSeen.Contains(key)) _textGone.Add(key);
@@ -4401,6 +4414,7 @@ namespace Worldsmith.Tests
                 total += kv.Value;
                 sb.Append(sb.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value);
             }
+            Debug.Log($"[DemoCapture] Vertical: {_cropShots - _cropWide} of {_cropShots} shots cropped to 9:16 round what they show, {_cropWide} letterboxed whole.");
             Debug.Log($"[DemoCapture] Text check: {total} problem sightings in {_textChecks} checked frames ({_textLogged.Count} distinct)" +
                       $"{(total > 0 ? ": " + sb : "")}; {_slipsHushed} cut slips taken down; labels: {_labelsPlanned} kept off for whole shots, " +
                       $"{_labelsKeptDown} kept down as they appeared, {_labelsDropped} taken down mid-shot" +
@@ -4410,6 +4424,66 @@ namespace Worldsmith.Tests
         }
 
         private void Still(string name) => Write(_stillRt, _stillTex, Path.Combine(_stills, name + ".png"), jpg: false);
+
+        // ---- the vertical cut's crop -------------------------------------------------------------------------
+        // The 9:16 copy (capture.yml) is cut from the 16:9 frames shot by shot. For each cut (each line of shots.txt)
+        // crops.txt holds what the shot keeps in view across all its checked frames: the camera's aim (the middle of the
+        // frame, AimHalf either side) and every text on show, as a span across the frame. A span that fits a 9:16 crop
+        // with CropMargin to spare gets a crop centred on it ("crop" and the centre, 0 to 1 across); a wider one, a book
+        // wide or a slip far from the aim, keeps the whole frame letterboxed over a blur ("wide"), so the vertical never
+        // cuts a word the text check passed. Round 11's vertical was the 16:9 frame letterboxed for the whole film.
+
+        /// <summary>A 9:16 crop of the full frame height, as a share of the frame's width.</summary>
+        private const float CropShare = FrameH * 9f / 16f / FrameW;
+        private const float CropMargin = 0.015f;
+        private const float AimHalf = 0.06f;
+        private string _cropLabel;
+        private int _cropStart = -1, _cropShots, _cropWide;
+        private float _cropMin, _cropMax;
+
+        /// <summary>Ends the crop of the shot before (if any) and starts one for the shot <paramref name="label"/> from this frame.</summary>
+        private void StartCrop(string label)
+        {
+            FinishCrop();
+            _cropLabel = label;
+            _cropStart = _frame;
+            _cropMin = 0.5f - AimHalf;
+            _cropMax = 0.5f + AimHalf;
+        }
+
+        /// <summary>Widens the shot's span by every text on show this check (the part of it inside the frame).</summary>
+        private void NoteCrop()
+        {
+            if (_cropStart < 0) return;
+            foreach (var (_, rect, _) in _shown)
+            {
+                var x0 = Mathf.Clamp01(rect.xMin);
+                var x1 = Mathf.Clamp01(rect.xMax);
+                if (x1 <= x0 || rect.yMax < 0f || rect.yMin > 1f) continue;
+                _cropMin = Mathf.Min(_cropMin, x0);
+                _cropMax = Mathf.Max(_cropMax, x1);
+            }
+        }
+
+        /// <summary>Writes the shot now ending to crops.txt: its first and last frames (the last not included) and its crop.</summary>
+        private void FinishCrop()
+        {
+            if (_cropStart < 0) return;
+            var start = _cropStart;
+            _cropStart = -1;
+            if (_frame <= start) return;
+            var fits = _cropMax - _cropMin + 2f * CropMargin <= CropShare;
+            var half = CropShare * 0.5f;
+            var centre = Mathf.Clamp((_cropMin + _cropMax) * 0.5f, half, 1f - half);
+            _cropShots++;
+            if (!fits) _cropWide++;
+            var line = fits
+                ? $"{_cropLabel} {start} {_frame} crop {centre.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)}"
+                : $"{_cropLabel} {start} {_frame} wide";
+            File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "crops.txt"), line + "\n");
+            if (!fits)
+                Debug.Log($"[DemoCapture] Vertical: {_cropLabel} keeps {_cropMin:F2} to {_cropMax:F2} across the frame, wider than a 9:16 crop; letterboxed.");
+        }
 
         /// <summary>The chronicle shot's length (round 13's 6 s less the fade, which now closes the film after the more worlds).</summary>
         private const float ChronicleSeconds = 4.5f;

@@ -2,8 +2,8 @@
 # devlogs is the app itself, not a mock-up. Runs the PlayMode test Worldsmith.Tests.DemoCapture in the
 # same Unity 6000.6.12f1 image the APK build uses, under a virtual display with software OpenGL, then
 # joins the frames and the frame-locked sound it records into a 1080p landscape cut and a 1080x1920
-# vertical cut with ffmpeg. The vertical cut keeps the whole frame (nothing the text checks passed is cropped
-# away), set across the middle of a soft, blurred copy of itself.
+# vertical cut with ffmpeg. The vertical cut is cropped shot by shot round what each shot keeps in view
+# (capture/crops.txt), and keeps the whole frame over a soft, blurred copy of itself wherever a crop would cut a word.
 # A capture whose sound or on-screen text is bad fails the test (FilmSound, DemoCapture's text check); the videos are
 # still joined and uploaded so the fault can be seen and heard, and the job stays red.
 # Passthrough can't be filmed this way: the island sits on a plain dark table, and the footage is
@@ -247,13 +247,70 @@ jobs:
           ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg "${audio_in[@]}" -map 0:v:0 "${audio_out[@]}" \
             -vf "scale=1920:1080:flags=lanczos,format=yuv420p" -c:v libx264 -preset slow -crf 16 -movflags +faststart \
             capture/worldsmith-in-engine-1080p.mp4
-          # The vertical cut: no blind centre crop (round 5's cut "A deser", "nbow! Over" and the tabs in half). The whole
-          # 16:9 frame, 1080 wide, sits across the middle of a 1080x1920 frame filled with a blurred, darkened, enlarged
-          # copy of itself, so every word the text checks passed stays whole and the frame never shows bare bars.
-          ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg "${audio_in[@]}" \
-            -filter_complex "[0:v]split=2[fg][bg];[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=12:2,eq=brightness=-0.08:saturation=0.8,scale=1080:1920:flags=bicubic[back];[fg]scale=1080:-2:flags=lanczos[front];[back][front]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]" \
-            -map "[v]" "${audio_out[@]}" -c:v libx264 -preset slow -crf 17 -movflags +faststart \
-            capture/worldsmith-in-engine-vertical.mp4
+          # The vertical cut, shot by shot (round 11's was the 16:9 frame letterboxed for the whole film). DemoCapture
+          # writes capture/crops.txt: for every cut, its frames and either a 9:16 crop centred on what the shot keeps in
+          # view (the camera's aim and every word on show, with a margin) or "wide" when that is wider than a 9:16 crop
+          # (a book wide, a slip far from the aim). Cropped shots fill the 1080x1920 frame; wide ones keep the whole
+          # 16:9 frame, 1080 wide, across the middle of a blurred, darkened, enlarged copy of itself, so no word the text
+          # checks passed is cut (round 5's blind centre crop cut "A deser" and "nbow! Over"). Without crops.txt (or with
+          # one that doesn't read) the whole film is letterboxed, as before.
+          wide_graph='[0:v]split=2[fg][bg];[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=12:2,eq=brightness=-0.08:saturation=0.8,scale=1080:1920:flags=bicubic[back];[fg]scale=1080:-2:flags=lanczos[front];[back][front]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]'
+          graph="$wide_graph"
+          if [ -s capture/crops.txt ]; then
+            if shot_graph=$(python3 - capture/crops.txt "$n" <<'PY'
+          import sys
+          path, frames = sys.argv[1], int(sys.argv[2])
+          shots = []
+          for raw in open(path):
+              t = raw.split()
+              if not t:
+                  continue
+              if t[-1] == "wide" and len(t) >= 4:
+                  start, end, centre = int(t[-3]), int(t[-2]), None
+              elif len(t) >= 5 and t[-2] == "crop":
+                  start, end, centre = int(t[-4]), int(t[-3]), float(t[-1])
+                  if not 0.0 <= centre <= 1.0:
+                      sys.exit("crop centre out of range: " + raw.strip())
+              else:
+                  sys.exit("unreadable line: " + raw.strip())
+              if end <= start:
+                  sys.exit("empty shot: " + raw.strip())
+              shots.append((start, end, centre))
+          shots.sort()
+          if not shots or shots[0][0] != 0 or shots[-1][1] < frames:
+              sys.exit("crops.txt does not cover frames 0 to %d" % frames)
+          for (a, b, _), (c, d, _) in zip(shots, shots[1:]):
+              if c != b:
+                  sys.exit("crops.txt has a gap or an overlap at frame %d" % b)
+          # The crop's centre across the frame, frame by frame (n counts from 0); wide shots crop the middle, unseen.
+          centre = "+".join("between(n,%d,%d)*%.4f" % (a, b - 1, c if c is not None else 0.5) for a, b, c in shots)
+          wide = "+".join("between(n,%d,%d)" % (a, b - 1) for a, b, c in shots if c is None)
+          tall = "crop=w=trunc(ih*9/16/2)*2:h=ih:x='clip((%s)*iw-ow/2,0,iw-ow)':y=0,scale=1080:1920:flags=lanczos" % centre
+          box = "[b]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=12:2,eq=brightness=-0.08:saturation=0.8,scale=1080:1920:flags=bicubic[back];[f]scale=1080:-2:flags=lanczos[front];[back][front]overlay=(W-w)/2:(H-h)/2[box]"
+          if wide:
+              print("[0:v]split=3[c][f][b];[c]%s[tall];%s;[tall][box]overlay=0:0:enable='%s',format=yuv420p[v]" % (tall, box, wide))
+          else:
+              print("[0:v]%s,format=yuv420p[v]" % tall)
+          print("%d of %d shots cropped to 9:16, %d letterboxed" % (sum(c is not None for _, _, c in shots), len(shots), sum(c is None for _, _, c in shots)), file=sys.stderr)
+          PY
+            ); then
+              graph="$shot_graph"
+            else
+              echo "::warning::capture/crops.txt could not be read; the vertical cut is letterboxed whole."
+            fi
+          else
+            echo "::warning::capture/crops.txt is missing; the vertical cut is letterboxed whole."
+          fi
+          vertical() {
+            ffmpeg -hide_banner -loglevel error -y -framerate 30 -i capture/frames/f%05d.jpg "${audio_in[@]}" \
+              -filter_complex "$1" -map "[v]" "${audio_out[@]}" -c:v libx264 -preset slow -crf 17 -movflags +faststart \
+              capture/worldsmith-in-engine-vertical.mp4
+          }
+          if ! vertical "$graph"; then
+            [ "$graph" != "$wide_graph" ] || exit 1
+            echo "::warning::the shot-by-shot vertical cut failed; letterboxed whole instead."
+            vertical "$wide_graph"
+          fi
           if [ -s capture/audio.wav ]; then
             ffmpeg -hide_banner -nostats -i capture/worldsmith-in-engine-1080p.mp4 -map 0:a:0 -af ebur128 -f null - 2>&1 | grep -E "^\s+I:" | tail -n 1 || true
           fi
@@ -365,6 +422,7 @@ jobs:
             capture/audio.wav
             capture/stills/
             capture/shots.txt
+            capture/crops.txt
             capture/results.xml
             capture/editor.log
           if-no-files-found: warn
@@ -379,6 +437,7 @@ jobs:
             capture/audio.wav
             capture/stills/
             capture/shots.txt
+            capture/crops.txt
             capture/results.xml
             capture/editor.log
           if-no-files-found: warn
