@@ -125,6 +125,9 @@ namespace Worldsmith.Tests
                 {
                     if (bed.Samples == null) continue;
                     Place(bed.At, bed.SpatialBlend, bed.MinDistance, bed.MaxDistance, bed.Level, out var gain, out var pan);
+                    // An unspatialised bed sits where its own Pan puts it (each bed is a hard left and right pair), as the
+                    // engine plays it through panStereo; without this the pair would fold to the centre here.
+                    if (bed.SpatialBlend < 0.01f) pan = Mathf.Clamp(bed.Pan, -1f, 1f);
                     _mix.Bed(bed.Name, bed.Samples, PaperSynth.SampleRate, gain, pan);
                 }
             var chunk = _mix.Render(_perFrame);

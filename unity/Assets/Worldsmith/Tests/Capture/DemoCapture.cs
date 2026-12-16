@@ -3390,7 +3390,8 @@ namespace Worldsmith.Tests
         private static bool Hits(Ray ray, Transform target)
         {
             Physics.SyncTransforms(); // colliders that moved this frame, as the app's own casts see them
-            var hits = Physics.RaycastAll(ray, 3f, ~0, QueryTriggerInteraction.Collide);
+            // Pinches pass through the landmark's sight colliders, as the app's gesture layers do.
+            var hits = Physics.RaycastAll(ray, 3f, ~(1 << IslandBuilder.LandmarkLayer), QueryTriggerInteraction.Collide);
             Array.Sort(hits, (x, y) => x.distance.CompareTo(y.distance));
             foreach (var hit in hits)
             {
