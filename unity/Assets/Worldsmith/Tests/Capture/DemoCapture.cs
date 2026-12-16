@@ -719,6 +719,10 @@ namespace Worldsmith.Tests
             _steady = true;
             _handsTallest = 0f;
             var stretchIsland = 1f;
+            //    The hands are held over the village now, where the villagers' slips hang: a line said under them waits
+            //    (HoldLinesUnderHands) and is said again the moment the hands have gone, so no words are filmed under a hand.
+            _heldUnderHands.Clear();
+            _eachFrame = HoldLinesUnderHands;
             yield return Shot(GhostHand.StretchLoopSeconds, stretchHold, mark: "stretch", plan: StretchPlan(stretchFraming),
                               afterFrame: i =>
                               {
@@ -735,6 +739,8 @@ namespace Worldsmith.Tests
                               });
             _steady = false;
             HideGhost();
+            _eachFrame = null;
+            SayLinesHeldUnderHands();
             // Round 12's hands were 3% of the frame high: a stretch whose hands never stand StretchLeastHands high fails.
             Debug.Log($"[DemoCapture] Stretch: filmed {stretchFraming.Elevation:F0} degrees down; the hands stood at most {_handsTallest:P0} of the frame high.");
             if (_handsTallest < StretchLeastHands)
@@ -2941,8 +2947,13 @@ namespace Worldsmith.Tests
             var wordCount = 0;
             var bestWhole = false;
             var bestIslandIn = 0f;
+            var bestOnIsland = false;
+            var onIslandSpots = 0;
             var notWhole = 0;
+            var islandMiddle = island != null ? island.transform.position : islandTop;
+            var lifts = new float[StretchHeights.Length + 1];
             var planned = new List<TMP_Text>();
+            StretchSolids(island);
             // Round 10 put the hands on the seed sentence (cost 0.0161, "no words covered"): the sun and rainbow shots' plans
             // had kept the page text down, and it was still down here, so the hands were placed as if the page had no words,
             // and then the stretch shot's own plan showed it again under them. The words the stretch must keep clear of are
@@ -3005,9 +3016,17 @@ namespace Worldsmith.Tests
                 var halfD = _app.book.pageDepth * 0.5f - 0.02f;
                 for (var across = -halfW; across <= halfW + 1e-4f; across += 0.02f)
                     for (var away = -halfD; away <= halfD + 1e-4f; away += 0.02f)
-                        foreach (var lift in StretchHeights)
+                    {
+                        // The heights tried: low over the paper (StretchHeights), and, over the island, just high enough that
+                        // the pinch (the hands' lowest point) clears the roofs and the landmarks it spans (StretchVillageLift).
+                        var paperAt = book.TransformPoint(new Vector3(across, BookPageTop, away));
+                        var count = 0;
+                        foreach (var h in StretchHeights) lifts[count++] = h;
+                        if (island != null && StretchVillageLift(island, paperAt, reachOver, out var villageLift)) lifts[count++] = villageLift;
+                        for (var li = 0; li < count; li++)
                         {
-                            var at = book.TransformPoint(new Vector3(across, BookPageTop, away)) + up * lift;
+                            var lift = lifts[li];
+                            var at = paperAt + up * lift;
                             var pinch = at + up * GhostHand.StretchLift;
                             // Over the island, the pinch (the hands' lowest point) stays 2.5 cm over the roofs it spans.
                             if (island != null)
@@ -3034,18 +3053,25 @@ namespace Worldsmith.Tests
                             foreach (var (rect, weight) in others) cost += weight * OverlapArea(reach, rect);
                             cost += StretchNearIsland * Vector3.Distance(pinch, islandTop);
                             cost += framingCost + StretchSmallHandsCost * Mathf.Max(0f, 0.14f - tall);
+                            // Over the island: the hands act on it (round 15 pulled them apart on the empty left page, 25 cm
+                            // from the island, a diagram beside the world).
+                            var onIsland = island != null && StretchOnIsland(pinch, cam, up, islandMiddle, islandTop);
+                            if (onIsland) onIslandSpots++;
                             // A framing that keeps the subjects up beats any that doesn't; then hands big enough to read beat
                             // hands that aren't (both fail the film otherwise); then a framing that holds the whole island beats
-                            // one that crops it; then the cheaper spot.
+                            // one that crops it; then hands over the island beat hands beside it; then the cheaper spot.
                             if ((subjects && !bestSubjects)
                                 || (subjects == bestSubjects && ((big && !bestBig)
-                                    || (big == bestBig && ((whole && !bestWhole) || (whole == bestWhole && cost < bestCost))))))
+                                    || (big == bestBig && ((whole && !bestWhole)
+                                        || (whole == bestWhole && ((onIsland && !bestOnIsland)
+                                            || (onIsland == bestOnIsland && cost < bestCost))))))))
                             {
                                 bestCost = cost; bestWords = covered; bestSubjects = subjects; best = at; bestBig = big; bestTall = tall;
-                                bestWhole = whole; bestIslandIn = islandIn;
+                                bestWhole = whole; bestIslandIn = islandIn; bestOnIsland = onIsland;
                                 framing = candidate; bestIndex = index; wordCount = words.Count;
                             }
                         }
+                    }
             }
             if (bestIndex < 0) framing = StretchFallback();
             // The shot is framed afresh by its own first frame; leave the camera where the chosen framing put it meanwhile.
@@ -3056,6 +3082,7 @@ namespace Worldsmith.Tests
                       $"{framing.Elevation:F0} degrees down; {steep} steeper than {StretchMostElevation:F0} passed over), hands {bestTall:P0} of the frame high " +
                       $"({(bestBig ? "big enough" : $"under {StretchLeastHands:P0}")}), " +
                       $"the island {bestIslandIn:P0} in the frame{(bestWhole ? "" : $", under {StretchIslandWhole:P0}")} ({notWhole} framings cropped it), " +
+                      $"{(bestOnIsland ? "over the island" : $"not over the island ({onIslandSpots} spots over it found)")}, " +
                       $"clear of {wordCount} texts ({tried} spots over the paper and clear of the edge tried, {offPaper} off the paper or over the island, " +
                       $"{intoThings} into the island, a building or the paper, {subjectsDown} framings that would keep the seed sentence or the name down, cost {bestCost:F4}, " +
                       $"{(bestWords > 0f ? $"covering {bestWords:F4} of the frame's words" : "no words covered")}).");
@@ -3073,6 +3100,24 @@ namespace Worldsmith.Tests
                     Distance = range * Mathf.Cos(elevation * Mathf.Deg2Rad),
                     Height = range * Mathf.Sin(elevation * Mathf.Deg2Rad),
                 };
+            // Aimed at the island itself (a little toward the spine), for the hands held over the village (StretchOnIsland).
+            var island = _app.director != null ? _app.director.island : null;
+            if (island != null && island.gameObject.activeInHierarchy)
+            {
+                var middle = island.transform.position - _anchor.position;
+                var across = Vector3.Dot(middle, _anchor.right) - 0.04f;
+                var away = Vector3.Dot(middle, _anchor.forward);
+                foreach (var elevation in new[] { 55f, 49f })
+                    foreach (var range in new[] { 0.76f, 0.88f })
+                        foreach (var yaw in new[] { 0f, -12f })
+                            yield return new StretchFraming
+                            {
+                                Aim = OnBook(across, 0.03f, away),
+                                Yaw = yaw,
+                                Distance = range * Mathf.Cos(elevation * Mathf.Deg2Rad),
+                                Height = range * Mathf.Sin(elevation * Mathf.Deg2Rad),
+                            };
+            }
             foreach (var wider in StretchWiders)
                 yield return new StretchFraming
                 {
@@ -3087,6 +3132,130 @@ namespace Worldsmith.Tests
         {
             foreach (var f in StretchFramings()) return f;
             return default;
+        }
+
+        // Over the island: the pinch within StretchOnIslandReach of the island's middle (across the paper), the island's
+        // middle between the two hands on screen as they stand pulled apart. Held over the village, the pinch clears the
+        // highest roof or landmark its reach spans by StretchVillageClear (the hands' own width under it included), and
+        // stands no higher than StretchVillageHighest over the paper.
+        private const float StretchOnIslandReach = 0.12f, StretchVillageClear = 0.045f, StretchVillageHighest = 0.16f;
+        // What stands up off the island that a hand may not go into, besides the houses (IslandBuilder.RoofTopNear): its
+        // landmarks (as IslandBuilder.SolidLandmark names them) and its trees.
+        private static readonly string[] StretchSolidNames = { "Volcano", "Crater rim", "Peak", "Spire", "Pine" };
+        private readonly List<Bounds> _stretchSolids = new List<Bounds>();
+
+        /// <summary>Gathers the boxes of what stands up off the island (StretchSolidNames), a centimetre wider, for IntoThings.</summary>
+        private void StretchSolids(IslandBuilder island)
+        {
+            _stretchSolids.Clear();
+            if (island == null || !island.gameObject.activeInHierarchy) return;
+            foreach (var r in island.GetComponentsInChildren<Renderer>())
+            {
+                if (r == null || !r.enabled || r.GetComponentInParent<VillagerView>() != null) continue;
+                foreach (var name in StretchSolidNames)
+                    if (r.name.StartsWith(name, StringComparison.Ordinal))
+                    {
+                        var b = r.bounds;
+                        b.Expand(0.02f);
+                        _stretchSolids.Add(b);
+                        break;
+                    }
+            }
+        }
+
+        /// <summary>
+        /// The height over the paper at <paramref name="paperAt"/> from which the stretch's pinch clears, by StretchVillageClear,
+        /// the highest roof (IslandBuilder.RoofTopNear) and landmark or tree (StretchSolids) within the hands' reach: the stretch
+        /// held over the village. False away from the island, where StretchHeights already serve, and where it would stand
+        /// higher than StretchVillageHighest.
+        /// </summary>
+        private bool StretchVillageLift(IslandBuilder island, Vector3 paperAt, float reachOver, out float lift)
+        {
+            lift = 0f;
+            var up = _anchor.up;
+            var local = island.transform.InverseTransformPoint(paperAt);
+            var span = island.islandSize * 0.5f + reachOver;
+            if (Mathf.Abs(local.x) >= span || Mathf.Abs(local.z) >= span) return false;
+            var roofs = island.transform.TransformPoint(new Vector3(local.x, island.RoofTopNear(local, reachOver), local.z));
+            var floor = Vector3.Dot(roofs - paperAt, up);
+            foreach (var b in _stretchSolids)
+            {
+                var near = Vector3.ProjectOnPlane(b.ClosestPoint(paperAt) - paperAt, up);
+                if (near.magnitude > reachOver) continue;
+                floor = Mathf.Max(floor, Vector3.Dot(new Vector3(b.center.x, b.max.y, b.center.z) - paperAt, up));
+            }
+            lift = floor + StretchVillageClear - GhostHand.StretchLift;
+            var low = 0f;
+            foreach (var h in StretchHeights) low = Mathf.Max(low, h);
+            return lift > low + 0.005f && lift <= StretchVillageHighest;
+        }
+
+        // Lines said under the stretching hands, held until the hands have gone (HoldLinesUnderHands), in the order said.
+        private readonly List<(VillagerView who, string words)> _heldUnderHands = new List<(VillagerView, string)>();
+        private readonly List<Vector3> _heldSlip = new List<Vector3>();
+
+        /// <summary>
+        /// Each frame of the stretch (before the frame is checked or written): a speech slip that the ghost hands would lie
+        /// over is taken down, its words kept to be said again once the hands have gone (SayLinesHeldUnderHands).
+        /// </summary>
+        private void HoldLinesUnderHands()
+        {
+            HandRects(_handRects);
+            if (_handRects.Count == 0) return;
+            var live = VillagerView.Live;
+            for (var i = live.Count - 1; i >= 0; i--)
+            {
+                var v = live[i];
+                if (v == null || !v.Speaking || !v.TrySlipCorners(_slipCorners)) continue;
+                _heldSlip.Clear();
+                _heldSlip.AddRange(_slipCorners);
+                if (!ViewRect(_heldSlip, out var slip)) continue;
+                var covered = 0f;
+                foreach (var h in _handRects) covered = Mathf.Max(covered, OverlapArea(slip, h));
+                if (covered <= 0.01f * slip.width * slip.height) continue;
+                var words = SpokenWords(v);
+                WorldsmithApp.HushVillager(v);
+                if (string.IsNullOrWhiteSpace(words)) continue;
+                _heldUnderHands.RemoveAll(h => h.who == v);
+                _heldUnderHands.Add((v, words));
+                Debug.Log($"[DemoCapture] Stretch: {v.name}'s line would lie under the hands at frame {_frame}; held until they have gone.");
+            }
+        }
+
+        /// <summary>Says again the newest line held under the stretching hands (one voice at a time), now they have gone.</summary>
+        private void SayLinesHeldUnderHands()
+        {
+            if (_heldUnderHands.Count > 0)
+            {
+                var (who, words) = _heldUnderHands[_heldUnderHands.Count - 1];
+                // A newer line of anyone's since is up: the held one has been overtaken.
+                var newer = false;
+                foreach (var v in VillagerView.Live) if (v != null && v.Speaking) newer = true;
+                if (who != null && who.isActiveAndEnabled && !newer)
+                {
+                    who.Speak(words);
+                    Debug.Log($"[DemoCapture] Stretch: {who.name} says the line held under the hands now.");
+                }
+            }
+            _heldUnderHands.Clear();
+        }
+
+        /// <summary>
+        /// Whether a stretch pinched at <paramref name="pinch"/> is over the island: within StretchOnIslandReach of its middle
+        /// across the paper, and, as the camera at <paramref name="cam"/> sees it (the film camera must stand there), with the
+        /// island's middle between the two hands pulled apart. Round 15 pulled them apart on the empty left page.
+        /// </summary>
+        private bool StretchOnIsland(Vector3 pinch, Vector3 cam, Vector3 up, Vector3 islandMiddle, Vector3 islandTop)
+        {
+            if (Vector3.ProjectOnPlane(pinch - islandMiddle, up).magnitude > StretchOnIslandReach) return false;
+            var toward = Vector3.ProjectOnPlane(pinch - cam, up);
+            if (toward.sqrMagnitude < 1e-6f) return false;
+            var right = Vector3.Cross(up, toward.normalized);
+            var a = _cam.WorldToViewportPoint(pinch - right * GhostHand.StretchHalf);
+            var b = _cam.WorldToViewportPoint(pinch + right * GhostHand.StretchHalf);
+            var m = _cam.WorldToViewportPoint(islandTop);
+            if (a.z <= 0f || b.z <= 0f || m.z <= 0f) return false;
+            return m.x > Mathf.Min(a.x, b.x) && m.x < Mathf.Max(a.x, b.x);
         }
 
         private readonly List<Vector3> _islandOutline = new List<Vector3>();
@@ -3214,9 +3383,10 @@ namespace Worldsmith.Tests
 
         /// <summary>
         /// The share of some world points that lie over the open pages as the film camera sees them: the line from the camera
-        /// through each point, carried on to the paper's plane, lands inside the two pages (a little in from their edges)
-        /// without passing through the island (IslandBox) on the way. A point the line meets the paper in front of, or never
-        /// meets, is over the room, not the paper; one with the island behind it, or in it, is over the island.
+        /// through each point, carried on to the paper's plane, lands inside the two pages (a little in from their edges). A
+        /// point the line meets the paper in front of, or never meets, is over the room, not the paper. The island, standing
+        /// on the page, counts as the page: the hands are to act on it (round 15 kept them off it, on the empty left page);
+        /// IntoThings keeps them out of its roofs and landmarks.
         /// </summary>
         private float OverPaper(List<Vector3> points)
         {
@@ -3226,7 +3396,6 @@ namespace Worldsmith.Tests
             var eye = _cam.transform.position;
             var halfW = _app.book.pageWidth - 0.005f;
             var halfD = _app.book.pageDepth * 0.5f - 0.005f;
-            var haveIsland = IslandBox(out var island, out var islandBox);
             var over = 0;
             foreach (var w in points)
             {
@@ -3237,54 +3406,34 @@ namespace Worldsmith.Tests
                 var hit = ray.GetPoint(along);
                 var local = book.InverseTransformPoint(hit);
                 if (Mathf.Abs(local.x) > halfW || Mathf.Abs(local.z) > halfD) continue;
-                if (haveIsland && IslandBetween(island, islandBox, w, hit)) continue;
                 over++;
             }
             return over / (float)points.Count;
         }
 
         /// <summary>
-        /// The island's footprint as a box in its own space: a little wider than its square, from just under its foot to
-        /// above the volcano's crown (BiomeDressing.VolcanoHeight over its top) with room for the roofs and the shrine.
-        /// </summary>
-        private bool IslandBox(out Transform island, out Bounds box)
-        {
-            var built = _app.director != null ? _app.director.island : null;
-            island = built != null && built.gameObject.activeInHierarchy ? built.transform : null;
-            box = default;
-            if (island == null) return false;
-            var half = built.islandSize * 0.5f * 1.05f;
-            var top = built.TopY + BiomeDressing.VolcanoHeight + 0.03f;
-            box = new Bounds(new Vector3(0f, (top - 0.01f) * 0.5f, 0f), new Vector3(half * 2f, top + 0.01f, half * 2f));
-            return true;
-        }
-
-        /// <summary>Whether the island's box lies on the line from a point to where the camera's line through it meets the paper.</summary>
-        private static bool IslandBetween(Transform island, Bounds box, Vector3 point, Vector3 paper)
-        {
-            var a = island.InverseTransformPoint(point);
-            if (box.Contains(a)) return true;
-            var d = island.InverseTransformPoint(paper) - a;
-            var length = d.magnitude;
-            if (length < 1e-6f) return false;
-            return box.IntersectRay(new Ray(a, d / length), out var along) && along <= length;
-        }
-
-        /// <summary>
-        /// Whether any of the points (the hands' reach, StretchReach) lies in the island (its box, a centimetre wider), in a
-        /// building's box, or under the paper: a hand is to stand over open paper, not in the village or through the page.
+        /// Whether any of the points (the hands' reach, StretchReach) lies in the island: over its footprint (a little wider)
+        /// and under a centimetre above its top sheet or the roofs round it (IslandBuilder.RoofTopNear), or in a landmark or a
+        /// tree (StretchSolids); or in a building's box, or under the paper. A hand may stand over the village, never in it
+        /// or through the page (round 7 stood one into a roof).
         /// </summary>
         private bool IntoThings(List<Vector3> points)
         {
-            var haveIsland = IslandBox(out var island, out var islandBox);
-            if (haveIsland) islandBox.Expand(0.02f);
+            var built = _app.director != null ? _app.director.island : null;
+            var island = built != null && built.gameObject.activeInHierarchy ? built : null;
+            var half = island != null ? island.islandSize * 0.5f * 1.05f + 0.01f : 0f;
             var book = _app.book.transform;
             var paper = book.TransformPoint(new Vector3(0f, BookPageTop, 0f));
             var buildings = BuildingBoxes();
             foreach (var p in points)
             {
                 if (Vector3.Dot(p - paper, book.up) < 0f) return true;
-                if (haveIsland && islandBox.Contains(island.InverseTransformPoint(p))) return true;
+                if (island != null)
+                {
+                    var a = island.transform.InverseTransformPoint(p);
+                    if (Mathf.Abs(a.x) < half && Mathf.Abs(a.z) < half && a.y < island.RoofTopNear(a, 0.02f) + 0.01f) return true;
+                }
+                foreach (var b in _stretchSolids) if (b.Contains(p)) return true;
                 foreach (var b in buildings) if (b.Contains(p)) return true;
             }
             return false;
