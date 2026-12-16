@@ -4975,8 +4975,11 @@ namespace Worldsmith.Tests
             _cam.transform.rotation = Quaternion.AngleAxis(OutpostPitch * w, _cam.transform.right) * _cam.transform.rotation;
         }
 
-        /// <summary>Degrees the outpost push-in looks down past its aim.</summary>
-        private const float OutpostPitch = 4f;
+        /// <summary>
+        /// Degrees the outpost push-in looks down past its aim. Round 11's 4 still left the dark room in a band across the
+        /// top 8 to 10% of the frame: 3 more.
+        /// </summary>
+        private const float OutpostPitch = 7f;
 
         /// <summary>The close push-in on the outpost at t: where the camera stands and what it looks at.</summary>
         private void PushInPose(float t, out Vector3 position, out Vector3 aim)

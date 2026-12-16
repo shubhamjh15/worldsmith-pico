@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
@@ -185,6 +186,18 @@ namespace Worldsmith.Tests
                 if (founded) Assert.IsTrue(calls.Count(l => l.Contains("Far Table")) >= 5, string.Join(" | ", calls));
                 else Assert.IsTrue(calls.Count(l => l.Contains("bridge")) >= 7, string.Join(" | ", calls));
                 Assert.IsFalse(calls.Any(l => l.Contains("ladder") || l.Contains("rope")), string.Join(" | ", calls));
+                if (founded)
+                {
+                    // Round 11: "Careful on the bridge, please." on the bridge, then "Mind the bridge to Far Table, please." from
+                    // the same temper at the outpost. A temper's line about the new ground is a new thought, not its bridge
+                    // line again: the two share fewer than three words.
+                    var unnamed = new VillageSimulation(Feast());
+                    unnamed.RecordVillageEvent(ExpansionPlanner.StartedLine(bridge, 1));
+                    var crossing = OfflineVillageBrain.CrossingCalls(unnamed);
+                    string[] Words(string l) => l.ToLowerInvariant().Split(new[] { ' ', ',', '.', '!', '?' }, StringSplitOptions.RemoveEmptyEntries);
+                    for (var i = 0; i < calls.Length; i++)
+                        Assert.Less(Words(calls[i]).Intersect(Words(crossing[i])).Count(), 3, $"\"{crossing[i]}\" then \"{calls[i]}\"");
+                }
 
                 var said = new List<string>();
                 for (var seed = 1; seed <= 6; seed++)

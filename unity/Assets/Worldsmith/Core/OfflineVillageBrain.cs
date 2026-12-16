@@ -347,7 +347,7 @@ namespace Worldsmith.Core
                 {
                     $"{gc} is ours now.", $"The {n} held. Good.",
                     $"To {g}, everyone!", $"First feast on {g}!",
-                    $"Mind the {n} to {g}, please.", $"{gc} feels like home already.",
+                    $"{gc} needs a well, I think.", $"{gc} feels like home already.",
                     $"{gc}. Bigger than it looked.", $"We'll want a longer {n} next.",
                     $"Can you see the book from {g}?", $"Is {g} in the story now?",
                 }, n, over);
