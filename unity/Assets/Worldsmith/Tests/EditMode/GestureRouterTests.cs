@@ -1,5 +1,6 @@
 using NUnit.Framework;
 using Worldsmith.Core;
+using Worldsmith.Core.Flow;
 using Worldsmith.Core.Interaction;
 
 namespace Worldsmith.Tests
@@ -67,6 +68,27 @@ namespace Worldsmith.Tests
             // Long after, a lone 3 cm twitch is not enough; a real pull is.
             Assert.IsTrue(r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.03f, 10f).IsNone);
             Assert.AreEqual(IntentKind.TimeScrub, r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.03f, 10.3f).Kind);
+        }
+
+        [Test]
+        public void TheToursScrubLandsInOneFrame()
+        {
+            // The guided tour's Scrub move injects its arming and its pull in the same frame, so both reach the router
+            // at the same Time.time: the pull must scrub on the first try, with the whole 25 cm counted.
+            foreach (var now in new[] { 0f, 37.25f, 1000f })
+            {
+                var r = new GestureRouter();
+                Assert.IsTrue(r.Route(Gesture.TwoHandStretch, HandTarget.Nothing, GuidedTour.ScrubArm, now).IsNone, "the arming report alone moves nothing");
+                var scrub = r.Route(Gesture.TwoHandStretch, Ground, GuidedTour.ScrubPull, now);
+                Assert.AreEqual(IntentKind.TimeScrub, scrub.Kind, $"the pull at the same time ({now}) scrubs");
+                Assert.AreEqual((GuidedTour.ScrubArm + GuidedTour.ScrubPull) * GestureRouter.HoursPerMetre, scrub.Amount, 1e-4f);
+            }
+
+            // A scrub of the player's own long before doesn't get in the way.
+            var after = new GestureRouter();
+            Assert.AreEqual(IntentKind.TimeScrub, after.Route(Gesture.TwoHandStretch, HandTarget.Nothing, 0.1f, 5f).Kind);
+            Assert.IsTrue(after.Route(Gesture.TwoHandStretch, HandTarget.Nothing, GuidedTour.ScrubArm, 20f).IsNone);
+            Assert.AreEqual(IntentKind.TimeScrub, after.Route(Gesture.TwoHandStretch, HandTarget.Nothing, GuidedTour.ScrubPull, 20f).Kind);
         }
 
         [Test]

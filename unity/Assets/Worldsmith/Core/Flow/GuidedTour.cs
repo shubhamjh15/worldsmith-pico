@@ -24,6 +24,13 @@ namespace Worldsmith.Core.Flow
             (TourMove.Finish, 2f),
         };
 
+        /// <summary>
+        /// The Scrub move's two stretch reports, metres, made in one frame (at the same time): first under the router's
+        /// 5 cm arming, then the rest of a 25 cm pull, about six hours of village time. GestureRouter adds up what a
+        /// stretch builds before it arms, so the pair scrubs on the second report even with no time between them.
+        /// </summary>
+        public const float ScrubArm = 0.04f, ScrubPull = 0.21f;
+
         /// <summary>Seconds before a move that didn't take is tried again.</summary>
         public const float RetrySeconds = 1.5f;
         /// <summary>Tries before a move that keeps missing is skipped.</summary>
