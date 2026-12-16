@@ -467,9 +467,15 @@ namespace Worldsmith.Tests
             // and land in rings on the island top. The palm's beat before it is filmed from higher (RainPalmHeight, about 27
             // degrees down), so the flat palm reads as lying over the roofs, not as a hand raised to the lens (round 9: from
             // 13 degrees up it read as a wave or a "stop"); the camera eases down to RainHeight as the rain starts.
+            // Round 18: the palm's beat is filmed 30% nearer (RainPalmDistance and RainPalmHeight, the same 27 degrees down),
+            // since round 10's flat palm stood only 11% of the frame high, small and cream on a cream island; the camera
+            // eases out to the rain's own distance as it comes down.
             var rainAim = palmAt + _anchor.up * 0.1f;
-            Action<float> rainCamera = t => OrbitAt(rainAim, 64f - 12f * t, 0.68f,
-                                                    Mathf.Lerp(RainPalmHeight, RainHeight, Ease(Mathf.Clamp01(t * RainShotSeconds / RainDropSeconds))));
+            Action<float> rainCamera = t =>
+            {
+                var drop = Ease(Mathf.Clamp01(t * RainShotSeconds / RainDropSeconds));
+                OrbitAt(rainAim, 64f - 12f * t, Mathf.Lerp(RainPalmDistance, RainDistance, drop), Mathf.Lerp(RainPalmHeight, RainHeight, drop));
+            };
             _handsTallest = 0f;
             yield return Shot(1.2f, t => rainCamera(0f), mark: "rain-palm",
                               plan: new ShotPath().Then(1.2f, t => rainCamera(0f)).Then(RainShotSeconds, rainCamera),
@@ -2497,16 +2503,30 @@ namespace Worldsmith.Tests
         private const float CloseSeconds = 2f;
         /// <summary>The least height a weather palm should stand on screen, a share of the frame (round 12: 8%).</summary>
         private const float PalmLeastHeight = 0.15f;
-        // The rain shot: its length, the camera's height over the aim for the palm's beat and for the rain, and how long
-        // it takes to come down from the one to the other once the rain starts.
-        private const float RainShotSeconds = 5f, RainPalmHeight = 0.35f, RainHeight = 0.16f, RainDropSeconds = 1.2f;
+        /// <summary>
+        /// Under this height a weather palm fails the film (round 10's rain palm stood 11% high and only warned). Both palm
+        /// shots are measured the same way (NoteHandsHeight: the tallest the ghost hand stood in any frame of the shot); the
+        /// sun palm stood 26 to 28% high in rounds 9 and 10, well clear of it.
+        /// </summary>
+        private const float PalmFailHeight = 0.13f;
+        // The rain shot: its length, the camera's height over the aim and its distance out for the palm's beat and for the
+        // rain, and how long it takes to come from the one to the other once the rain starts. The palm's beat was 0.68 m out
+        // and 0.35 m up until round 18; now 30% nearer at the same 27 degrees down.
+        private const float RainShotSeconds = 5f, RainDropSeconds = 1.2f;
+        private const float RainPalmDistance = 0.68f * 0.7f, RainPalmHeight = 0.35f * 0.7f;
+        private const float RainDistance = 0.68f, RainHeight = 0.16f;
 
-        /// <summary>Logs how tall the weather palm stood on screen in the shot just filmed (_handsTallest), with a warning under PalmLeastHeight.</summary>
+        /// <summary>
+        /// Logs how tall the weather palm stood on screen in the shot just filmed (_handsTallest), with a warning under
+        /// PalmLeastHeight; under PalmFailHeight it fails the film.
+        /// </summary>
         private void NotePalmSize(string shot)
         {
             var note = $"[DemoCapture] {shot}: the palm stood at most {_handsTallest:P0} of the frame high.";
             if (_handsTallest < PalmLeastHeight) Debug.LogWarning(note + $" (under {PalmLeastHeight:P0})");
             else Debug.Log(note);
+            if (_handsTallest < PalmFailHeight)
+                _subjectFailures.Add($"{shot}: the palm stood at most {_handsTallest:P0} of the frame high, under {PalmFailHeight:P0}");
         }
         /// <summary>The share of the arc's points on screen a frame's slips may cover.</summary>
         private const float RainbowCoverShare = 0.25f;
