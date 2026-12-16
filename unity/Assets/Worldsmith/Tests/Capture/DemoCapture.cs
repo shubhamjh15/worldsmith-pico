@@ -976,7 +976,8 @@ namespace Worldsmith.Tests
             _moreNow = null;
             JudgeCut();
             Debug.Log($"[DemoCapture] Cuts: {_cutsJudged} measured against the frames after them; {_cutVoids} opened nearly empty.");
-            Debug.Log($"[DemoCapture] Desk: the more worlds' camera drawn in to stay on the desk on {_deskInFrames} frames (at most {_deskInMost:F2} m); " +
+            Debug.Log($"[DemoCapture] Desk: the more worlds' camera tilted over its aim to stay on the desk on {_deskTiltFrames} frames (at most {_deskTiltMost:F1} degrees), " +
+                      $"drawn in on {_deskInFrames} frames (at most {_deskInMost:F2} m); " +
                       $"{_deskVoidFrames} frames checked for floor past the desk's edge in a corner, at worst {_deskVoidWorst:P1} of the frame" +
                       $"{(_deskVoidWorstShot != null ? $" ({_deskVoidWorstShot})" : "")}.");
 
@@ -4394,13 +4395,14 @@ namespace Worldsmith.Tests
         // (KeepOnDesk). Then every frame of their shots is measured (NoteDeskVoid): near-black pixels in a corner of the frame
         // whose ray misses the desk are floor past its edge, and more than DeskVoidMost of the frame fails the film.
         private const float DeskMostIn = 0.25f;        // metres the camera may be drawn in to keep the frame on the desk
+        private const float DeskMostTilt = 14f;        // degrees the camera may tilt up over its aim to keep the frame on the desk
         private const float DeskYawMostTurn = 12f;     // degrees a more world's arc may be turned to keep on the desk
         private const float DeskVoidMost = 0.015f;     // share of the frame a corner's void may take
         private const float DeskVoidReach = 0.4f;      // a corner: where x and y from it, as shares of the frame, add up to less
         private const int DeskVoidStep = 16;           // pixels between samples
         private bool _roomOpen;
-        private float _deskIn, _deskInMost, _deskVoidWorst;
-        private int _deskInFrames, _deskVoidFrames;
+        private float _deskIn, _deskInMost, _deskVoidWorst, _deskTilt, _deskTiltMost;
+        private int _deskInFrames, _deskVoidFrames, _deskTiltFrames;
         private string _deskVoidWorstShot;
         private readonly HashSet<string> _deskVoidFailed = new HashSet<string>();
         private static readonly Vector2[] FrameCorners = { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f) };
@@ -4462,13 +4464,46 @@ namespace Worldsmith.Tests
         }
 
         /// <summary>
-        /// For the more worlds' shots once the room is open: draws the camera in along its line of sight, as little as it takes
-        /// (at most DeskMostIn), until no corner of the frame sees past the desk. In at once when it must, out slowly.
+        /// For the more worlds' shots once the room is open: first tilts the camera up and over the point it looks at, as
+        /// little as it takes (at most DeskMostTilt degrees), so it looks down onto the desk more steeply; only if that isn't
+        /// enough is it drawn in along its line of sight (at most DeskMostIn), until no corner of the frame sees past the desk.
+        /// Round 18 only drew in, which undid FitBook's pull back on the more worlds' wide shots: their tabs, hint and the new
+        /// world's name ran out of the safe area and were taken down mid-shot (round 18 film, 1:30 to 1:36). A tilt keeps the
+        /// book at the same distance, so what FitBook fitted stays fitted. In at once when it must, out slowly.
         /// </summary>
         private void KeepOnDesk(bool snap)
         {
-            if (!_roomOpen || _table == null || _moreNow == null) { _deskIn = 0f; return; }
+            if (!_roomOpen || _table == null || _moreNow == null) { _deskIn = 0f; _deskTilt = 0f; return; }
             var t = _cam.transform;
+            var fromPos = t.position;
+            var fromRot = t.rotation;
+            var tiltNeed = 0f;
+            if (CornersPastDesk())
+            {
+                var pivot = DeskPivot();
+                TiltOver(pivot, fromPos, fromRot, DeskMostTilt);
+                if (CornersPastDesk()) tiltNeed = DeskMostTilt;
+                else
+                {
+                    float lo = 0f, hi = DeskMostTilt;
+                    for (var k = 0; k < 10; k++)
+                    {
+                        var mid = (lo + hi) * 0.5f;
+                        TiltOver(pivot, fromPos, fromRot, mid);
+                        if (CornersPastDesk()) lo = mid;
+                        else hi = mid;
+                    }
+                    tiltNeed = hi;
+                }
+            }
+            _deskTilt = snap ? tiltNeed : Mathf.Max(tiltNeed, Mathf.Lerp(_deskTilt, tiltNeed, 0.08f));
+            if (_deskTilt > 1e-3f)
+            {
+                TiltOver(DeskPivot(fromPos, fromRot), fromPos, fromRot, _deskTilt);
+                _deskTiltFrames++;
+                _deskTiltMost = Mathf.Max(_deskTiltMost, _deskTilt);
+            }
+            else t.SetPositionAndRotation(fromPos, fromRot);
             var from = t.position;
             var need = 0f;
             if (CornersPastDesk())
@@ -4495,6 +4530,29 @@ namespace Worldsmith.Tests
                 _deskInFrames++;
                 _deskInMost = Mathf.Max(_deskInMost, _deskIn);
             }
+        }
+
+        /// <summary>The point the camera looks at on the desk's top (where its line of sight meets it), or 0.6 m ahead if it doesn't.</summary>
+        private Vector3 DeskPivot() => DeskPivot(_cam.transform.position, _cam.transform.rotation);
+
+        private Vector3 DeskPivot(Vector3 pos, Quaternion rot)
+        {
+            var fwd = rot * Vector3.forward;
+            var o = _table.InverseTransformPoint(pos);
+            var v = _table.InverseTransformVector(fwd);
+            if (v.y < -1e-6f)
+            {
+                var s = (0.5f - o.y) / v.y;
+                if (s > 0f) return _table.TransformPoint(o + v * s);
+            }
+            return pos + fwd * 0.6f;
+        }
+
+        /// <summary>Puts the camera at its pose (pos, rot) turned about the pivot by `degrees` over its own right axis: up and looking down more.</summary>
+        private void TiltOver(Vector3 pivot, Vector3 pos, Quaternion rot, float degrees)
+        {
+            var q = Quaternion.AngleAxis(degrees, rot * Vector3.right);
+            _cam.transform.SetPositionAndRotation(pivot + q * (pos - pivot), q * rot);
         }
 
         /// <summary>
