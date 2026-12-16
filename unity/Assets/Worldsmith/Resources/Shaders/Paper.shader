@@ -54,6 +54,10 @@
 // is found as the nearest of the piece's other face planes, measured in metres with the piece's scale (so the line keeps
 // its width as the piece stretches and unfolds). A line thinner than a pixel fades rather than breaking up. Like the
 // hachures it is ink in the paper, so it shades, and dims at night, with the piece (and lanterns don't light it).
+// _Trace (per instance, 1 = whole) draws a stroke along its length like a pen: a mesh that carries the share of its
+// length as uv.y (IslandBuilder's coastline stroke) shows only up to _Trace of it, the last few millimetres wet and dark
+// at the pen's tip. It clips, so a traced piece must use the see-through material (the depth prepass, which can't clip,
+// skips the Transparent queue). Everything else leaves it at 1 and skips the branch.
 Shader "Worldsmith/Paper"
 {
     Properties
@@ -78,6 +82,7 @@ Shader "Worldsmith/Paper"
         _HatchSpacing ("Hachure spacing (metres)", Float) = 0.0026
         _Crease ("Fold lines (1 box, 2 gable roof, 3 pyramid roof)", Range(0, 3)) = 0
         _CreaseWidth ("Fold line width (metres)", Float) = 0.0005
+        _Trace ("Stroke drawn along its length (uv.y; 1 = whole)", Range(0, 1)) = 1
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
         [HideInInspector] _SrcBlendAlpha ("Source blend (alpha)", Float) = 1
@@ -125,6 +130,7 @@ Shader "Worldsmith/Paper"
                 UNITY_DEFINE_INSTANCED_PROP(half, _RoomLight)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Hatch)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Crease)
+                UNITY_DEFINE_INSTANCED_PROP(half, _Trace)
             UNITY_INSTANCING_BUFFER_END(PaperPerInstance)
 
             CBUFFER_START(UnityPerMaterial)
@@ -170,7 +176,7 @@ Shader "Worldsmith/Paper"
                 float4 shadowCoord : TEXCOORD4;
             #endif
                 float4 reveal : TEXCOORD5;   // object-space x, z and the cap's radius (uv.x), for _Reveal; w: how much this face is a sheet's back
-                float2 hatch : TEXCOORD6;    // object-space x, z in metres (the object's scale applied), for _Hatch
+                float3 hatch : TEXCOORD6;    // xy: object-space x, z in metres (the object's scale applied), for _Hatch; z: uv.y, for _Trace
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -194,7 +200,7 @@ Shader "Worldsmith/Paper"
                                         length(float3(m[0].z, m[1].z, m[2].z)));
                 // Stretched along the sheet's own x axis, so the grain reads as fibres.
                 o.fibrePos = v.positionOS.xyz * scaleOS * _FibreScale * float3(0.3, 1.0, 1.0);
-                o.hatch = v.positionOS.xz * scaleOS.xz;
+                o.hatch = float3(v.positionOS.xz * scaleOS.xz, v.uv.y);
                 o.ambient = SampleSH(n);
                 // A face is the sheet's back where its own (object-space) normal points down, so a sheet keeps its
                 // back as it turns: a layer standing on its hinge shows white card, not a dark coloured wall.
@@ -316,6 +322,9 @@ Shader "Worldsmith/Paper"
             {
                 UNITY_SETUP_INSTANCE_ID(i);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                // Screen-space derivatives first, before any clip and outside every branch.
+                float2 hatchFw = fwidth(i.hatch.xy);
+                float pixelWS = length(fwidth(i.positionWS)) * 0.6; // about a pixel's footprint, metres
 
                 half4 tint = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _BaseColor);
                 half under = (half)i.reveal.w;
@@ -355,9 +364,18 @@ Shader "Worldsmith/Paper"
                     clip(alpha - 0.004h);
                 }
 
+                // A stroke drawn along its length: nothing past the pen, and wet, dark ink just behind its tip (gone as it closes).
+                half traced = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Trace);
+                UNITY_BRANCH
+                if (traced < 0.999h)
+                {
+                    float behind = (float)traced - i.hatch.z; // > 0 where the pen has been
+                    clip(behind);
+                    half tip = (half)(1.0 - smoothstep(0.0, 0.012, behind)) * (1.0h - smoothstep(0.97h, 0.999h, traced));
+                    wetEdge = max(wetEdge, tip);
+                }
+
                 half3 n = normalize(i.normalWS);
-                float2 hatchFw = fwidth(i.hatch); // out here: no derivatives inside the branches below
-                float pixelWS = length(fwidth(i.positionWS)) * 0.6; // about a pixel's footprint, metres
                 half3 viewDir = (half3)GetWorldSpaceNormalizeViewDir(i.positionWS);
 
                 #if defined(PAPER_VERTEX_SHADOW_COORD)
@@ -381,7 +399,7 @@ Shader "Worldsmith/Paper"
                 UNITY_BRANCH
                 if (hatch > 0.001h)
                 {
-                    half hachure = Hachure(i.hatch, hatchFw, n, ndl, (half)light.shadowAttenuation) * saturate(hatch);
+                    half hachure = Hachure(i.hatch.xy, hatchFw, n, ndl, (half)light.shadowAttenuation) * saturate(hatch);
                     baseColor = lerp(baseColor, min(baseColor, _InkColor.rgb), hachure);
                     inked = hachure;
                 }

@@ -25,6 +25,8 @@ namespace Worldsmith.World
     /// transform, not of the lifted island) add Lift to their height (TopY). Every sheet shows plain paper on its
     /// back (Paper.shader's _Backing), so a sheet standing up mid-fold, or the island's underside seen from low,
     /// reads as lit card and never as a dark slab.
+    /// As it rises, a pen traces its coast in ink on the sea sheet (Core CoastTrace): one stroke from the front, round the
+    /// rock's coast and closed where it began, drawn over the rise and then settling into a quiet rim that stays.
     /// </summary>
     public sealed class IslandBuilder : MonoBehaviour
     {
@@ -116,6 +118,23 @@ namespace Worldsmith.World
         private static readonly int BackingId = Shader.PropertyToID("_Backing");
         private static readonly int EmissionId = Shader.PropertyToID("_Emission");
         private static readonly int CreaseId = Shader.PropertyToID("_Crease");
+        private static readonly int TraceId = Shader.PropertyToID("_Trace");
+
+        // The coastline stroke (CoastTrace): one mesh, rebuilt in place for each world, on the sea sheet.
+        private Mesh _traceMesh;
+        private Renderer _trace;
+        private float _traceDrawn = -1f, _traceQuiet = -1f;
+        // How far above the sea sheet's top the stroke lies (metres), clear of it in depth.
+        private const float TraceHeight = 0.00025f;
+        // The stroke once it has settled: a softer, slightly see-through ink, so it stays as a rim and not a border.
+        private static readonly Color QuietInk = new Color(
+            Mathf.Lerp(FolioPalette.Ink.r, FolioPalette.InkDim.r, 0.45f),
+            Mathf.Lerp(FolioPalette.Ink.g, FolioPalette.InkDim.g, 0.45f),
+            Mathf.Lerp(FolioPalette.Ink.b, FolioPalette.InkDim.b, 0.45f), 0.72f);
+        private static readonly List<Vector3> TraceVertices = new List<Vector3>();
+        private static readonly List<Vector3> TraceNormals = new List<Vector3>();
+        private static readonly List<Vector2> TraceUvs = new List<Vector2>();
+        private static readonly List<int> TraceTriangles = new List<int>();
 
         public float CellSize => islandSize / WorldLimits.Grid;
 
@@ -601,6 +620,8 @@ namespace Worldsmith.World
             _struts = null;
             Lift = 0f;
             _liftApplied = -1f;
+            _trace = null; // it lies on the sea sheet, under the root, and goes with it (its mesh is kept for the next world)
+            _traceDrawn = _traceQuiet = -1f;
             HasCoast = false;
             // The old world's coastlines go with it (the plinth mesh is kept: it is not one of them).
             PaperMeshes.ClearContours();
@@ -676,6 +697,7 @@ namespace Worldsmith.World
             Backing(plinth.gameObject);
             if (hidden) plinth.gameObject.SetActive(false);
             BuildContactShadow(plinth.GetComponent<MeshFilter>().sharedMesh);
+            BuildCoastTrace(shape, plinth);
 
             // Three paper layers fold up in turn: rock, grass, paths. Each steps in from the one below along
             // the same hand-cut coast, like a topographic model, in the colours of the world's land.
@@ -851,12 +873,103 @@ namespace Worldsmith.World
         /// <summary>x is the rise's linear progress, 0 (lying on the page) to 1 (standing LiftHeight above it).</summary>
         private void SetLift(float x)
         {
+            ApplyCoastTrace(x);
             Lift = LiftHeight * Mathf.Max(0f, Back(x, LiftOvershoot));
             if (Mathf.Abs(Lift - _liftApplied) < 1e-5f) return;
             _liftApplied = Lift;
             if (_root != null) _root.localPosition = new Vector3(0f, Lift, 0f);
             UpdateStruts();
             UpdateContactShadow();
+        }
+
+        /// <summary>
+        /// The ink stroke round the coast (CoastTrace): a flat band of ink lying on the sea sheet just off the rock's coast,
+        /// a child of the sheet in its unit space (so it follows the sheet as it folds up and spreads), carrying the share
+        /// of its length as uv.y for Paper.shader's _Trace. See-through paper (the shader clips the undrawn part, which the
+        /// depth prepass can't), no shadows. Hidden until the rise starts.
+        /// </summary>
+        private void BuildCoastTrace(IslandShape shape, Transform sea)
+        {
+            _trace = null;
+            _traceDrawn = _traceQuiet = -1f;
+            var material = FolioMaterials.SeeThrough;
+            if (material == null || sea == null || shape == null) return;
+            var ring = shape.LayerRing(0);
+            var count = CoastTrace.PointCount(ring);
+            if (count == 0) return;
+            float[] x = new float[count], z = new float[count], along = new float[count];
+            float[] ox = new float[count], oz = new float[count], ix = new float[count], iz = new float[count];
+            CoastTrace.Trace(ring, CoastTrace.Gap, x, z, along);
+            CoastTrace.Band(x, z, count, 0.5f * CoastTrace.Width, ox, oz, ix, iz);
+
+            // The sheet's unit space: x and z are unit island, its top is at y = 0.5 and it is PlinthThickness tall.
+            var y = 0.5f + TraceHeight / PlinthThickness;
+            TraceVertices.Clear();
+            TraceNormals.Clear();
+            TraceUvs.Clear();
+            TraceTriangles.Clear();
+            for (var i = 0; i < count; i++)
+            {
+                TraceVertices.Add(new Vector3(ox[i], y, oz[i]));
+                TraceVertices.Add(new Vector3(ix[i], y, iz[i]));
+                TraceNormals.Add(Vector3.up);
+                TraceNormals.Add(Vector3.up);
+                // uv.x 1: a whole sheet as far as _Reveal is concerned; uv.y: how far along the stroke.
+                TraceUvs.Add(new Vector2(1f, along[i]));
+                TraceUvs.Add(new Vector2(1f, along[i]));
+            }
+            for (var i = 0; i < count - 1; i++)
+            {
+                int oi = 2 * i, ii = oi + 1, oj = oi + 2, ij = oi + 3;
+                // Counter-clockwise seen from above, as PaperMeshes' bands: clockwise front faces looking down.
+                TraceTriangles.Add(ii); TraceTriangles.Add(oj); TraceTriangles.Add(oi);
+                TraceTriangles.Add(ii); TraceTriangles.Add(ij); TraceTriangles.Add(oj);
+            }
+            if (_traceMesh == null) _traceMesh = new Mesh { name = "Coast trace" };
+            else _traceMesh.Clear();
+            _traceMesh.SetVertices(TraceVertices);
+            _traceMesh.SetNormals(TraceNormals);
+            _traceMesh.SetUVs(0, TraceUvs);
+            _traceMesh.SetTriangles(TraceTriangles, 0);
+            _traceMesh.RecalculateBounds();
+
+            var go = new GameObject("Coast trace");
+            go.transform.SetParent(sea, false);
+            go.AddComponent<MeshFilter>().sharedMesh = _traceMesh;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = material;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.enabled = false;
+            _trace = r;
+            ApplyCoastTrace(Lift > 0f ? 1f : 0f);
+        }
+
+        /// <summary>
+        /// The coastline stroke at the rise's linear progress <paramref name="rise"/>: how much of it the pen has drawn, and
+        /// how far it has settled from fresh ink into its quiet rim. Writes the renderer only when either changes.
+        /// </summary>
+        private void ApplyCoastTrace(float rise)
+        {
+            if (_trace == null) return;
+            var drawn = CoastTrace.Drawn(rise);
+            var quiet = CoastTrace.Quiet(rise);
+            if (Mathf.Abs(drawn - _traceDrawn) < 1e-4f && Mathf.Abs(quiet - _traceQuiet) < 1e-3f) return;
+            _traceDrawn = drawn;
+            _traceQuiet = quiet;
+            var on = drawn > 0.001f;
+            if (_trace.enabled != on) _trace.enabled = on;
+            if (!on) return;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            _trace.GetPropertyBlock(_block);
+            _block.SetColor(BaseColorId, Color.Lerp(FolioPalette.Ink, QuietInk, quiet));
+            _block.SetFloat(TraceId, drawn >= 0.999f ? 1f : drawn);
+            _trace.SetPropertyBlock(_block);
+        }
+
+        private void OnDestroy()
+        {
+            if (_traceMesh != null) Destroy(_traceMesh);
+            _traceMesh = null;
         }
 
         /// <summary>Four V-struts under the plinth, a quarter of the way in from each corner.</summary>
