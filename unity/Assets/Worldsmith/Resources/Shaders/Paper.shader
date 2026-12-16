@@ -256,9 +256,10 @@ Shader "Worldsmith/Paper"
                 // Widths in metres (a share of the spacing would jump as strokes are added): hairlines on the half-lit
                 // side, about a quarter of the spacing in full shade.
                 float perMetre = count / (6.2831853 * r);       // strokes per metre round the slope here
-                half halfWidth = (half)(_HatchSpacing * (0.04 + 0.1 * weight) * perMetre);
+                // Never more than two fifths of the spacing, even where strokes crowd toward a spire's point.
+                half halfWidth = (half)min(_HatchSpacing * (0.04 + 0.1 * weight) * perMetre, 0.2);
                 // A pixel's width in strokes, from the position's derivative (atan2's seam would spoil fwidth of s).
-                half px = (half)(length(fw) * perMetre);
+                half px = (half)clamp(length(fw) * perMetre, 1e-3, 64.0);
                 half ink = 1.0h - smoothstep(halfWidth - 0.5h * px, halfWidth + 0.5h * px, dist);
                 // Strokes closer than about a pixel: their average cover, so they never shimmer.
                 ink = lerp(ink, saturate(2.0h * halfWidth), smoothstep(0.3h, 0.7h, px));
