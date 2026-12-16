@@ -191,6 +191,16 @@ jobs:
               exit $code
             '
 
+      - name: Check the guided tour
+        # The TourCheck test plays the guided tour (the book playing itself through injected gestures) after the film and
+        # writes capture/tour.txt. It is reported here on its own, so a tour problem never marks the film failed.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          if [ ! -s capture/tour.txt ]; then echo "::warning::The guided tour check wrote no report."; exit 1; fi
+          cat capture/tour.txt
+          if ! head -n 1 capture/tour.txt | grep -q PASS; then echo "::error::The guided tour did not play through: $(sed -n 2p capture/tour.txt)"; exit 1; fi
+
       - name: Show the end of the editor log
         if: always()
         run: |

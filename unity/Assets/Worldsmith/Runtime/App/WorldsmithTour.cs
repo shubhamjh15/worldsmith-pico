@@ -28,6 +28,13 @@ namespace Worldsmith.App
         private bool _announced;
         private readonly RaycastHit[] _hits = new RaycastHit[32];
 
+        /// <summary>True once the tour made its last move or the player took over.</summary>
+        public bool Over => _tour.Over;
+        /// <summary>True when a gesture of the player's own stopped the tour.</summary>
+        public bool Stopped => _tour.Stopped;
+        /// <summary>Moves that never took or never became possible, and were skipped.</summary>
+        public int Skipped => _tour.Skipped;
+
         /// <summary>Whether this launch asked for the tour.</summary>
         public static bool Requested(bool inspector)
         {
