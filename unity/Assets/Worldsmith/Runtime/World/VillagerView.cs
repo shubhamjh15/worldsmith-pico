@@ -442,16 +442,18 @@ namespace Worldsmith.World
                     if (!rect.Valid) continue;
                     var blocked = 0;
                     var nearest = 1f;
-                    for (var gi = 0; gi < SlipSide.GridSteps; gi++)
+                    // Round 19: seven sight lines across (SlipSide.GridAcross), not three, and any of them blocked counts
+                    // for at least SlipSide.HiddenLeast, so the slip moves (or is drawn in) off a narrow peak in its words.
+                    for (var gi = 0; gi < SlipSide.GridAcross; gi++)
                         for (var gj = 0; gj < SlipSide.GridSteps; gj++)
                         {
-                            SlipSide.GridPoint(rect, gi, gj, out var x, out var y);
+                            SlipSide.GridPoint(rect, gi, gj, SlipSide.GridAcross, SlipSide.GridSteps, out var x, out var y);
                             var p = eye + forward * near + right * (near * Mathf.Tan(x)) + viewUp * (near * Mathf.Tan(y));
                             var hit = SightBlocked(eye, p);
                             if (hit < 1f) { blocked++; nearest = Mathf.Min(nearest, hit); }
                         }
                     var at = SpotIndex(spot);
-                    Hidden[at] = SlipSide.Hidden(blocked, SlipSide.GridSteps * SlipSide.GridSteps);
+                    Hidden[at] = SlipSide.HiddenWeight(blocked, SlipSide.GridAcross * SlipSide.GridSteps);
                     Nearest[at] = nearest;
                 }
         }
