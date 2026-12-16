@@ -1469,8 +1469,8 @@ namespace Worldsmith.Tests
         /// <summary>
         /// The gaze hero's first line is held, as the rainbow's is: the frame they first say it, it is taken down (before
         /// the frame is checked or written) and its words and place kept; GazePull draws the camera back for that place;
-        /// and once the camera is back (within 6% of the way, or after GazeHoldMostSeconds at most), the hero says it
-        /// again, word for word, into a frame that already holds it.
+        /// and once the camera is back (within 6% of the way, with the slip as it would hang now inside the frame, or after
+        /// GazeHoldMostSeconds at most), the hero says it again, word for word, into a frame that already holds it.
         /// </summary>
         private void HoldGazeLine(VillagerView hero)
         {
@@ -1489,8 +1489,19 @@ namespace Worldsmith.Tests
             }
             // Anything else said meanwhile waits too: the held line comes first.
             if (hero.Speaking) WorldsmithApp.HushVillager(hero);
+            // Round 19: where the held slip will hang is read again every frame from the frame as it now stands
+            // (TryPreviewSlip, nothing shown), so GazePull and Framed make room for the slip the line will really open on.
+            // Round 17 kept the corners from the close frame of its first saying: drawn back, the volcano stood on that
+            // side, the line went up on the other, cut by the frame's edge, and came down after six frames.
+            var inside = false;
+            if (hero.TryPreviewSlip(_gazeWords, _slipCorners))
+            {
+                for (var i = 0; i < 4; i++) _gazeSlipFrom[i] = _slipCorners[i] - hero.transform.position;
+                inside = CornersInFrame(_slipCorners, 0.03f);
+            }
             _gazeHeldFrames++;
-            var back = _gazePull >= _gazePullGoal - Mathf.Max(0.01f, 0.06f * _gazePullGoal);
+            // Said once the camera is back and the slip, hung for this very frame, sits inside it.
+            var back = inside && _gazePull >= _gazePullGoal - Mathf.Max(0.01f, 0.06f * _gazePullGoal);
             if (!back && _gazeHeldFrames < Mathf.RoundToInt(GazeHoldMostSeconds * Fps)) return;
             _gazeLineOut = true;
             hero.Speak(_gazeWords);
@@ -1499,6 +1510,17 @@ namespace Worldsmith.Tests
         }
 
         private readonly List<Vector3> _pullPoints = new List<Vector3>();
+
+        /// <summary>Whether every corner is in front of the camera and inside the frame, <paramref name="margin"/> in from each edge.</summary>
+        private bool CornersInFrame(Vector3[] corners, float margin)
+        {
+            foreach (var c in corners)
+            {
+                var p = _cam.WorldToViewportPoint(c);
+                if (p.z <= _cam.nearClipPlane || p.x < margin || p.x > 1f - margin || p.y < margin || p.y > 1f - margin) return false;
+            }
+            return true;
+        }
 
         /// <summary>Whether a villager's slip is up and wholly inside the frame (a hair in from each edge) this frame.</summary>
         private bool SlipWhole(VillagerView v)
