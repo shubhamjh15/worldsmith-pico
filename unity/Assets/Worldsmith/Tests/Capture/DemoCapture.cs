@@ -958,8 +958,9 @@ namespace Worldsmith.Tests
             //     other Showcase worlds rise in turn (FilmAnotherWorld), each in about four seconds: the hand pinches the New
             //     page ribbon and the page clears on camera, the turn heard with it (round 16 turned it between shots, heard
             //     and not seen); the island folds up and is named in a wide shot; then a push in on its landmark, so the
-            //     worlds read as different kinds of place. The first turn carries on from the chronicle shot; the next
-            //     cuts back to the same view of the book.
+            //     worlds read as different kinds of place. Each turn is its own shot, cut to: the book wide, drifting into
+            //     where that world's wide shot starts, with the New page tab kept in the frame (round 11's turn carried on
+            //     from the chronicle shot, whose plan kept the tab off, so the ribbon was never seen).
             var newPage = typeof(WorldsmithApp).GetMethod("RequestNewPage", BindingFlags.NonPublic | BindingFlags.Instance);
             Assert.IsNotNull(newPage, "WorldsmithApp.RequestNewPage was renamed; update the capture.");
             var others = MoreShowcaseWorlds(MoreWorldCount);
@@ -967,6 +968,8 @@ namespace Worldsmith.Tests
                 _subjectFailures.Add($"more worlds: only {others.Count} other Showcase worlds to film, not {MoreWorldCount}");
             Action<float> closing = _ => chronicleCamera(1f);
             var closingFit = true;
+            MoreWorld lastWorld = null;
+            Action<float> lastWide = null;
             for (var k = 0; k < others.Count; k++)
             {
                 var world = new MoreWorld
@@ -981,13 +984,34 @@ namespace Worldsmith.Tests
                 Action<float, float> worldPose = (yaw, t) => OrbitAt(worldAim, yaw, 0.88f - 0.05f * t, 0.5f);
                 var (yawFrom, yawTo) = YawsOnDesk(world.Mark, MoreWorldYaws[k].start, MoreWorldYaws[k].end, worldPose);
                 Action<float> worldCamera = t => worldPose(Mathf.Lerp(yawFrom, yawTo, Ease(t)), t);
-                yield return FilmAnotherWorld(world, submit, newPage, _ => chronicleCamera(1f), k == 0, worldCamera);
+                // The turn drifts the way the wide shot will, arriving where it starts, so the cut into the rise is a jump in
+                // time and not a jump of the camera.
+                var turnFrom = yawFrom - MoreWorldTurnLead * (yawTo - yawFrom);
+                Action<float> turnCamera = t => worldPose(Mathf.Lerp(turnFrom, yawFrom, t), 0f);
+                yield return FilmAnotherWorld(world, submit, newPage, turnCamera, worldCamera);
                 if (world.Filmed && world.Closing != null) { closing = world.Closing; closingFit = world.ClosingFit; }
+                if (world.Filmed) { lastWorld = world; lastWide = _ => worldCamera(1f); }
             }
 
-            //     The film ends on a fade to black over FilmFade.FadeOutSeconds, the sound with it (FilmSound), held where the
-            //     last world's push in on its landmark ended, with no villager's line up (round 16 faded out on "Are you all
-            //     right, Kesh?"). The fade comes last, after every world.
+            //     The last world's page, named, held EndPageSeconds: cut back from the push in on its landmark to its wide
+            //     view, its name and seed on the page, no line up (round 11 ended fading out on a dark top-down of roofs).
+            if (lastWorld != null && lastWide != null)
+            {
+                HushAllSlips();
+                _eachFrame = HushAllSlips;
+                var nameBefore = lastWorld.NameShown;
+                yield return Shot(EndPageSeconds, lastWide, mark: "end-page", fit: true);
+                var nameHeld = lastWorld.NameShown - nameBefore;
+                Debug.Log($"[DemoCapture] End: {lastWorld.Title}'s named page held {EndPageSeconds:F1} s, its name whole {nameHeld / (float)Fps:F1} s of it.");
+                if (nameHeld < Mathf.RoundToInt(EndPageSeconds * SubjectShare * Fps))
+                    _subjectFailures.Add($"end: the name {lastWorld.Title} was whole {nameHeld / (float)Fps:F1} s of the {EndPageSeconds:F1} s hold on its page");
+                closing = lastWide;
+                closingFit = true;
+            }
+
+            //     The film ends on a fade to black over FilmFade.FadeOutSeconds, the sound with it (FilmSound), held on the
+            //     last world's named page, with no villager's line up (round 16 faded out on "Are you all right, Kesh?").
+            //     The fade comes last, after every world.
             var fadeFrames = Mathf.RoundToInt(FilmFade.FadeOutSeconds * Fps);
             yield return Shot(FilmFade.FadeOutSeconds, closing, fit: closingFit, continues: true,
                               afterFrame: i => _fadeLevel = FilmFade.Level((fadeFrames - 1 - i) / (double)Fps));
@@ -1634,6 +1658,8 @@ namespace Worldsmith.Tests
         private readonly List<float> _fitSafes = new List<float>(); // each item's margin: FitLabelSafe for words and tabs, FitSafe for the island
         private float _fitPull;
         private Vector2 _fitTurn;
+        /// <summary>A tab FitBook keeps in the frame as a subject (the New page tab through the more worlds' turn), or null.</summary>
+        private string _fitTabSubject;
         private readonly List<List<Vector3>> _fitItems = new List<List<Vector3>>();
         private readonly List<Renderer> _hiddenText = new List<Renderer>();
 
@@ -1739,7 +1765,7 @@ namespace Worldsmith.Tests
                 var points = new List<Vector3>();
                 foreach (var r in tab.GetComponentsInChildren<Renderer>())
                     if (r.enabled && (r.name == "Tag" || r.GetComponent<TMP_Text>() != null)) AddCorners(r.bounds, points);
-                if (points.Count > 0) { items.Add(points); subjects.Add(false); safes.Add(FitLabelSafe); }
+                if (points.Count > 0) { items.Add(points); subjects.Add(id == _fitTabSubject); safes.Add(FitLabelSafe); }
             }
             var island = _app.director != null ? _app.director.island : null;
             var texts = new List<TMP_Text>(BookTexts());
@@ -2156,9 +2182,13 @@ namespace Worldsmith.Tests
         /// </summary>
         private const float MoreWorldsPace = 2.8f;
         // The turn: the hand reaches for the New page ribbon's tag and its pinch closes at MoreWorldPinchAt (GhostHand's
-        // pinch closes 0.7 to 1.0 s into its loop); the page clears then, the seed is given and its first words are written
-        // before the cut.
-        private const float MoreWorldTurnSeconds = 1.0f;
+        // pinch closes 0.7 to 1.0 s into its loop); the page clears then, its leaf turns (BookView.NewPageTurnSeconds), the
+        // seed is given and written until the ink is about to bleed, MoreWorldTurnMost at the most.
+        private const float MoreWorldTurnMost = 2.2f;
+        /// <summary>How much of the wide shot's arc the turn drifts across before it, arriving where the wide shot starts.</summary>
+        private const float MoreWorldTurnLead = 0.4f;
+        /// <summary>The film's last shot: the last world's named page, held this long before the fade.</summary>
+        private const float EndPageSeconds = 1.5f;
         private const float MoreWorldPinchAt = 0.75f;
         private const int MoreWorldLetGoFrames = 4;         // the hand lets go this many frames after the page turns
         // The rise is cut into once the ink has bled (its grey blot, the same for every world, played once, for the first
@@ -2230,17 +2260,19 @@ namespace Worldsmith.Tests
             w != null && !string.IsNullOrWhiteSpace(w.seed) && !string.IsNullOrWhiteSpace(w.title) && w.seed.Trim() != Seed;
 
         /// <summary>
-        /// Turns to a new page and films one more world rising on it, in about four seconds and three shots. The turn
-        /// (MoreWorldTurnSeconds, on <paramref name="turnCamera"/>, carrying on from the shot before when
-        /// <paramref name="turnContinues"/>): the ghost hand pinches the New page ribbon's tag and, as its pinch closes, two
+        /// Turns to a new page and films one more world rising on it, in about four seconds and three shots. The turn, cut to
+        /// on <paramref name="turnCamera"/> (a book-wide view drifting into where the wide shot starts) with the New page tab
+        /// framed as a subject (FitBook), so it is whole on screen when the ghost hand pinches it at MoreWorldPinchAt: two
         /// pinches on the ribbon (the first arms it, the second turns the page with its sound; the ribbon's own call when no
-        /// pinch reaches it from here) clear the page on camera, and the world's seed is given as a picked card gives it.
-        /// The rise, cut into past the ink's blot (MoreWorldCutInto), wide on <paramref name="camera"/> until the name has been
-        /// whole in the frame MoreWorldNameSeconds. Then a push in on the world's landmark (FilmLandmark), with no line up.
+        /// pinch reaches it from here) clear the page, its leaf lifts and folds over (BookView.TurnToNewPage, filmed at the
+        /// film's own pace), and the world's seed is given as a picked card gives it. The turn is filmed until the next frame
+        /// would show the ink start to bleed (CreationSequence.InkBleedStart); from there the blot runs unfilmed to
+        /// MoreWorldCutInto past its end. The rise, wide on <paramref name="camera"/> until the name has been whole in the
+        /// frame MoreWorldNameSeconds. Then a push in on the world's landmark (FilmLandmark), with no line up.
         /// A world whose seed is nocturnal is lit at night (NightHour) from the cut into its rise, so its lanterns show.
         /// </summary>
         private IEnumerator FilmAnotherWorld(MoreWorld w, MethodInfo submit, MethodInfo newPage, Action<float> turnCamera,
-                                             bool turnContinues, Action<float> camera)
+                                             Action<float> camera)
         {
             var app = _app;
             var director = app.director;
@@ -2257,47 +2289,84 @@ namespace Worldsmith.Tests
             // The turn. The hand takes the ribbon by its paper tag (the words it pinches are its target, as in the app's
             // own hints); every other line on the book it steps round (GhostHand.KeepOffWords), and should it still lie
             // over one it lets go early (KeepTurnHandOffWords). The old world's lines come down: the page is about to clear.
+            // Round 11's chronicle shot carried on into the turn with "New page" kept off by its plan, so the ribbon was
+            // never seen: the turn is its own shot now, cut to, and FitBook keeps the tab in the frame as a subject.
             var ribbon = Ribbon(BookView.NewPageId);
             if (ribbon != null && app.book.TryGetRibbon(BookView.NewPageId, out var tag))
                 ShowGhost(GhostGesture.Pinch, ribbon.transform, tag - ribbon.transform.position);
             HushAllSlips();
             _eachFrame = KeepTurnHandOffWords;
+            _fitTabSubject = BookView.NewPageId;
             var pinchFrame = Mathf.RoundToInt(MoreWorldPinchAt * Fps);
+            var mostFrames = Mathf.RoundToInt(MoreWorldTurnMost * Fps);
+            var turnPlan = new ShotPath().Then(MoreWorldTurnMost, turnCamera, true);
             var turnedAt = -1;
+            var paced = -1;
             var refused = false;
+            var tabWhole = false;
+            var blotNext = false;
             var turnedBy = "two pinches on the New page ribbon";
-            var frame = 0;
-            Action<float> turn = t =>
+            var turnFrames = 0;
+            for (var i = 0; i < mostFrames; i++)
             {
-                turnCamera(t);
-                // Before the app's frame, so the cleared page is what this frame films (a world taken away after it would
-                // still be drawn in it).
-                if (frame == pinchFrame)
+                if (turnedAt < 0 && i > pinchFrame) break; // the page never turned
+                if (refused) break;
+                // Stop before the frame that would show the ink start to bleed: its grey blot, the same for every world, was
+                // filmed once, for the first world (round 11 filmed it a third time under the dune town's long seed).
+                // (At the quickened pace, should this frame be the one that quickens it: a frame early at worst.)
+                var step = Mathf.Min(Mathf.Max(Time.timeScale, MoreWorldsPace) / Fps, Worldsmith.Core.Design.Motion.MaxDeltaTime);
+                blotNext = sequence != null && creationAt + step >= sequence.InkBleedStart;
+                if (turnedAt >= 0 && (blotNext || app.Flow.State == ExperienceState.Living)) break;
+                var frame = i;
+                Action<float> move = _ =>
                 {
-                    for (var press = 0; press < 2 && ribbon != null && app.Flow.State != ExperienceState.Open; press++)
-                        Tap(ribbon.transform, fromAbove: false);
-                    for (var press = 0; press < 2 && app.Flow.State != ExperienceState.Open; press++)
+                    turnCamera(frame / (float)Mathf.Max(1, mostFrames - 1));
+                    // Before the app's frame, so the cleared page is what this frame films (a world taken away after it would
+                    // still be drawn in it).
+                    if (frame == pinchFrame)
                     {
-                        newPage.Invoke(app, null);
-                        turnedBy = "the ribbon's own call (no clear pinch on it from here)";
+                        for (var press = 0; press < 2 && ribbon != null && app.Flow.State != ExperienceState.Open; press++)
+                            Tap(ribbon.transform, fromAbove: false);
+                        for (var press = 0; press < 2 && app.Flow.State != ExperienceState.Open; press++)
+                        {
+                            newPage.Invoke(app, null);
+                            turnedBy = "the ribbon's own call (no clear pinch on it from here)";
+                        }
+                        if (app.Flow.State == ExperienceState.Open)
+                        {
+                            turnedAt = frame;
+                            // The first pinch's note ("pinch the ribbon again") has done its work; left up, it would lie over the new name.
+                            app.book.ShowNote("");
+                            submit.Invoke(app, new object[] { w.Seed });
+                            UseLiveBrain(director);
+                            refused = app.Flow.State == ExperienceState.Open;
+                            if (!refused) w.Filmed = true;
+                        }
                     }
-                    if (app.Flow.State == ExperienceState.Open)
+                    // The leaf turns at the film's own pace; only then does the writing quicken (MoreWorldsPace).
+                    if (turnedAt >= 0 && !refused && paced < 0 && frame > turnedAt && !app.book.NewPageTurning)
                     {
-                        turnedAt = frame;
-                        // The first pinch's note ("pinch the ribbon again") has done its work; left up, it would lie over the new name.
-                        app.book.ShowNote("");
-                        submit.Invoke(app, new object[] { w.Seed });
-                        UseLiveBrain(director);
-                        refused = app.Flow.State == ExperienceState.Open;
-                        if (!refused) { w.Filmed = true; Time.timeScale = MoreWorldsPace; }
+                        paced = frame;
+                        Time.timeScale = MoreWorldsPace;
                     }
-                }
-                if (turnedAt >= 0 && frame == turnedAt + MoreWorldLetGoFrames) HideGhost();
-                frame++;
-            };
-            yield return Shot(MoreWorldTurnSeconds, turn, mark: w.Mark, fit: true, continues: turnContinues);
+                    if (turnedAt >= 0 && frame == turnedAt + MoreWorldLetGoFrames) HideGhost();
+                };
+                Action<int> tabCheck = _ =>
+                {
+                    if (frame != pinchFrame) return;
+                    var label = ribbon != null ? ribbon.GetComponentInChildren<TMP_Text>() : null;
+                    var r = label != null ? label.GetComponent<Renderer>() : null;
+                    tabWhole = label != null && r != null && r.enabled && LabelUp(label, out var rect) && Inside(rect, 0f);
+                };
+                yield return Shot(1f / Fps, move, mark: i == 0 ? w.Mark : null, fit: true, plan: i == 0 ? turnPlan : null,
+                                  continues: i > 0, afterFrame: tabCheck);
+                turnFrames++;
+            }
             HideGhost();
             _eachFrame = null;
+            _fitTabSubject = null;
+            if (turnedAt >= 0 && !tabWhole)
+                _subjectFailures.Add($"{w.Mark}: the New page tab was not whole in the frame as the hand pinched it");
             if (turnedAt < 0 || refused)
             {
                 director.CreationProgress -= onCreation;
@@ -2314,6 +2383,10 @@ namespace Worldsmith.Tests
                 }
                 yield break;
             }
+            if (paced < 0) Time.timeScale = MoreWorldsPace; // the turn shot ended with the leaf still up (logged below)
+            var leafNote = paced >= 0 ? $"its leaf turned in {(paced - turnedAt) / (float)Fps:F2} s" : "its leaf still turning when the shot ended";
+            var turnEnd = blotNext ? "just before the ink began to bleed" : app.Flow.State == ExperienceState.Living ? "with the world already standing"
+                        : $"at its most, {MoreWorldTurnMost:F1} s, the ink not yet bleeding";
 
             // The night town is lit at night, its lanterns glowing; a day town at the held morning. Set before the frames
             // run unfilmed, so the light has settled by the cut.
@@ -2356,7 +2429,9 @@ namespace Worldsmith.Tests
             if (!w.StillTaken) { w.StillTaken = true; Still(w.Still); }
             var rose = landed >= 0 ? $"stood and was named {(landed - start) / (float)Fps:F1} s into the wide shot" : "never finished rising";
             Debug.Log($"[DemoCapture] {w.Mark}: {w.Title} (\"{w.Seed}\"){(nocturnal ? ", a night town, lit at night" : "")}: the page turned by " +
-                      $"{turnedBy}, on camera; the rise cut into {cutAt:P0} through ({skipped} frames unfilmed); it {rose}, its name whole " +
+                      $"{turnedBy}, on camera, the New page tab {(tabWhole ? "whole" : "NOT whole")} in the frame at the pinch; {leafNote}; " +
+                      $"the turn shot ran {turnFrames / (float)Fps:F2} s and ended {turnEnd}; " +
+                      $"the rise cut into {cutAt:P0} through ({skipped} frames unfilmed); it {rose}, its name whole " +
                       $"{w.NameShown / (float)Fps:F1} s; the wide shot ran {wide / (float)Fps:F1} s.");
 
             yield return FilmLandmark(w);
