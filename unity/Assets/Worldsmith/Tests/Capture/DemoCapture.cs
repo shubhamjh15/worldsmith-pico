@@ -2172,11 +2172,14 @@ namespace Worldsmith.Tests
         private const float MoreWorldStillAfter = 0.5f;     // its still: this long after the name is first whole in the frame
         /// <summary>The least time a more world's name must be whole in the frame, or the film fails.</summary>
         private const float MoreWorldNameLeast = 0.8f;
-        // The push in on the landmark: from LandmarkFrom times its distance in to it over MoreWorldLandmarkSeconds, from
-        // above at LandmarkRise (height over distance), near enough that the landmark and the ground round it
-        // (LandmarkContext times its radius, at least LandmarkContextLeast) fill the frame with a tenth to spare.
+        // The push in on the landmark: from LandmarkFrom times its distance in to it over MoreWorldLandmarkSeconds, aimed
+        // at its middle from LandmarkRise above (height over distance: about 29 degrees), near enough that the landmark and
+        // the ground round it (LandmarkContext times its radius, at least LandmarkContextLeast) fill the frame with a tenth
+        // to spare. Round 11's dune push in looked down from high (KeepOnDesk tilted it up to 14 degrees more, toward 45):
+        // the camera's pitch is held to LandmarkLeastPitch to LandmarkMostPitch on every frame, or the film fails.
         private const float MoreWorldLandmarkSeconds = 1.1f;
-        private const float LandmarkFrom = 1.45f, LandmarkRise = 0.6f;
+        private const float LandmarkFrom = 1.45f, LandmarkRise = 0.55f;
+        private const float LandmarkLeastPitch = 25f, LandmarkMostPitch = 35f;
         private const float LandmarkNearest = 0.2f, LandmarkFarthest = 0.55f;
         private const float LandmarkContext = 2.2f, LandmarkContextLeast = 0.05f;
         /// <summary>A world with no drawn landmark (a volcano, a peak, crystals) is pushed in on its tallest kind of building.</summary>
@@ -2373,26 +2376,35 @@ namespace Worldsmith.Tests
                 yield break;
             }
             var up = _anchor.up;
-            // A little under its middle, so its foot and the ground round it read too.
-            var aim = centre - up * (height * 0.15f);
+            // Aimed at its middle, so the landmark reads whole, foot to top, and not as a roof seen from above.
+            var aim = centre;
             var flat = Vector3.ProjectOnPlane(_cam.transform.position - centre, up);
             var baseYaw = flat.sqrMagnitude > 1e-6f ? Vector3.SignedAngle(-_anchor.forward, flat, up) : 0f;
             Physics.SyncTransforms();
+            // The first turn from the wide shot's own side from which the landmark is in plain sight, from the push in's start
+            // and its end, and the frame keeps on the desk at both (so KeepOnDesk needn't tilt it steeper); failing that, the
+            // first in plain sight.
+            var turns = new[] { 0f, 15f, -15f, 30f, -30f, 45f, -45f, 60f, -60f, 90f, -90f };
             var yaw = baseYaw;
-            var distance = LandmarkFarthest;
+            var distance = LandmarkDistance(aim, centre, radius, height, baseYaw);
             var clear = false;
-            foreach (var turn in new[] { 0f, 15f, -15f, 30f, -30f, 45f, -45f })
-            {
-                var y = baseYaw + turn;
-                var d = LandmarkDistance(aim, centre, radius, height, y);
-                if (turn == 0f) distance = d;
-                if (!LandmarkSeen(LandmarkPlace(aim, y, d), centre, radius, height) ||
-                    !LandmarkSeen(LandmarkPlace(aim, y, d * LandmarkFrom), centre, radius, height)) continue;
-                yaw = y;
-                distance = d;
-                clear = true;
-                break;
-            }
+            var onDesk = false;
+            for (var pass = 0; pass < 2 && !clear; pass++)
+                foreach (var turn in turns)
+                {
+                    if (pass == 1 && Mathf.Abs(turn) > 45f) break;
+                    var y = baseYaw + turn;
+                    var d = LandmarkDistance(aim, centre, radius, height, y);
+                    if (!LandmarkSeen(LandmarkPlace(aim, y, d), centre, radius, height) ||
+                        !LandmarkSeen(LandmarkPlace(aim, y, d * LandmarkFrom), centre, radius, height)) continue;
+                    var desk = LandmarkOnDesk(aim, y, d) && LandmarkOnDesk(aim, y, d * LandmarkFrom);
+                    if (pass == 0 && !desk) continue;
+                    yaw = y;
+                    distance = d;
+                    clear = true;
+                    onDesk = desk;
+                    break;
+                }
             DropSightColliders();
             var from = distance * LandmarkFrom;
             Action<float> move = t =>
@@ -2400,13 +2412,51 @@ namespace Worldsmith.Tests
                 var d = Mathf.Lerp(from, distance, Ease(t));
                 OrbitAt(aim, yaw, d, d * LandmarkRise);
             };
+            // KeepOnDesk may tilt it only as far as LandmarkMostPitch, and draw it in at most half its nearest distance.
+            var rise = Mathf.Atan(LandmarkRise) * Mathf.Rad2Deg;
+            _deskTiltCap = Mathf.Max(0f, LandmarkMostPitch - rise);
+            _deskInCap = Mathf.Min(DeskMostIn, distance * 0.5f);
+            float pitchLeast = float.MaxValue, pitchMost = float.MinValue;
+            Action<int> pitch = _ =>
+            {
+                var p = CameraPitch();
+                pitchLeast = Mathf.Min(pitchLeast, p);
+                pitchMost = Mathf.Max(pitchMost, p);
+            };
             HushAllSlips();
             _eachFrame = HushAllSlips;
-            yield return Shot(MoreWorldLandmarkSeconds, move);
+            try
+            {
+                yield return Shot(MoreWorldLandmarkSeconds, move, afterFrame: pitch);
+            }
+            finally
+            {
+                _deskTiltCap = DeskMostTilt;
+                _deskInCap = DeskMostIn;
+            }
             w.Closing = _ => move(1f);
             w.ClosingFit = false;
-            Debug.Log($"[DemoCapture] {w.Mark}: pushed in on {what} from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; straight on")}), " +
-                      $"from {from:F2} m to {distance:F2} m.");
+            Debug.Log($"[DemoCapture] {w.Mark}: pushed in on {what} from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; straight on")}" +
+                      $"{(clear && !onDesk ? ", no clear turn kept on the desk" : "")}), from {from:F2} m to {distance:F2} m, " +
+                      $"pitched {pitchLeast:F1} to {pitchMost:F1} degrees down.");
+            if (pitchLeast < LandmarkLeastPitch - 0.5f || pitchMost > LandmarkMostPitch + 0.5f)
+                _subjectFailures.Add($"{w.Mark}: the push in on {what} pitched {pitchLeast:F1} to {pitchMost:F1} degrees down, " +
+                                     $"not {LandmarkLeastPitch:F0} to {LandmarkMostPitch:F0}");
+        }
+
+        /// <summary>Whether the push in's pose at this yaw and distance keeps every corner of the frame on the desk (or the room isn't open). Moves the camera.</summary>
+        private bool LandmarkOnDesk(Vector3 aim, float yaw, float distance)
+        {
+            if (!_roomOpen || _table == null) return true;
+            OrbitAt(aim, yaw, distance, distance * LandmarkRise);
+            return !CornersPastDesk();
+        }
+
+        /// <summary>How far the camera looks down, degrees below the anchor's level.</summary>
+        private float CameraPitch()
+        {
+            var f = _cam.transform.forward;
+            return Mathf.Asin(Mathf.Clamp(-Vector3.Dot(f, _anchor.up), -1f, 1f)) * Mathf.Rad2Deg;
         }
 
         /// <summary>
@@ -4574,6 +4624,9 @@ namespace Worldsmith.Tests
         // whose ray misses the desk are floor past its edge, and more than DeskVoidMost of the frame fails the film.
         private const float DeskMostIn = 0.25f;        // metres the camera may be drawn in to keep the frame on the desk
         private const float DeskMostTilt = 14f;        // degrees the camera may tilt up over its aim to keep the frame on the desk
+        // What KeepOnDesk may tilt and draw in now: DeskMostTilt and DeskMostIn but in the landmark push in (FilmLandmark),
+        // whose pitch is held to LandmarkLeastPitch to LandmarkMostPitch.
+        private float _deskTiltCap = DeskMostTilt, _deskInCap = DeskMostIn;
         private const float DeskYawMostTurn = 12f;     // degrees a more world's arc may be turned to keep on the desk
         private const float DeskVoidMost = 0.015f;     // share of the frame a corner's void may take
         private const float DeskVoidReach = 0.4f;      // a corner: where x and y from it, as shares of the frame, add up to less
@@ -4643,8 +4696,9 @@ namespace Worldsmith.Tests
 
         /// <summary>
         /// For the more worlds' shots once the room is open: first tilts the camera up and over the point it looks at, as
-        /// little as it takes (at most DeskMostTilt degrees), so it looks down onto the desk more steeply; only if that isn't
-        /// enough is it drawn in along its line of sight (at most DeskMostIn), until no corner of the frame sees past the desk.
+        /// little as it takes (at most DeskMostTilt degrees, _deskTiltCap), so it looks down onto the desk more steeply; only if
+        /// that isn't enough is it drawn in along its line of sight (at most DeskMostIn, _deskInCap), until no corner of the
+        /// frame sees past the desk.
         /// Round 18 only drew in, which undid FitBook's pull back on the more worlds' wide shots: their tabs, hint and the new
         /// world's name ran out of the safe area and were taken down mid-shot (round 18 film, 1:30 to 1:36). A tilt keeps the
         /// book at the same distance, so what FitBook fitted stays fitted. In at once when it must, out slowly.
@@ -4659,11 +4713,11 @@ namespace Worldsmith.Tests
             if (CornersPastDesk())
             {
                 var pivot = DeskPivot();
-                TiltOver(pivot, fromPos, fromRot, DeskMostTilt);
-                if (CornersPastDesk()) tiltNeed = DeskMostTilt;
+                TiltOver(pivot, fromPos, fromRot, _deskTiltCap);
+                if (CornersPastDesk()) tiltNeed = _deskTiltCap;
                 else
                 {
-                    float lo = 0f, hi = DeskMostTilt;
+                    float lo = 0f, hi = _deskTiltCap;
                     for (var k = 0; k < 10; k++)
                     {
                         var mid = (lo + hi) * 0.5f;
@@ -4686,11 +4740,11 @@ namespace Worldsmith.Tests
             var need = 0f;
             if (CornersPastDesk())
             {
-                t.position = from + t.forward * DeskMostIn;
-                if (CornersPastDesk()) need = DeskMostIn;
+                t.position = from + t.forward * _deskInCap;
+                if (CornersPastDesk()) need = _deskInCap;
                 else
                 {
-                    float lo = 0f, hi = DeskMostIn;
+                    float lo = 0f, hi = _deskInCap;
                     for (var k = 0; k < 10; k++)
                     {
                         var mid = (lo + hi) * 0.5f;
