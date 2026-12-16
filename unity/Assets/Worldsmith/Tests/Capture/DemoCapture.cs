@@ -769,6 +769,22 @@ namespace Worldsmith.Tests
             // the night (DawnFromHour, as dark as the night shot ended) and the light comes up through sunrise to the held
             // morning over its first DawnSeconds, while the paper table rises; then it holds as before.
             if (_day != null) _day.HourOverride = DawnFromHour;
+            //     The room is built before the cut, not on it: round 9's bridge shot opened on two frames of black void, the
+            //     room's paper floor and the far table still being made over the first frames after the crossing began. A few
+            //     frames run unfilmed (and unheard) until the crossing has begun and two frames more, at most RoomWarmFrames.
+            var warm = 0;
+            if (built != null)
+            {
+                var begun = -1;
+                for (; warm < RoomWarmFrames; warm++)
+                {
+                    if (begun < 0 && built.TryLatest(out _, out _, out _, out _)) begun = warm;
+                    if (begun >= 0 && warm - begun >= 2) break;
+                    yield return null;
+                }
+                Debug.Log($"[DemoCapture] Bridge: the room built over {warm} unfilmed frames before the cut" +
+                          $"{(begun < 0 ? "; no crossing had begun by then" : "")}.");
+            }
             var bridgeSeconds = TableRiseSeconds + BridgeSeconds + 0.4f;
             yield return Shot(bridgeSeconds, t =>
                               {
@@ -827,6 +843,8 @@ namespace Worldsmith.Tests
                               afterFrame: i => _fadeLevel = FilmFade.Level((fadeFrames - 1 - i) / (double)Fps));
             _fadeLevel = 1f;
             _moreNow = null;
+            JudgeCut();
+            Debug.Log($"[DemoCapture] Cuts: {_cutsJudged} measured against the frames after them; {_cutVoids} opened nearly empty.");
 
             LogTextCheck();
             LogSubjects();
@@ -985,6 +1003,7 @@ namespace Worldsmith.Tests
                 if (_faithWatching) NoteFaithAnswer();
                 afterFrame?.Invoke(i);
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
+                NoteCutLight();
                 if (_sound != null) _sound.Keep = true; // this frame's sound goes with this frame
                 if (i == stillFrame && still != null) Still(still);
                 _planAt++;
@@ -3380,6 +3399,85 @@ namespace Worldsmith.Tests
             for (var i = 0; i < data.Length; i++) data[i] = (byte)(data[i] * k + 0.5f);
         }
 
+        // ---- the void gate: no cut opens on an empty frame ------------------------------------------------------
+        // Round 9's bridge cut opened on two frames of black void (the room not built yet), which the text check, looking
+        // at words only, let through. Each cut's first CutFrames frames are measured (their mean luma and the share of the
+        // frame darker than CutDarkLuma, sampled every CutSampleStep pixels) against the CutReferenceFrames after them. A
+        // first frame with CutDarkMore more of it dark than those and its mean luma under CutLumaShare of theirs is nearly
+        // empty next to its neighbours, and fails the film. A cut to a darker scene darkens the frames after it too, so it
+        // doesn't count; a dawn that brightens a little over the reference frames is far inside the margins.
+        private const int CutFrames = 6, CutReferenceFrames = 6, CutSampleStep = 8;
+        private const float CutDarkLuma = 20f / 255f, CutDarkMore = 0.25f, CutLumaShare = 0.6f;
+        private int _cutAt = -1;
+        private string _cutName;
+        private readonly List<(float luma, float dark)> _cutOpening = new List<(float, float)>();
+        private readonly List<(float luma, float dark)> _cutLater = new List<(float, float)>();
+        private int _cutsJudged, _cutVoids;
+
+        /// <summary>Measures the frame just written (_frameTex) if it is among the first frames of its cut.</summary>
+        private void NoteCutLight()
+        {
+            if (_shotStart != _cutAt)
+            {
+                JudgeCut();
+                _cutAt = _shotStart;
+                _cutName = _shotName;
+                _cutOpening.Clear();
+                _cutLater.Clear();
+            }
+            var into = _frame - 1 - _shotStart; // Write has counted this frame already
+            if (into < 0 || into >= CutFrames + CutReferenceFrames) return;
+            FrameLight(_frameTex, out var luma, out var dark);
+            (into < CutFrames ? _cutOpening : _cutLater).Add((luma, dark));
+        }
+
+        /// <summary>The mean luma (0 to 1) of a frame and the share of it darker than CutDarkLuma, from a sparse grid.</summary>
+        private static void FrameLight(Texture2D tex, out float luma, out float dark)
+        {
+            luma = dark = 0f;
+            var data = tex.GetRawTextureData<byte>();
+            int w = tex.width, h = tex.height, n = 0, darkCount = 0;
+            if (data.Length < w * h * 3) return; // RGB24: three bytes a pixel, rows packed
+            var sum = 0.0;
+            for (var y = CutSampleStep / 2; y < h; y += CutSampleStep)
+                for (var x = CutSampleStep / 2; x < w; x += CutSampleStep)
+                {
+                    var i = (y * w + x) * 3;
+                    var l = (0.2126f * data[i] + 0.7152f * data[i + 1] + 0.0722f * data[i + 2]) / 255f;
+                    sum += l;
+                    if (l < CutDarkLuma) darkCount++;
+                    n++;
+                }
+            if (n == 0) return;
+            luma = (float)(sum / n);
+            dark = darkCount / (float)n;
+        }
+
+        /// <summary>Judges the cut last measured (NoteCutLight): a first frame nearly empty next to the frames after it fails the film.</summary>
+        private void JudgeCut()
+        {
+            if (_cutAt < 0 || _cutOpening.Count == 0 || _cutLater.Count == 0) return;
+            float refLuma = 0f, refDark = 0f;
+            foreach (var (luma, dark) in _cutLater) { refLuma += luma; refDark += dark; }
+            refLuma /= _cutLater.Count;
+            refDark /= _cutLater.Count;
+            _cutsJudged++;
+            for (var k = 0; k < _cutOpening.Count; k++)
+            {
+                var (luma, dark) = _cutOpening[k];
+                if (dark <= refDark + CutDarkMore || luma >= CutLumaShare * refLuma) continue;
+                _cutVoids++;
+                var what = $"cut: {_cutName} opened nearly empty at frame {_cutAt + k} ({k} after the cut): {dark:P0} of it dark " +
+                           $"and mean luma {luma:F3}, against {refDark:P0} and {refLuma:F3} over the next {_cutLater.Count} frames";
+                Debug.LogWarning($"[DemoCapture] {what}.");
+                _subjectFailures.Add(what);
+                break; // one line a cut
+            }
+            _cutOpening.Clear();
+            _cutLater.Clear();
+            _cutAt = -1;
+        }
+
         private void Write(RenderTexture rt, Texture2D tex, string path, bool jpg)
         {
             _cam.targetTexture = rt;
@@ -3565,6 +3663,8 @@ namespace Worldsmith.Tests
         // The expansion shots: seconds the paper table takes to rise and the bridge to be laid, and whether the
         // shot's own camera move is kept as it is (no turning to keep speech slips in frame).
         private const float TableRiseSeconds = 1.2f, BridgeSeconds = 4.6f;
+        // The most frames run unfilmed before the bridge's cut while the room is built (OpenTheRoom, the crossing begun).
+        private const int RoomWarmFrames = 10;
         private bool _steady;
         private Vector3? _buildAim;
         private Vector3 _bridgeFrom, _bridgeTo;
