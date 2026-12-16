@@ -122,9 +122,70 @@ namespace Worldsmith.Tests
                 lastDrawn = drawn;
                 lastQuiet = quiet;
             }
-            // Like a pen, not a wipe: it is under way a tenth into the rise and well round by half.
+            // Like a pen, not a wipe: it is under way a tenth into the rise and past half way round by half, and it takes
+            // most of the rise, slow enough to follow.
             Assert.Greater(CoastTrace.Drawn(0.1f), 0.03f);
-            Assert.Greater(CoastTrace.Drawn(0.5f), 0.6f);
+            Assert.Greater(CoastTrace.Drawn(0.5f), 0.5f);
+            Assert.Less(CoastTrace.Drawn(0.7f), 0.95f, "still going round late in the rise");
+        }
+
+        [Test]
+        public void TheStrokeIsBoldEnoughToSeeAndClearsTheRock()
+        {
+            // On the film's 32 cm island: a pen line of over 1.5 mm, not a 1 to 2 px hairline.
+            Assert.GreaterOrEqual(CoastTrace.Width * 0.32f, 0.0015f);
+            // Its inner edge stays off the rock's coast.
+            Assert.Less(0.5f * CoastTrace.Width, CoastTrace.Gap);
+        }
+
+        [Test]
+        public void ThePenRidesTheTipOfTheStrokeTheWayItRuns()
+        {
+            foreach (var shape in Shapes())
+            {
+                var count = Trace(shape, out var x, out var z, out var along);
+                Assert.IsTrue(CoastTrace.PenAt(x, z, along, count, 0f, out var px, out var pz, out _, out _));
+                Assert.AreEqual(x[0], px, 1e-6f, "it starts where the stroke starts");
+                Assert.AreEqual(z[0], pz, 1e-6f, "it starts where the stroke starts");
+                Assert.IsTrue(CoastTrace.PenAt(x, z, along, count, 1f, out px, out pz, out _, out _));
+                Assert.AreEqual(x[count - 1], px, 1e-6f, "it ends where the stroke closes");
+                Assert.AreEqual(z[count - 1], pz, 1e-6f, "it ends where the stroke closes");
+                for (var k = 0; k <= 400; k++)
+                {
+                    var drawn = k / 400f;
+                    Assert.IsTrue(CoastTrace.PenAt(x, z, along, count, drawn, out px, out pz, out var dx, out var dz));
+                    Assert.AreEqual(1f, (float)Math.Sqrt(dx * dx + dz * dz), 1e-4f, $"a unit heading at {drawn}");
+                    // On the segment that holds this share of the length, as far along it as the share says.
+                    var i = 0;
+                    while (i < count - 2 && along[i + 1] < drawn) i++;
+                    float sx = x[i + 1] - x[i], sz = z[i + 1] - z[i];
+                    var seg = (float)Math.Sqrt(sx * sx + sz * sz);
+                    var share = (drawn - along[i]) / (along[i + 1] - along[i]);
+                    Assert.AreEqual(x[i] + sx * share, px, 1e-4f, $"on the stroke at {drawn}");
+                    Assert.AreEqual(z[i] + sz * share, pz, 1e-4f, $"on the stroke at {drawn}");
+                    Assert.Greater((dx * sx + dz * sz) / seg, 0.999f, $"heading the way the stroke runs at {drawn}");
+                    // Counter-clockwise seen from above: the heading turns left of the way out from the middle.
+                    Assert.Greater(px * dz - pz * dx, 0f, $"going round counter-clockwise at {drawn}");
+                }
+            }
+        }
+
+        [Test]
+        public void APenNeedsAStrokeToRide()
+        {
+            var arrays = new float[4];
+            Assert.IsFalse(CoastTrace.PenAt(null, arrays, arrays, 4, 0.5f, out _, out _, out _, out _));
+            Assert.IsFalse(CoastTrace.PenAt(arrays, arrays, arrays, 1, 0.5f, out _, out _, out _, out _));
+            Assert.IsFalse(CoastTrace.PenAt(arrays, arrays, arrays, 5, 0.5f, out _, out _, out _, out _), "arrays too short are refused");
+            float[] x = { 0f, 1f, 1f }, z = { 0f, 0f, 1f }, along = { 0f, 0.5f, 1f };
+            Assert.IsTrue(CoastTrace.PenAt(x, z, along, 3, float.NaN, out var px, out var pz, out _, out _));
+            Assert.AreEqual(0f, px, "a bad share puts the pen at the start");
+            Assert.AreEqual(0f, pz);
+            Assert.IsTrue(CoastTrace.PenAt(x, z, along, 3, 2f, out px, out pz, out var dx, out var dz));
+            Assert.AreEqual(1f, px, "past the end it stays at the end");
+            Assert.AreEqual(1f, pz);
+            Assert.AreEqual(0f, dx, 1e-6f, "heading along the last segment");
+            Assert.AreEqual(1f, dz, 1e-6f, "heading along the last segment");
         }
 
         [Test]
