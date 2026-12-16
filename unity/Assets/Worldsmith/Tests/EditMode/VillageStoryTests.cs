@@ -488,12 +488,13 @@ namespace Worldsmith.Tests
         }
 
         [Test]
-        public void TheGiantsRainbowIsAskedAboutByDayAndAnsweredThatNight()
+        public void TheGiantsRainbowIsAskedAboutAfterDarkAndAnsweredThatNight()
         {
             // Round 9's film: rain, sun and a rainbow, and then the village never wondered about it on screen, because
             // the question was only ever a chance line on a Talk turn. Now a rainbow always raises it: once the village
-            // has called the rainbow out, the dreamiest villager free to talk asks what it means, by day, and the one
-            // asked answers after dark, naming the giant's rainbow; it is asked once, not again every turn.
+            // has called the rainbow out, the dreamiest villager free to talk asks what it means, and the one asked answers,
+            // naming the giant's rainbow; it is asked once, not again every turn. Round 11's film asked it by day, under the
+            // rainbow, and answered it 18 s later in the night: both are said after dark now, one turn apart.
             foreach (var tenetLater in new[] { true, false })
                 for (var seed = 1; seed <= 12; seed++)
                 {
@@ -531,7 +532,10 @@ namespace Worldsmith.Tests
                     Assert.AreEqual("c", ask.villagerId, $"seed {seed}: Cy, the dreamy one, wonders aloud");
                     Assert.AreEqual(VillageVocabulary.Talk, ask.action);
                     Assert.AreEqual(asked, ask.target, "they turn to the one they ask");
-                    Assert.IsFalse(OfflineVillageBrain.Dark(hours[askTurn]), $"seed {seed}: asked by day, not at {hours[askTurn]:F1}");
+                    Assert.IsTrue(OfflineVillageBrain.Dark(hours[askTurn]), $"seed {seed}: asked after dark, not at {hours[askTurn]:F1}");
+                    // The turns between the rainbow's (log 1) and the question's are all by day: it is asked on the first dark one.
+                    for (var t = 2; t < askTurn; t++)
+                        Assert.IsFalse(OfflineVillageBrain.Dark(hours[t]), $"seed {seed}: kept past dark at {hours[t]:F1}, asked at {hours[askTurn]:F1}");
 
                     var answerTurn = -1;
                     VillagerIntent answer = null;
@@ -542,6 +546,7 @@ namespace Worldsmith.Tests
                     }
                     Assert.IsNotNull(answer, $"seed {seed}: the question is answered that night: {all}");
                     Assert.IsTrue(OfflineVillageBrain.Dark(hours[answerTurn]), $"seed {seed}: answered after dark, not at {hours[answerTurn]:F1}");
+                    Assert.AreEqual(askTurn + 1, answerTurn, $"seed {seed}: answered on the turn after the question");
                     StringAssert.Contains("Why else", answer.say);
                     StringAssert.Contains("rainbow", answer.say);
                     Assert.LessOrEqual(answer.say.Length, OfflineVillageBrain.MaxSay);

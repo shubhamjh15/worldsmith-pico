@@ -635,9 +635,20 @@ namespace Worldsmith.Core
         public const int AskAfterWonderTurns = 8;
 
         /// <summary>
+        /// True while the question the giant's rainbow raises is kept for the night: the rainbow is the newest deed, nobody
+        /// has asked yet, it is still light, and the question may wait another turn (AskAfterWonderTurns). The question and
+        /// its answer are then said together after dark, where its answer was already kept (AnswerMeaning): round 11's
+        /// film asked it under the rainbow, where the next cut took it down, and answered it 18 s later in the night.
+        /// </summary>
+        public static bool WonderWaits(VillageSimulation sim) =>
+            sim != null && sim.RainbowTurn >= 0 && sim.Turn > sim.RainbowTurn && sim.Turn - sim.RainbowTurn < AskAfterWonderTurns
+            && sim.LastMeaningQuestionTurn < sim.RainbowTurn && !Dark(sim.Hour) && NewestDeed(sim, out _) == "rainbow";
+
+        /// <summary>
         /// The villager who asks what the giant's rainbow means this turn, or null. The question is certain, not a
-        /// chance of a Talk turn: on the first waking turn after the rainbow's own (when the village has stopped calling
-        /// it out), the dreamiest villager free to talk asks the one they have most to do with, once per rainbow.
+        /// chance of a Talk turn: on the first waking turn after dark (WonderWaits), once the village has stopped calling
+        /// the rainbow out, the dreamiest villager free to talk asks the one they have most to do with, once per rainbow;
+        /// by day only if the night is still to come on the last turn the question may wait (AskAfterWonderTurns).
         /// Never the villager reacting to news this turn, nor one busy with a goal, a whisper, a gift or an answer owed.
         /// </summary>
         private VillagerState WonderAsker(VillageSimulation sim, WorldEvent ev, int reacting, VillagerIntent reaction)
@@ -645,6 +656,7 @@ namespace Worldsmith.Core
             if (sim.RainbowTurn < 0 || sim.Turn <= sim.RainbowTurn || sim.Turn - sim.RainbowTurn > AskAfterWonderTurns) return null;
             if (sim.LastMeaningQuestionTurn >= sim.RainbowTurn) return null; // asked already
             if (NewestDeed(sim, out _) != "rainbow") return null;            // a newer deed is the news now
+            if (WonderWaits(sim)) return null;                               // talked over after dark
             if (ev != null && (ev.kind == "storm" || ev.kind == "eruption" || WorldBehaviour.IsSilent(ev))) return null;
             if (sim.DroughtBrokenTurn == sim.Turn) return null;
             if (sim.Behaviour.PhaseAt(sim.Hour) == DayPhase.Asleep) return null;
