@@ -5,6 +5,10 @@
 // Place (below) is the two-dimensional choice: the slip as a rectangle in the view (across and up, as angles), against
 // the rainbow's arc (a half ring standing on its feet) and any landmark the line names (a box), trying each side above
 // the head and each side low beside the shoulders, and taking the spot that covers least of them.
+// A spot the world hides (a house, the volcano, a tree between the eye and the slip) costs what it hides: the view
+// measures, for each spot, the share of a small grid over the slip's rectangle that something nearer than the slip
+// stands in front of (Hidden), and when every spot is hidden the slip is drawn in along the eye's line until it is in
+// front of what hid it (PullToward), the same size and in the same place as the eye sees it.
 using System;
 using System.Collections.Generic;
 
@@ -42,6 +46,12 @@ namespace Worldsmith.Core.Design
         public const float OtherSideCost = 0.04f;
         /// <summary>How much better a new spot must be before a slip that is showing moves to it, so it never flickers.</summary>
         public const float Hysteresis = 0.1f;
+        /// <summary>What a spot costs when the world hides all of it (in part, that share of it): more than any other cost.</summary>
+        public const float HiddenCost = 1f;
+        /// <summary>The share of a slip that may be hidden before it is drawn in toward the eye (PullToward).</summary>
+        public const float PullFrom = 0.1f;
+        /// <summary>The grid over a slip's rectangle that sight lines are tested along: this many points each way.</summary>
+        public const int GridSteps = 3;
 
         // The arc's half ring is sampled this finely (angles round it, rings across it) to measure what a slip covers.
         private const int ArcAngles = 48, ArcRings = 4;
@@ -181,7 +191,8 @@ namespace Worldsmith.Core.Design
         /// hanging low, for climbing over and for leaving the usual side, so with nothing to keep clear the slip stays
         /// above the head on the usual side.
         /// </summary>
-        public static float Cost(Spot spot, float usualSide, float headX, float headY, Slip slip, Arc? arc, IReadOnlyList<Box> keep)
+        public static float Cost(Spot spot, float usualSide, float headX, float headY, Slip slip, Arc? arc, IReadOnlyList<Box> keep,
+                                 Func<Spot, float> hidden = null)
         {
             var rect = Rect(spot, headX, headY, slip, arc);
             var cost = 0f;
@@ -191,6 +202,7 @@ namespace Worldsmith.Core.Design
             if (spot.Hang == Hang.Low) cost += LowCost;
             else if (spot.Hang == Hang.Over) cost += OverCost;
             if (spot.Side != (usualSide >= 0f ? 1f : -1f)) cost += OtherSideCost;
+            if (hidden != null) cost += HiddenCost * Share(hidden(spot));
             return cost;
         }
 
@@ -204,29 +216,98 @@ namespace Worldsmith.Core.Design
         /// another spot is better by <see cref="Hysteresis"/>, so a re-check while the speaker walks never makes it
         /// flicker. Positions are in the view (across and up, as angles or any one unit); <paramref name="usualSide"/> is
         /// the side away from the island's middle. Anything that isn't a number leaves the slip where it is (or usual).
+        /// <paramref name="hidden"/>, when given, is the share of each spot's slip (0 to 1) that the world hides from the
+        /// eye (see <see cref="Hidden"/>): a hidden spot costs <see cref="HiddenCost"/> for all of it, so a slip moves to
+        /// a spot the eye can see before any other concern.
         /// </summary>
-        public static Spot Place(float usualSide, float headX, float headY, Slip slip, Arc? arc, IReadOnlyList<Box> keep, Spot? current = null)
+        public static Spot Place(float usualSide, float headX, float headY, Slip slip, Arc? arc, IReadOnlyList<Box> keep, Spot? current = null,
+                                 Func<Spot, float> hidden = null)
         {
             var usual = new Spot(usualSide, Hang.Above);
             if (!Finite(headX) || !Finite(headY)) return current ?? usual;
             var best = usual;
-            var bestCost = Cost(usual, usualSide, headX, headY, slip, arc, keep);
+            var bestCost = Cost(usual, usualSide, headX, headY, slip, arc, keep, hidden);
             foreach (var hang in Hangs)
                 foreach (var side in new[] { usual.Side, -usual.Side })
                 {
                     var spot = new Spot(side, hang);
                     if (spot.Equals(usual)) continue;
                     if (hang == Hang.Over && !(arc.HasValue && arc.Value.Valid)) continue; // nothing to climb over
-                    var c = Cost(spot, usualSide, headX, headY, slip, arc, keep);
+                    var c = Cost(spot, usualSide, headX, headY, slip, arc, keep, hidden);
                     if (c < bestCost - 1e-6f) { best = spot; bestCost = c; }
                 }
             if (current.HasValue && !current.Value.Equals(best))
             {
-                var stay = Cost(current.Value, usualSide, headX, headY, slip, arc, keep);
+                var stay = Cost(current.Value, usualSide, headX, headY, slip, arc, keep, hidden);
                 if (stay <= bestCost + Hysteresis) return current.Value;
             }
             return best;
         }
+
+        /// <summary>
+        /// Where the <paramref name="i"/>th of <see cref="GridSteps"/> sight lines crosses a slip, as a share of its
+        /// width (or height): the middles of equal strips, so the edges are tested a little in from the paper's rim.
+        /// </summary>
+        public static float GridAt(int i) => (Math.Max(0, Math.Min(GridSteps - 1, i)) + 0.5f) / GridSteps;
+
+        /// <summary>A point of the grid over <paramref name="box"/>: <paramref name="i"/> across, <paramref name="j"/> up.</summary>
+        public static void GridPoint(Box box, int i, int j, out float x, out float y)
+        {
+            x = box.X0 + (box.X1 - box.X0) * GridAt(i);
+            y = box.Y0 + (box.Y1 - box.Y0) * GridAt(j);
+        }
+
+        /// <summary>The share of sight lines that something stood in front of: <paramref name="blocked"/> of <paramref name="tried"/>, 0 to 1.</summary>
+        public static float Hidden(int blocked, int tried) => tried > 0 ? Math.Max(0f, Math.Min(1f, blocked / (float)tried)) : 0f;
+
+        /// <summary>
+        /// The share of a slip at <paramref name="box"/> (in the view), <paramref name="depth"/> from the eye, that the
+        /// boxes in <paramref name="occluders"/> hide: those nearer the eye than the slip, tested at the grid's points.
+        /// The engine-free form of what the view measures with sight lines.
+        /// </summary>
+        public static float Hidden(Box box, float depth, IReadOnlyList<Occluder> occluders)
+        {
+            if (!box.Valid || occluders == null || occluders.Count == 0) return 0f;
+            var blocked = 0;
+            for (var i = 0; i < GridSteps; i++)
+                for (var j = 0; j < GridSteps; j++)
+                {
+                    GridPoint(box, i, j, out var x, out var y);
+                    for (var k = 0; k < occluders.Count; k++)
+                    {
+                        var o = occluders[k];
+                        if (o.Depth < depth && o.Box.Valid && o.Box.Contains(x, y)) { blocked++; break; }
+                    }
+                }
+            return Hidden(blocked, GridSteps * GridSteps);
+        }
+
+        /// <summary>Something that may stand between the eye and a slip: its rectangle in the view and its nearest depth from the eye.</summary>
+        public readonly struct Occluder
+        {
+            public readonly Box Box;
+            public readonly float Depth;
+            public Occluder(Box box, float depth) { Box = box; Depth = Finite(depth) ? depth : float.MaxValue; }
+        }
+
+        /// <summary>The nearest a slip may be drawn toward the eye, as a share of where it hangs.</summary>
+        public const float PullLeast = 0.3f;
+
+        /// <summary>
+        /// When every spot is hidden by more than <see cref="PullFrom"/>, the slip is drawn in toward the eye along the
+        /// eye's line through it, scaled by the same share so it looks the same size in the same place: the share (0 to
+        /// 1) of its distance <paramref name="distance"/> it is drawn to, so it stands <paramref name="margin"/> in front of
+        /// the nearest thing that hid it, <paramref name="nearest"/> from the eye. 1 when nothing hides it (or nothing is
+        /// a number); never below <see cref="PullLeast"/>, so a slip never comes up into the face.
+        /// </summary>
+        public static float PullToward(float distance, float nearest, float margin = 0.01f)
+        {
+            if (!Finite(distance) || !Finite(nearest) || !(distance > 1e-4f) || nearest >= distance) return 1f;
+            var m = Finite(margin) ? Math.Max(0f, margin) : 0f;
+            return Math.Max(PullLeast, Math.Min(1f, (nearest - m) / distance));
+        }
+
+        private static float Share(float v) => Finite(v) ? Math.Max(0f, Math.Min(1f, v)) : 0f;
 
         private static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
 

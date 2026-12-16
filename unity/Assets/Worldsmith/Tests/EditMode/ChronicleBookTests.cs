@@ -225,6 +225,23 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheFilmsLastPageHoldsTheTenetAndTheTwoNewestEntries()
+        {
+            // Round 12's film: the chronicle opened on the tenet and one entry; the bridge went to the page before.
+            var b = new ChronicleBook(charsPerLine: 20, linesPerPage: 9);
+            b.Add(1, "The village woke under the sleeping volcano.");
+            b.Add(1, "Day 1. It is written: the giant's open palm parted the clouds over the Ash Terraces.");
+            b.Add(2, "The first catch of the season is shared at the Warm Well.");
+            b.Add(3, "The bridge held. They named the new ground Far Table.");
+            var pages = b.Paginate(3);
+            var last = pages[pages.Count - 1];
+            var text = string.Join(" ", last.Lines);
+            foreach (var bit in new[] { "It is written", "first catch", "Far Table" }) StringAssert.Contains(bit, text);
+            Assert.LessOrEqual(last.Used, (int)(b.LinesPerPage * ChronicleBook.LastPageStretch));
+            Assert.That(ChronicleBook.LastPageScale * ChronicleBook.LastPageStretch, Is.EqualTo(1f).Within(1e-5f));
+        }
+
+        [Test]
         public void TheNewestTenetIsOnThePageTheChronicleOpensOnEvenWhenOlder()
         {
             var b = new ChronicleBook(charsPerLine: 20, linesPerPage: 9);

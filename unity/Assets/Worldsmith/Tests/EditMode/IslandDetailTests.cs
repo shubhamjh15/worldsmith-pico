@@ -200,5 +200,50 @@ namespace Worldsmith.Tests
             Assert.IsTrue(land(sx, sz));
             Assert.IsFalse(Shrine.Place(1f, 1f, r, step, null, land, out _, out _));
         }
+
+        [Test]
+        public void ASlipTheWorldHidesMovesToASpotTheEyeCanSee()
+        {
+            // Round 12's film: a slip hung above the head, behind a house's roof. Something nearer than the slip that
+            // stands over the usual spot makes another spot cheaper, even one that covers a little of a landmark.
+            var slip = new SlipSide.Slip(1f, 0.4f, 0.05f, 0.05f, 0.1f, 0.5f);
+            var usual = new SlipSide.Spot(-1f, SlipSide.Hang.Above);
+            var roof = new SlipSide.Occluder(SlipSide.Rect(usual, 0f, 0f, slip), 0.5f);
+            var world = new List<SlipSide.Occluder> { roof };
+            System.Func<SlipSide.Spot, float> hidden = s => SlipSide.Hidden(SlipSide.Rect(s, 0f, 0f, slip), 1f, world);
+            Assert.AreEqual(1f, hidden(usual), 1e-6f, "the roof hides the whole usual spot");
+            Assert.AreEqual(0f, SlipSide.Hidden(SlipSide.Rect(usual, 0f, 0f, slip), 0.4f, world), 1e-6f, "a slip nearer than the roof is not hidden");
+            var spot = SlipSide.Place(-1f, 0f, 0f, slip, null, null, null, hidden);
+            Assert.AreNotEqual(usual, spot);
+            Assert.AreEqual(0f, hidden(spot), 1e-6f);
+            // Nothing in the way: the usual spot, as before.
+            Assert.AreEqual(usual, SlipSide.Place(-1f, 0f, 0f, slip, null, null, null, s => 0f));
+            // A showing slip that becomes hidden leaves its spot, hysteresis or not.
+            Assert.AreNotEqual(usual, SlipSide.Place(-1f, 0f, 0f, slip, null, null, usual, hidden));
+            // What isn't a number hides nothing.
+            Assert.AreEqual(usual, SlipSide.Place(-1f, 0f, 0f, slip, null, null, null, s => float.NaN));
+        }
+
+        [Test]
+        public void ASlipHiddenEverywhereIsDrawnInFrontOfWhatHidIt()
+        {
+            // The grid tests the middles of equal strips, inside the paper.
+            Assert.AreEqual(1f / 6f, SlipSide.GridAt(0), 1e-6f);
+            Assert.AreEqual(0.5f, SlipSide.GridAt(1), 1e-6f);
+            Assert.AreEqual(5f / 6f, SlipSide.GridAt(SlipSide.GridSteps - 1), 1e-6f);
+            Assert.AreEqual(0f, SlipSide.Hidden(0, 0));
+            Assert.AreEqual(1f, SlipSide.Hidden(12, 9));
+            // A wall over everything at 0.6 m, the slip at 0.8 m: drawn to 0.59 m, the same size as the eye sees it.
+            Assert.AreEqual(0.59f / 0.8f, SlipSide.PullToward(0.8f, 0.6f, 0.01f), 1e-5f);
+            Assert.AreEqual(1f, SlipSide.PullToward(0.8f, 0.9f), "nothing nearer: where it is");
+            Assert.AreEqual(1f, SlipSide.PullToward(0.8f, float.PositiveInfinity));
+            Assert.AreEqual(1f, SlipSide.PullToward(float.NaN, 0.2f));
+            Assert.AreEqual(SlipSide.PullLeast, SlipSide.PullToward(0.8f, 0.01f), 1e-6f, "never into the face");
+            for (var n = 0f; n <= 1f; n += 0.05f)
+            {
+                var k = SlipSide.PullToward(1f, n);
+                Assert.That(k, Is.InRange(SlipSide.PullLeast, 1f));
+            }
+        }
     }
 }

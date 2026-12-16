@@ -45,6 +45,16 @@ namespace Worldsmith.World
         /// <summary>The hour the light is showing now: the override, or the village clock.</summary>
         public float Hour => HourOverride ?? (director != null && director.Simulation != null ? director.Simulation.Hour : 15f);
 
+        private static DayCycleView _current;
+
+        /// <summary>
+        /// The hour the island's light is showing (the newest enabled day cycle's Hour), or <paramref name="clock"/> when
+        /// none is running: what the book's footer reads, so "Night 1" turns with the night grade, override or not.
+        /// </summary>
+        public static float ShownHour(float clock) => _current != null && _current.isActiveAndEnabled ? _current.Hour : clock;
+
+        private void OnEnable() => _current = this;
+
         private void Update()
         {
             // Before a world exists (the open book), keep a soft afternoon light.
@@ -87,6 +97,7 @@ namespace Worldsmith.World
 
         private void OnDisable()
         {
+            if (_current == this) _current = null;
             Shader.SetGlobalFloat(NightId, 0f);
             Shader.SetGlobalFloat(DuskId, 0f);
             Shader.SetGlobalVector(NightPlaneId, Vector4.zero);

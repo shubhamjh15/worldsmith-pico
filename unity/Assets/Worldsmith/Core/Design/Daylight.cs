@@ -45,22 +45,20 @@ namespace Worldsmith.Core.Design
             return new DaylightState(elevation, azimuth, intensity, warmth, night);
         }
 
-        /// <summary>From this hour the book's footer calls the village's time night ...</summary>
-        public const float NightFrom = Sunset + 1f;
-        /// <summary>... until this hour of the morning.</summary>
-        public const float NightUntil = Sunrise - 1f;
+        /// <summary>The night grade (DaylightState.Night) above which the book's footer calls the village's time night.</summary>
+        public const float FooterNightAbove = 0.5f;
 
         /// <summary>
-        /// The book's footer for a village day and hour: "Day 3" by day, "Night 3" from an hour after sunset until an
-        /// hour before sunrise, so stretching the day into the evening shows in the footer as well as in the sky. ""
-        /// for no day (0 or less); "Day 3" for an hour that isn't a number.
+        /// The book's footer for a village day and hour: "Day 3" by day, "Night 3" once the night grade the island is lit
+        /// with (At(hour).Night) is past half, which is when the sun is below the horizon: the footer turns in step with
+        /// the sky, so stretching the day into the evening shows in the footer as well as on the island. "" for no day
+        /// (0 or less); "Day 3" for an hour that isn't a number.
         /// </summary>
         public static string Footer(int day, float hour)
         {
             if (day <= 0) return "";
             if (float.IsNaN(hour) || float.IsInfinity(hour)) return $"Day {day}";
-            var h = ((hour % 24f) + 24f) % 24f;
-            return h >= NightFrom || h < NightUntil ? $"Night {day}" : $"Day {day}";
+            return At(hour).Night > FooterNightAbove ? $"Night {day}" : $"Day {day}";
         }
 
         private static float Wrap01(float x) => x - (float)Math.Floor(x);

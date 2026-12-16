@@ -71,5 +71,19 @@ namespace Worldsmith.Tests
             Assert.AreEqual("", Daylight.Footer(0, 12f));
             Assert.AreNotEqual(Daylight.Footer(1, 16.5f), Daylight.Footer(1, 20f));
         }
+
+        [Test]
+        public void TheFooterTurnsInStepWithTheNightGrade()
+        {
+            // Round 12's film: the island went dark and the footer still read "Day 1". It now reads the same grade the
+            // island is lit with, hour by hour, across a whole day and the stretch into the evening.
+            for (var h = 0f; h < 48f; h += 0.05f)
+            {
+                var night = Daylight.At(h).Night > Daylight.FooterNightAbove;
+                Assert.AreEqual(night ? "Night 1" : "Day 1", Daylight.Footer(1, h), $"at {h}");
+            }
+            Assert.AreEqual("Night 1", Daylight.Footer(1, 18.5f), "the sun is down: night");
+            Assert.AreEqual("Day 1", Daylight.Footer(1, 17.5f), "the sun is still up: day");
+        }
 }
 }

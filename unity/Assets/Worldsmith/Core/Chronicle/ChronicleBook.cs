@@ -170,9 +170,10 @@ namespace Worldsmith.Core.Chronicle
 
         /// <summary>
         /// How far the last page may run over its line budget to keep the newest entries together. BookView lets the
-        /// chronicle's text shrink to LastPageScale of its size for it, which holds this many more lines.
+        /// chronicle's text shrink to LastPageScale of its size for it, which holds this many more lines: enough for the
+        /// tenet and the two newest entries of the film's chronicle (6, 3 and 3 lines with their headings, on a 9-line page).
         /// </summary>
-        public const float LastPageStretch = 1.6f;
+        public const float LastPageStretch = 1.9f;
         /// <summary>The smallest the book's text may shrink to on a stretched last page (1 / LastPageStretch).</summary>
         public const float LastPageScale = 1f / LastPageStretch;
 
