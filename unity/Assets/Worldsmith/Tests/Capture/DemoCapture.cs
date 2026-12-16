@@ -385,7 +385,22 @@ namespace Worldsmith.Tests
                 });
                 yield return Shot(0.9f, reach, mark: "reach", plan: whisperPlan);
                 HideGhost();
+                // Round 18: the cards the film takes are the hero's own. Rounds 10 and 17 filmed the hand pinching Mara and the
+                // fan of her neighbour Ilsa opening instead (Ilsa's day 1 cards, "Start before dawn...", where Mara's hold
+                // "Ilsa talks about you when you leave.", the mischief card whose reply is the film's best joke). The pinch is
+                // now aimed only along a ray the app's own pick lands on the hero (Reaches), and checked after it: should the
+                // fan still open for someone else, the hero is pinched again, which opens theirs in its place.
+                LogWhisperDeck(director, hero);
                 Tap(hero.transform);
+                var listener = WhisperListener();
+                if (listener != null && listener != hero)
+                {
+                    Debug.LogWarning($"[DemoCapture] Whisper: the pinch on {hero.name} opened {listener.name}'s cards; pinching {hero.name} again.");
+                    Tap(hero.transform);
+                    listener = WhisperListener();
+                    if (listener != hero)
+                        Debug.LogWarning($"[DemoCapture] Whisper: the cards are still {(listener != null ? listener.name + "'s" : "nobody's")}, not {hero.name}'s.");
+                }
                 // The cards float between the reader and the villager, so once they show the camera stays where
                 // the reader was (the fan faces them) and steps back along its line of sight, aimed between the
                 // fan and the villager, so the whole fan and the villager share the frame.
@@ -4825,7 +4840,7 @@ namespace Worldsmith.Tests
         {
             var aim = Centre(target);
             var ray = new Ray(_cam.transform.position, (aim - _cam.transform.position).normalized);
-            if (!Hits(ray, target))
+            if (!Reaches(ray, target))
             {
                 // Something in the way: a hand reaches in past the roofs, so look for an angle from which the
                 // target is the first thing a pinch meets, steep angles first, starting from the camera's side.
@@ -4839,7 +4854,7 @@ namespace Worldsmith.Tests
                     {
                         var dir = Quaternion.AngleAxis(yaw, up) * side * Mathf.Cos(tilt * Mathf.Deg2Rad) + up * Mathf.Sin(tilt * Mathf.Deg2Rad);
                         var reach = new Ray(aim + dir * 0.35f, -dir);
-                        if (Hits(reach, target)) { ray = reach; found = true; }
+                        if (Reaches(reach, target)) { ray = reach; found = true; }
                     }
                 if (!found)
                 {
@@ -4876,23 +4891,96 @@ namespace Worldsmith.Tests
             return false;
         }
 
+        /// <summary>
+        /// Whether a pinch along the ray reaches the target: the first thing it meets is the target (Hits) and, for a villager,
+        /// the app's own pick lands on that villager too (AppPick: its ray, and the help it gives a near miss), so a pinch
+        /// meant for one villager can't open a neighbour's cards.
+        /// </summary>
+        private bool Reaches(Ray ray, Transform target)
+        {
+            if (!Hits(ray, target)) return false;
+            var aimed = target.GetComponentInParent<HandTargetable>();
+            if (aimed == null || aimed.kind != TargetKind.Villager) return true;
+            if (!AppPick(ray, out var picked)) return true; // the app's pick can't be read here: Hits alone
+            return picked == aimed;
+        }
+
+        private static MethodInfo _needsAssist, _assist;
+
+        /// <summary>
+        /// What the app's GestureInput would pick for a pinch along the ray, as its OnGesture does: the first thing its ray
+        /// meets, or, when that is nothing, the ground or the atlas, its near-miss help (Assist). False when the app's private
+        /// helpers can't be found (renamed), so the caller falls back to its own check.
+        /// </summary>
+        private bool AppPick(Ray ray, out HandTargetable picked)
+        {
+            picked = null;
+            var input = _app != null ? _app.gestures : null;
+            if (input == null) return false;
+            const BindingFlags any = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
+            if (_needsAssist == null) _needsAssist = typeof(GestureInput).GetMethod("NeedsAssist", any);
+            if (_assist == null) _assist = typeof(GestureInput).GetMethod("Assist", any, null, new[] { typeof(Ray), typeof(Vector3).MakeByRefType() }, null);
+            if (_needsAssist == null || _assist == null) return false;
+            Physics.SyncTransforms();
+            if (Physics.Raycast(ray, out var hit, input.maxDistance, input.layers, QueryTriggerInteraction.Collide))
+                picked = hit.collider.GetComponentInParent<HandTargetable>();
+            if ((bool)_needsAssist.Invoke(null, new object[] { picked }))
+            {
+                var args = new object[] { ray, Vector3.zero };
+                picked = _assist.Invoke(input, args) as HandTargetable;
+            }
+            return true;
+        }
+
+        /// <summary>The villager the app's whisper cards are open for (WorldsmithApp._listening), or null.</summary>
+        private VillagerView WhisperListener()
+        {
+            var field = typeof(WorldsmithApp).GetField("_listening", BindingFlags.NonPublic | BindingFlags.Instance);
+            return field != null ? field.GetValue(_app) as VillagerView : null;
+        }
+
+        /// <summary>Logs the three cards the hero's whisper will offer today (as the app deals them), and whether one names Ilsa.</summary>
+        private static void LogWhisperDeck(WorldDirector director, VillagerView hero)
+        {
+            var sim = director != null ? director.Simulation : null;
+            var plan = hero != null && hero.State != null ? hero.State.Plan : null;
+            if (sim == null || sim.World == null || plan == null) return;
+            var cards = WhisperCards.For(plan, sim.World.villagers, sim.Day, sim.World);
+            var ilsa = cards.Find(c => c != null && c.IndexOf(WhisperNeighbour, StringComparison.Ordinal) >= 0);
+            Debug.Log($"[DemoCapture] Whisper: {hero.name}'s cards on day {sim.Day}: \"{string.Join("\" / \"", cards)}\"; " +
+                      $"{(ilsa != null ? $"the film takes \"{ilsa}\"" : $"none names {WhisperNeighbour}, so the film takes another neighbour's or the bottom card")}.");
+        }
+
         // ---- the whisper choice ---------------------------------------------------------------------------------
         private const float WhisperShotSeconds = 2.4f;    // the fan up, the hand reaching in, and the pinch closing on a card
         private const float WhisperHandAt = 1.3f;         // when the ghost hand starts to reach for the card, seconds in
         private const float WhisperFoldMinSeconds = 0.3f; // the least the camera holds on the fan as it folds
         private const float WhisperFoldMaxSeconds = 0.6f; // ... and the most, waiting for the last card to go
 
+        /// <summary>The neighbour whose whisper card the film takes when the hero's cards name her.</summary>
+        private const string WhisperNeighbour = "Ilsa";
+
         /// <summary>
-        /// The whisper card the film takes: the one that names Ilsa, else one that names another villager of this world (a
-        /// rumour about a neighbour makes the reply that sounds most like a person), else the bottom card of the stack.
+        /// The whisper card the film takes: the gossip card about Ilsa ("Ilsa talks about you when you leave.", whose reply,
+        /// "What does Ilsa say about me? Typical.", is the film's best joke), else another mischief card that names her, else
+        /// any card that names her, else one that names another villager of this world (a rumour about a neighbour makes the
+        /// reply that sounds most like a person), else the bottom card of the stack. Round 10's judges asked for the Ilsa card
+        /// to be pinned: the deck's draw had decided the joke.
         /// </summary>
         private static CardView WhisperCardToTake(Transform island, List<Worldsmith.Core.VillagerPlan> villagers, string heroName)
         {
-            CardView named = null;
+            CardView named = null, ilsa = null;
+            var ilsaRank = 0;
             foreach (var c in UnityEngine.Object.FindObjectsByType<CardView>())
             {
                 if (c == null || string.IsNullOrEmpty(c.Text) || c.transform.parent != island || c.Leaving) continue;
-                if (c.Text.IndexOf("Ilsa", StringComparison.Ordinal) >= 0) return c;
+                if (c.Text.IndexOf(WhisperNeighbour, StringComparison.Ordinal) >= 0)
+                {
+                    var rank = c.Text.IndexOf("talks about you", StringComparison.OrdinalIgnoreCase) >= 0 ? 3
+                             : c.Intent == (int)WhisperIntent.Mischief ? 2 : 1;
+                    if (rank > ilsaRank) { ilsa = c; ilsaRank = rank; }
+                    continue;
+                }
                 if (named != null || villagers == null) continue;
                 foreach (var v in villagers)
                 {
@@ -4900,7 +4988,7 @@ namespace Worldsmith.Tests
                     if (c.Text.IndexOf(v.name, StringComparison.Ordinal) >= 0) { named = c; break; }
                 }
             }
-            return named ?? LowestWhisperCard(island);
+            return ilsa ?? named ?? LowestWhisperCard(island);
         }
 
         /// <summary>Whether any whisper card still hangs on the island (folding or flying included).</summary>
