@@ -270,7 +270,7 @@ namespace Worldsmith.World
                 var at = FindStructure(id);
                 if (at == null) continue;
                 var p = at.localPosition;
-                spots.Add(new Vector3(p.x, 0f, p.z - CellSize * 0.9f));
+                spots.Add(new Vector3(p.x, 0f, p.z - CellSize * (0.9f + Shrine.RadiusInCells)));
             }
             if (spots.Count == 0) spots.Add(Vector3.zero);
             return spots;
@@ -278,13 +278,20 @@ namespace Worldsmith.World
 
         private void BuildShrine(Transform shrine, float u, ShrinePose pose)
         {
-            // The plinth: a wide stone step, a narrower one, and the seal on the front of the upper.
-            Part("Step", shrine, PaperMeshes.Box, new Vector3(1.9f * u, 0.28f * u, 1.9f * u), new Vector3(0f, 0.14f * u, 0f), FolioPalette.PaperShade, castShadows: true);
-            Part("Step", shrine, PaperMeshes.Box, new Vector3(1.3f * u, 0.24f * u, 1.3f * u), new Vector3(0f, 0.4f * u, 0f), FolioPalette.Paper, castShadows: true);
-            var seal = Part("Seal", shrine, PaperMeshes.Box, new Vector3(0.34f * u, 0.34f * u, 0.03f * u), new Vector3(0f, 0.4f * u, -0.665f * u), FolioPalette.Accent, castShadows: false);
-            Lantern(seal.gameObject, 0.5f);
-            var top = 0.52f * u;
-
+            // The plinth: a wide stone step and a narrower one, both inked, with a vermilion band round the top of the
+            // upper step and a vermilion seal ("It is written") on each of its faces, so it reads from any side.
+            var line = Mathf.Max(0.00025f, 0.035f * u);
+            InkBox(Part("Step", shrine, PaperMeshes.Box, new Vector3(1.9f * u, 0.28f * u, 1.9f * u), new Vector3(0f, 0.14f * u, 0f), FolioPalette.PaperShade, castShadows: true), line);
+            InkBox(Part("Step", shrine, PaperMeshes.Box, new Vector3(1.3f * u, 0.24f * u, 1.3f * u), new Vector3(0f, 0.4f * u, 0f), FolioPalette.Paper, castShadows: true), line);
+            InkBox(Part("Band", shrine, PaperMeshes.Box, new Vector3(1.34f * u, 0.06f * u, 1.34f * u), new Vector3(0f, 0.55f * u, 0f), FolioPalette.Accent, castShadows: false), line);
+            for (var face = 0; face < 4; face++)
+            {
+                var turnFace = Quaternion.Euler(0f, 90f * face, 0f);
+                var seal = Part("Seal", shrine, PaperMeshes.Box, new Vector3(0.34f * u, 0.16f * u, 0.03f * u), turnFace * new Vector3(0f, 0.4f * u, -0.665f * u), FolioPalette.Accent, castShadows: false);
+                seal.localRotation = turnFace;
+                Lantern(seal.gameObject, 0.5f);
+            }
+            var top = 0.58f * u;
             Quaternion turn;
             float[] curl, yaw;
             float thumbCurl, thumbYaw;
@@ -317,10 +324,13 @@ namespace Worldsmith.World
                     break;
             }
 
-            // A hand held flat stands on a short post; an upright one stands on its own wrist.
-            var rise = upright ? 0.4f * u : 0.6f * u;
-            if (!upright)
-                Part("Post", shrine, PaperMeshes.Box, new Vector3(0.32f * u, rise, 0.32f * u), new Vector3(0f, top + 0.5f * rise, 0.2f * u), FolioPalette.PaperShade, castShadows: true);
+            // The hand stands high on an inked column with a vermilion cap, over the heads of the villagers round it: a
+            // hand held flat a little higher (it is shallower), an upright one on its own wrist on the cap.
+            var rise = upright ? 0.95f * u : 1.25f * u;
+            var postZ = upright ? 0f : 0.2f * u;
+            const float cap = 0.1f;
+            InkBox(Part("Post", shrine, PaperMeshes.Box, new Vector3(0.36f * u, rise - cap * u, 0.36f * u), new Vector3(0f, top + 0.5f * (rise - cap * u), postZ), FolioPalette.PaperShade, castShadows: true), line);
+            InkBox(Part("Cap", shrine, PaperMeshes.Box, new Vector3(0.52f * u, cap * u, 0.52f * u), new Vector3(0f, top + rise - 0.5f * cap * u, postZ), FolioPalette.Accent, castShadows: true), line);
 
             // The hand is built flat, palm up (+y), fingers along +z from the wrist at its origin, then turned.
             var hand = new GameObject("Hand").transform;
@@ -345,6 +355,31 @@ namespace Worldsmith.World
             thumb.localPosition = new Vector3(-0.38f * u, 0f, 0.3f * u);
             thumb.localRotation = Quaternion.Euler(-thumbCurl, thumbYaw, 0f);
             HandPiece(thumb, "Thumb", 0.2f * u, 0.48f * u, 0.15f * u, 0.1f * u, new Vector3(0f, 0f, 0.24f * u), paper, u);
+        }
+
+        /// <summary>
+        /// An ink line round a box piece of the shrine (in metres, this builder's space): a back-face copy of the box,
+        /// <paramref name="line"/> larger on every side, in ink. Named like a hover shell, so the hover outline skips it.
+        /// </summary>
+        private void InkBox(Transform piece, float line)
+        {
+            var material = FolioMaterials.BackFaces;
+            var mf = piece != null ? piece.GetComponent<MeshFilter>() : null;
+            if (material == null || mf == null || mf.sharedMesh == null) return;
+            var size = Vector3.Scale(mf.sharedMesh.bounds.size, piece.localScale);
+            if (size.x <= 1e-5f || size.y <= 1e-5f || size.z <= 1e-5f) return;
+            var shell = new GameObject(PaperDoll.OutlineShellName);
+            shell.transform.SetParent(piece, false);
+            var centre = mf.sharedMesh.bounds.center;
+            var grow = new Vector3(1f + 2f * line / size.x, 1f + 2f * line / size.y, 1f + 2f * line / size.z);
+            shell.transform.localPosition = centre - Vector3.Scale(centre, grow);
+            shell.transform.localScale = grow;
+            shell.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+            var r = shell.AddComponent<MeshRenderer>();
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            Tint(shell, FolioPalette.Ink); // the ink colour (Tint also sets the paper material) ...
+            r.sharedMaterial = material;   // ... drawn by the back faces only
         }
 
         /// <summary>A rounded paper piece of the shrine's hand with a thin ink rim behind it (a back-face copy grown all round).</summary>
@@ -419,7 +454,7 @@ namespace Worldsmith.World
             {
                 if (shrine == null) continue;
                 var p = shrine.localPosition;
-                _footprints.Add(Footprint.Circle(p.x, p.z, CellSize * Shrine.RadiusInCells));
+                _footprints.Add(Footprint.Circle(p.x, p.z, CellSize * Shrine.KeepOffInCells));
             }
         }
 

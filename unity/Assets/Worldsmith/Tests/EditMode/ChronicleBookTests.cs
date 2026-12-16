@@ -225,6 +225,38 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheNewestTenetIsOnThePageTheChronicleOpensOnEvenWhenOlder()
+        {
+            var b = new ChronicleBook(charsPerLine: 20, linesPerPage: 9);
+            b.Add(1, "Day 1. It is written: the giant's open palm parted the clouds over the Ash Terraces.");
+            b.Add(2, "The first catch of the season is shared at the Warm Well.");
+            b.Add(3, "Tobin and Pell set out to build a bridge.");
+            b.Add(4, "The village began a bridge across to the next table.");
+            b.Add(5, "The bridge held. They named the new ground Far Table.");
+            b.Add(5, "Ilsa sang at the well until the lamps were lit.");
+            b.Add(5, "Mara mended nets by the dock all evening.");
+            var pages = b.Paginate(3);
+            var last = pages[pages.Count - 1];
+            var text = string.Join(" ", last.Lines);
+            StringAssert.Contains("It is written", text);
+            StringAssert.Contains("mended nets", text, "the newest entry stays");
+            Assert.IsTrue(last.AccentLines.Count > 0, "the tenet is in the red ink");
+            Assert.LessOrEqual(last.Used, (int)(b.LinesPerPage * ChronicleBook.LastPageStretch));
+            // Under its own day heading, before the newer days.
+            Assert.AreEqual(0, last.Headings[0]);
+            StringAssert.Contains("Day 1", last.Lines[0]);
+            // Nothing is lost or written twice, and the other pages keep their budget.
+            var all = string.Join(" ", pages.SelectMany(p => p.Lines));
+            foreach (var bit in new[] { "first catch", "set out to", "began a", "Far Table", "Ilsa sang", "mended nets" })
+                StringAssert.Contains(bit, all);
+            Assert.AreEqual(1, pages.Sum(p => p.Lines.Count(l => l.Contains("It is"))));
+            for (var i = 0; i < pages.Count - 1; i++) Assert.LessOrEqual(pages[i].Used, b.LinesPerPage);
+            // Laid out plainly, it stays where it was written.
+            var plain = b.Paginate();
+            StringAssert.DoesNotContain("It is written", string.Join(" ", plain[plain.Count - 1].Lines));
+        }
+
+        [Test]
         public void ATenetIsInkedInRed()
         {
             var b = new ChronicleBook();

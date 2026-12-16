@@ -171,6 +171,9 @@ namespace Worldsmith.Tests
             Assert.AreEqual(ShrinePose.Point, Shrine.PoseFor(IntentKind.Watch));
             Assert.AreEqual(ShrinePose.Cupped, Shrine.PoseFor(IntentKind.Whisper));
             Assert.AreEqual(ShrinePose.Spread, Shrine.PoseFor(IntentKind.TimeScrub));
+            // About two cells across, and villagers keep a ring further off, so it stands clear of the crowd.
+            Assert.GreaterOrEqual(Shrine.RadiusInCells, 0.75f);
+            Assert.Greater(Shrine.KeepOffInCells, Shrine.RadiusInCells);
         }
 
         [Test]
