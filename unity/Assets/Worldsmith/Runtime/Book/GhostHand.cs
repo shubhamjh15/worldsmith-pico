@@ -16,7 +16,9 @@ namespace Worldsmith.Book
     /// a villager or a ribbon; lays a flat hand over the island for rain or turns it palm up for sun; pulls
     /// two pinched hands apart for time (never further apart than <see cref="StretchHalf"/> each side); sweeps across the
     /// book for a new page; points at a villager for a look, hovering <see cref="LookOverRoofs"/> above the roofs around
-    /// them, with a paper eye over them that blinks. It loops until hidden and casts no shadow.
+    /// them, with a paper eye over them that blinks. It loops until hidden. It casts no shadow from the sun; the rain palm
+    /// lays a soft shade of its own straight down on the roofs under it (<see cref="PalmShade"/>), so it reads as a hand
+    /// held over the village rather than a drawing on the air.
     /// Its size goes with what it acts on (<see cref="ScaleFor"/>): a hand's size over the book's cards and ribbons, the
     /// size of a house on the island for a villager it pinches or points at (round 8 filmed a hand a third of the frame
     /// high over the village), and between the two for the weather and the stretch over the island.
@@ -28,8 +30,11 @@ namespace Worldsmith.Book
     /// stretch and the swipe stand up to the viewer, the broad of the hand turned to them (see <see cref="Broadside"/>).
     /// The weather palms lie level in the air over the island instead (see <see cref="Flat"/>), so the two read apart:
     /// rain is a flat hand palm down, its back to the viewer and its fingers spread, pressing over the roofs; sun is a
-    /// flat hand palm up, its fingers cupped, lifting, with a small warm sun glowing off the palm (round 8 filmed both
-    /// as the same upright hand, a wave). Both are tipped toward the viewer so a low camera still sees the hand's face.
+    /// flat hand palm up, its fingers cupped, lifting, a small warm sun with paper rays held a hand's height above the
+    /// palm (round 8 filmed both as the same upright hand, a wave; round 11's sun sat on the fingertips and read as a
+    /// light bulb). Both are tipped toward the viewer so a low camera still sees the hand's face, and both are cut from a
+    /// deeper cream card (<see cref="WeatherSkin"/>), so over the white roofs the hand reads as filled paper, not as an
+    /// ink outline (round 11's rain palm).
     /// It is opaque cream paper (depth-written, in the Geometry+50 queue) rimmed with an ink outline (a back-face
     /// shell, as OutlineShell draws), so it sorts like any other paper piece: it never turns text or the land
     /// behind it see-through. It pops in and out by scale, not by alpha, so there is nothing to sort. The rim keeps a
@@ -101,6 +106,12 @@ namespace Worldsmith.Book
         private float _cardScale = 1f;
         private Vector3 _cardPoint, _cardLift;
         private Transform _glow;       // the small sun the palm-up hand lifts
+        private Transform _rays;       // its paper rays, turning slowly round it
+        private float _glowRise;       // how far above the palm the sun is held this frame, metres (PalmUp)
+        private Renderer[] _skinPieces; // both hands' paper pieces (not their ink rims), tinted by gesture (ApplySkin)
+        private bool _weatherSkin;
+        private Vector4 _shadeSet = new Vector4(0f, 0f, 0f, -1f);
+        private float _shadeStrengthSet = -1f;
         private readonly List<(Transform rim, Vector3 size)> _rims = new List<(Transform, Vector3)>();
         private float _rimApplied = -1f, _rimScale = -1f;
         private float _scale = HandScale; // the shown gesture's hand size
@@ -127,6 +138,19 @@ namespace Worldsmith.Book
 
         /// <summary>The ghost draws just after the world's opaque paper, with depth, so it sorts by depth like the rest.</summary>
         public const int RenderQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry + 50;
+
+        /// <summary>
+        /// The weather palms' card: a deeper, warmer cream than the other hands' (which stand over the book's coloured
+        /// cards and pages), so a palm lying over the island's white roofs, lit from above, reads as filled paper.
+        /// </summary>
+        public static readonly Color WeatherSkin =
+            Color.Lerp(Color.Lerp(FolioPalette.Paper, FolioPalette.Glow, 0.22f), FolioPalette.PaperShade, 0.45f);
+
+        /// <summary>The rain palm's shade on the roofs: its radius for each metre of the hand's size, and its darkness.</summary>
+        public const float ShadeRadius = 0.11f, ShadeStrength = 0.6f;
+
+        private static readonly int PalmShadeId = Shader.PropertyToID("_WorldsmithPalmShade");
+        private static readonly int PalmShadeStrengthId = Shader.PropertyToID("_WorldsmithPalmShadeStrength");
 
         /// <summary>Width of the ink rim round every piece, metres (in the hand's own size: it shrinks with a smaller hand).</summary>
         public const float InkRim = 0.0012f;
@@ -325,10 +349,14 @@ namespace Worldsmith.Book
             if (_instance == null) _instance = this;
             var paper = PaperMaterial;
             var ink = InkMaterial;
-            var skin = Color.Lerp(FolioPalette.Paper, FolioPalette.Glow, 0.12f); // warm card, not a white glove
+            var skin = Skin; // warm card, not a white glove
             var list = new System.Collections.Generic.List<Renderer>();
             _right = Hand.Build(transform, "Right", 1f, paper, ink, skin, list);
             _left = Hand.Build(transform, "Left", -1f, paper, ink, skin, list);
+            var skinPieces = new System.Collections.Generic.List<Renderer>();
+            foreach (var r in list)
+                if (r != null && r.name != "Ink rim") skinPieces.Add(r);
+            _skinPieces = skinPieces.ToArray();
 
             // The eye for a look: a lens of paper with an ink pupil and a lid that blinks, rimmed in ink.
             _eye = new GameObject("Eye").transform;
@@ -351,6 +379,19 @@ namespace Worldsmith.Book
             var sun = Part(_glow, "Sun", PaperMeshes.Blot, new Vector3(0f, 0f, -0.0012f), Quaternion.Euler(-90f, 0f, 0f), new Vector3(0.03f, 0.0008f, 0.03f),
                            paper, FolioPalette.Glow, list);
             Emit(sun, 1.3f);
+            // Short paper rays round it, so it reads as a sun held up, not a lamp on the fingers.
+            _rays = new GameObject("Rays").transform;
+            _rays.SetParent(_glow, false);
+            const int rayCount = 10;
+            for (var i = 0; i < rayCount; i++)
+            {
+                var a = 360f * i / rayCount;
+                var r = a * Mathf.Deg2Rad;
+                var ray = Part(_rays, "Ray", PaperMeshes.Box, new Vector3(Mathf.Cos(r), Mathf.Sin(r), 0f) * 0.035f + new Vector3(0f, 0f, -0.0006f),
+                               Quaternion.Euler(0f, 0f, a - 90f), new Vector3(0.0045f, i % 2 == 0 ? 0.013f : 0.009f, 0.0008f),
+                               paper, FolioPalette.Glow, list);
+                Emit(ray, 1.0f);
+            }
             _glow.gameObject.SetActive(false);
 
             // The hands' ink rims, to widen for a small hand seen from afar (RimFor); the eye keeps its own.
@@ -424,6 +465,47 @@ namespace Worldsmith.Book
         private void OnDestroy()
         {
             if (_instance == this) _instance = null;
+            SetShade(Vector3.zero, 0f, 0f);
+        }
+
+        private void OnDisable() => SetShade(Vector3.zero, 0f, 0f);
+
+        /// <summary>The other hands' card: warm, not a white glove.</summary>
+        private static Color Skin => Color.Lerp(FolioPalette.Paper, FolioPalette.Glow, 0.12f);
+
+        /// <summary>Tints both hands' paper for the gesture: the weather palms' deeper cream (WeatherSkin), else the usual card.</summary>
+        private void ApplySkin(bool weather)
+        {
+            if (weather == _weatherSkin || _skinPieces == null) return;
+            _weatherSkin = weather;
+            var colour = weather ? WeatherSkin : Skin;
+            colour.a = 1f;
+            for (var i = 0; i < _skinPieces.Length; i++)
+            {
+                var r = _skinPieces[i];
+                if (r == null) continue;
+                Block.Clear();
+                r.GetPropertyBlock(Block);
+                Block.SetColor(BaseColorId, colour);
+                r.SetPropertyBlock(Block);
+            }
+        }
+
+        /// <summary>
+        /// The rain palm's shade (Paper.shader): every piece of paper under <paramref name="centre"/> within
+        /// <paramref name="radius"/> metres across, roofs and ground alike, takes a soft shade straight down, as under a hand
+        /// held over it, whichever way the sun stands. A radius of 0 takes it away. Written only when it changes.
+        /// </summary>
+        public void PalmShade(Vector3 centre, float radius, float strength) => SetShade(centre, radius, strength);
+
+        private void SetShade(Vector3 centre, float radius, float strength)
+        {
+            var v = radius > 0f && strength > 0f ? new Vector4(centre.x, centre.y, centre.z, radius) : Vector4.zero;
+            if (v == _shadeSet && Mathf.Abs(strength - _shadeStrengthSet) < 1e-4f) return;
+            _shadeSet = v;
+            _shadeStrengthSet = strength;
+            Shader.SetGlobalVector(PalmShadeId, v);
+            Shader.SetGlobalFloat(PalmShadeStrengthId, v.w > 0f ? strength : 0f);
         }
 
         private void Update()
@@ -433,6 +515,7 @@ namespace Worldsmith.Book
             if (_shownTarget <= 0f && _shown < 0.01f)
             {
                 SetScale(0f);
+                SetShade(Vector3.zero, 0f, 0f);
                 return;
             }
             _clock += dt;
@@ -486,6 +569,8 @@ namespace Worldsmith.Book
             SetActive(_left.Root, _gesture == GhostGesture.Stretch || fromLeft);
             SetActive(_eye, _gesture == GhostGesture.Look);
             SetActive(_glow, _gesture == GhostGesture.PalmUp);
+            ApplySkin(_gesture == GhostGesture.PalmDown || _gesture == GhostGesture.PalmUp);
+            if (_gesture != GhostGesture.PalmDown) SetShade(Vector3.zero, 0f, 0f);
 
             switch (_gesture)
             {
@@ -543,6 +628,10 @@ namespace Worldsmith.Book
                     var at = _at + up * height - toward * 0.03f;
                     _right.Pose(0f, 0f, 0.05f, 1f);
                     Place(_right.Root, at, Flat(toward, up, PalmDownTilt, false), Vector3.zero, k * _scale, viewer);
+                    // Its soft shade on the roofs straight under it, under the middle of the hand (the palm and the spread
+                    // fingers), a little darker and tighter as it settles lower, and growing and going with the hand.
+                    var middle = _right.Root.position + _right.Root.forward * (0.035f * k * _scale);
+                    PalmShade(middle, ShadeRadius * _scale * Mathf.Lerp(1.15f, 1f, settle) * k, ShadeStrength * Mathf.Lerp(0.7f, 1f, settle) * k);
                     break;
                 }
                 case GhostGesture.PalmUp:
@@ -616,6 +705,7 @@ namespace Worldsmith.Book
                     break;
                 }
             }
+            if (_gesture == GhostGesture.PalmUp) _glowRise = GlowRise(p);
             KeepOffWords(cam, dt, full);
             if (_gesture == GhostGesture.PalmUp) PlaceGlow(p, k, viewer, screenUp);
             SetScale(k);
@@ -630,7 +720,7 @@ namespace Worldsmith.Book
             var palm = _right.Root;
             var size = _scale / WeatherScale;
             var lift = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.15f, 0.6f, p));
-            var at = palm.position + Vector3.up * ((0.018f + 0.022f * lift) * size);
+            var at = palm.position + Vector3.up * GlowRise(p);
             var away = at - viewer;
             var face = Vector3.ProjectOnPlane(screenUp, away);
             if (face.sqrMagnitude < 1e-8f) face = Vector3.up;
@@ -639,6 +729,18 @@ namespace Worldsmith.Book
             var s = Mathf.Max(0.0001f, k * size * (0.4f + 0.6f * lift) * breathe);
             _glow.SetPositionAndRotation(at, rot);
             _glow.localScale = new Vector3(s, s, s);
+            if (_rays != null) _rays.localRotation = Quaternion.Euler(0f, 0f, -_clock * 14f);
+        }
+
+        /// <summary>
+        /// How far above the sun palm its sun is held at <paramref name="p"/> of the loop, metres: rising as the hand lifts
+        /// to about a hand's height (the hand is about 0.15 of its scale long, fingers included), so a clear gap of air
+        /// lies between the cupped fingertips and the sun: held up, not screwed onto the fingers like a bulb.
+        /// </summary>
+        private float GlowRise(float p)
+        {
+            var lift = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.15f, 0.6f, p));
+            return (0.045f + 0.06f * lift) * (_scale / WeatherScale);
         }
 
         /// <summary>
@@ -904,15 +1006,19 @@ namespace Worldsmith.Book
                 RefreshPageTexts();
                 var push = Vector2.zero;
                 var depth = 0f;
-                for (var part = 0; part < 3; part++)
+                for (var part = 0; part < 4; part++)
                 {
-                    var t = part == 0 ? _right.Root : part == 1 ? _left.Root : _eye;
+                    // The sun held over the sun palm counts as part of the hand: it moves with it, so it is kept off the
+                    // words too.
+                    var sun = part == 3;
+                    if (sun && _gesture != GhostGesture.PalmUp) continue;
+                    var t = part == 0 || sun ? _right.Root : part == 1 ? _left.Root : _eye;
                     if (t == null || !t.gameObject.activeSelf) continue;
                     var s = Mathf.Max(t.localScale.x, full * (part == 2 ? 1f : _scale));
                     if (s < 0.02f) continue;
                     // A part as a circle on screen: the hand's middle (a little up its fingers) and its reach.
-                    var centre = part == 2 ? t.position : t.TransformPoint(new Vector3(0f, 0f, 0.025f));
-                    var radius = (part == 2 ? 0.026f : 0.07f) * s;
+                    var centre = sun ? t.position + Vector3.up * _glowRise : part == 2 ? t.position : t.TransformPoint(new Vector3(0f, 0f, 0.025f));
+                    var radius = sun ? 0.045f * s / WeatherScale : (part == 2 ? 0.026f : 0.07f) * s;
                     var c = cam.WorldToViewportPoint(centre);
                     if (c.z <= 0.01f) continue;
                     var edge = cam.WorldToViewportPoint(centre + cam.transform.right * radius);

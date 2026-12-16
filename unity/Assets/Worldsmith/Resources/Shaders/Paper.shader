@@ -155,6 +155,10 @@ Shader "Worldsmith/Paper"
             float4 _WorldsmithNightPlane;
             // Also set by DayCycleView: how warm (gold) the sun is, 0 at midday, 1 at sunrise and sunset.
             float _WorldsmithDusk;
+            // Set by GhostHand while its rain palm is held over the island: the middle of the hand (xyz, world space) and the
+            // radius of its soft shade (w, metres; 0 when there is none), and how dark the shade is at its middle (0..1).
+            float4 _WorldsmithPalmShade;
+            float _WorldsmithPalmShadeStrength;
 
             struct Attributes
             {
@@ -229,6 +233,19 @@ Shader "Worldsmith/Paper"
                 half a = lerp(lerp(n000, n100, f.x), lerp(n010, n110, f.x), f.y);
                 half b = lerp(lerp(n001, n101, f.x), lerp(n011, n111, f.x), f.y);
                 return lerp(a, b, f.z);
+            }
+
+            // How much of the rain palm's shade falls on a point (0..1): straight down from the hand, whichever way the sun
+            // stands, so it lies on the roofs right under the palm; soft-edged, and only on paper well below the hand (never
+            // on the hand itself).
+            half PalmShade(float3 positionWS)
+            {
+                float4 palm = _WorldsmithPalmShade;
+                if (palm.w <= 0.0) return 0.0h;
+                float across = length(positionWS.xz - palm.xz) / palm.w;
+                half inside = (half)(1.0 - smoothstep(0.3, 1.0, across));
+                half below = (half)smoothstep(0.008, 0.02, palm.y - positionWS.y);
+                return inside * below * (half)saturate(_WorldsmithPalmShadeStrength);
             }
 
             // How much ink the hachures lay at a point (0..1): p is the object-space x, z in metres, fw its screen-space
@@ -418,6 +435,9 @@ Shader "Worldsmith/Paper"
                 half lit = smoothstep(-_BandSoftness, _BandSoftness, ndl) * (half)light.shadowAttenuation;
                 // The back of a sheet faces the page or the reader, away from the sun: keep it in soft, even light.
                 lit = lerp(lit, max(lit, 0.75h), under);
+                // Under the rain palm the paper falls into its soft shade, as into a cast shadow (a slip, lit as the room,
+                // keeps its light so its words read).
+                lit *= 1.0h - PalmShade(i.positionWS) * (1.0h - saturate(UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _RoomLight)));
                 // Hachures and fold lines: ink in the paper itself (toward ink, never lighter), so it shades and dims at
                 // night with it; inked keeps lantern light off it.
                 half inked = 0.0h;
