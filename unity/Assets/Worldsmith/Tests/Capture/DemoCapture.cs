@@ -93,6 +93,8 @@ namespace Worldsmith.Tests
             // Frames take far longer than real time on a software renderer, and the creation watchdog counts
             // real time: give it room, or it calls a healthy creation stuck and closes the world mid-shot.
             app.creationWatchdogSeconds = 3600f;
+            // The villagers' brain: offline, as in CI, or the live relay when RELAY_URL is set (ChooseBrain).
+            ChooseBrain(app.director);
 
             // The day clock. At the app's pace (half an hour a second) the village reaches dusk before the
             // rain shot, so the light is held at late morning for every shot but the night one, and the
@@ -168,6 +170,7 @@ namespace Worldsmith.Tests
             Debug.Log($"[DemoCapture] Seed: {pinchNote}; pushed in to {Vector3.Distance(seedNear, seedAim):F2} m from the cards.");
             if (!pressed && app.sound != null) app.sound.Tick(app.book.transform.position);
             submit.Invoke(app, new object[] { Seed });
+            UseLiveBrain(app.director);
 
             // 3. The island folds up out of the page. Aimed a little left of the spine and from higher up, so the
             //    seed sentence, the island's name and the hint on the left page stay inside the frame.
@@ -1866,6 +1869,7 @@ namespace Worldsmith.Tests
             // The first pinch's note ("pinch the ribbon again") has done its work; left up, it would lie over the new name.
             app.book.ShowNote("");
             submit.Invoke(app, new object[] { w.Seed });
+            UseLiveBrain(app.director);
             if (app.Flow.State == ExperienceState.Open)
             {
                 Debug.LogWarning($"[DemoCapture] {w.Mark}: the seed \"{w.Seed}\" was refused ({app.Flow.LastError}).");
@@ -1897,6 +1901,49 @@ namespace Worldsmith.Tests
             var rose = landed >= 0 ? $"rose and was named {(landed - start) / (float)Fps:F1} s in" : "never finished rising";
             Debug.Log($"[DemoCapture] {w.Mark}: {w.Title} (\"{w.Seed}\"), the page turned by {turnedBy}; it {rose}, its name whole " +
                       $"{w.NameShown / (float)Fps:F1} s{(held > 0 ? $" (held {held / (float)Fps:F1} s more for it)" : "")}.");
+        }
+
+        // ---- the villagers' brain: offline, or the live relay with RELAY_URL ---------------------------------------
+        // With RELAY_URL set in the environment the villagers' turns go to the live relay at that address (its client key,
+        // if any, from RELAY_CLIENT_KEY), for every world filmed; the worlds themselves stay the Showcase ones, so the film
+        // keeps its shots. Unset (as in CI), nothing changes: the offline brain decides, as the app does with no relay. A
+        // relay turn that fails falls back to the offline brain, as it does in the app. Nothing of either is kept in the repo.
+        private const string RelayUrlVariable = "RELAY_URL", RelayKeyVariable = "RELAY_CLIENT_KEY";
+        private bool _liveBrain;
+
+        /// <summary>Points the director at the live relay when RELAY_URL is set, and logs which brain the villagers use.</summary>
+        private void ChooseBrain(WorldDirector director)
+        {
+            var url = Environment.GetEnvironmentVariable(RelayUrlVariable);
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                Debug.Log($"[DemoCapture] Brain: the offline brain (OfflineVillageBrain); {RelayUrlVariable} is not set.");
+                return;
+            }
+            var settings = ScriptableObject.CreateInstance<Worldsmith.Net.RelaySettings>();
+            settings.baseUrl = url.Trim();
+            settings.clientKey = Environment.GetEnvironmentVariable(RelayKeyVariable) ?? "";
+            director.relaySettings = settings;
+            // The director makes its relay client once, from the settings it had then: give it one for these.
+            var relay = typeof(WorldDirector).GetField("_relay", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.IsNotNull(relay, "WorldDirector._relay was renamed; update the capture.");
+            relay.SetValue(director, new Worldsmith.Net.RelayClient(settings));
+            _liveBrain = true;
+            Debug.Log($"[DemoCapture] Brain: the live relay at the address in {RelayUrlVariable} " +
+                      $"(client key {(settings.clientKey.Length > 0 ? "from " + RelayKeyVariable : "not set")}); a turn it fails falls back to the offline brain.");
+        }
+
+        /// <summary>
+        /// After a seed is given: a Showcase world starts on the offline brain (StartFromShowcase), so with the live relay
+        /// chosen the director is told to use it for this world's turns.
+        /// </summary>
+        private void UseLiveBrain(WorldDirector director)
+        {
+            if (!_liveBrain || director == null) return;
+            var usingRelay = typeof(WorldDirector).GetProperty("UsingRelay", BindingFlags.Public | BindingFlags.Instance);
+            var set = usingRelay != null ? usingRelay.GetSetMethod(true) : null;
+            Assert.IsNotNull(set, "WorldDirector.UsingRelay was renamed; update the capture.");
+            set.Invoke(director, new object[] { true });
         }
 
         /// <summary>The bookmark (ribbon, tag and label) a tab label belongs to, or null for any other text.</summary>
