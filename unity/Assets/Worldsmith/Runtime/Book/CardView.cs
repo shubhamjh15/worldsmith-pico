@@ -98,6 +98,8 @@ namespace Worldsmith.Book
         public int Intent { get; private set; } = -1;
         /// <summary>True while the card flies into a villager.</summary>
         public bool Flying => _fly >= 0f;
+        /// <summary>True once the card is on its way out: flying into a villager, or folding away after a pick.</summary>
+        public bool Leaving => _leaving || Flying;
 
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
@@ -215,6 +217,48 @@ namespace Worldsmith.Book
             _block.Clear();
             _block.SetColor(BaseColorId, colour);
             r.SetPropertyBlock(_block);
+        }
+
+        /// <summary>
+        /// The largest type size (between the card's least and greatest) at which its words fit the face whole, measured
+        /// without auto-sizing, so a row of cards can share one size (SetFontSize).
+        /// </summary>
+        public float FittingFontSize()
+        {
+            if (_label == null) return 0f;
+            var auto = _label.enableAutoSizing;
+            var size = _label.fontSize;
+            var lo = _label.fontSizeMin;
+            var hi = Mathf.Max(lo, _label.fontSizeMax);
+            var box = _label.rectTransform.sizeDelta;
+            _label.enableAutoSizing = false;
+            var fit = lo;
+            if (FitsAt(hi, box)) fit = hi;
+            else
+                for (var i = 0; i < 10; i++)
+                {
+                    var mid = (lo + hi) * 0.5f;
+                    if (FitsAt(mid, box)) { fit = mid; lo = mid; }
+                    else hi = mid;
+                }
+            _label.fontSize = size;
+            _label.enableAutoSizing = auto;
+            return fit;
+        }
+
+        private bool FitsAt(float size, Vector2 box)
+        {
+            _label.fontSize = size;
+            var need = _label.GetPreferredValues(_label.text, box.x, box.y);
+            return need.x <= box.x + 1e-4f && need.y <= box.y + 1e-4f;
+        }
+
+        /// <summary>Sets the card's words at one type size (no auto-sizing), as FittingFontSize measured it.</summary>
+        public void SetFontSize(float size)
+        {
+            if (_label == null || !(size > 0f)) return;
+            _label.enableAutoSizing = false;
+            _label.fontSize = size;
         }
 
         /// <summary>The pointer rests on this card (true) or has left it (false): it lifts and brightens a little.</summary>
