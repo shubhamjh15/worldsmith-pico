@@ -10,10 +10,10 @@
 
 | | |
 | --- | --- |
-| ![The paper island risen beside the seed sentence on the atlas page, with houses, trees, villagers and a volcano](docs/media/still-r6-03-island-risen.jpg) | ![Three whisper cards fanned over a villager: "Stop joking about it and finish it.", "Ilsa talks about you when you leave." and "The ash remembers your footsteps."](docs/media/still-r6-06-whisper-cards.jpg) |
-| The island has folded up out of the page beside its sentence. | Pinch a villager and three whisper cards fan out. |
-| ![Paper villagers in hats walking between the houses and the lighthouse, the volcano behind them](docs/media/still-r6-09-villagers-close.jpg) | ![A villager on a paper rope bridge from the island's table to a second paper table](docs/media/still-r6-11-bridge.jpg) |
-| The villagers up close, cut-outs with depth. | The village crosses a rope bridge to a second table. |
+| ![The paper island risen on the right page of the atlas beside its seed sentence, "A fishing village built on the slopes of a sleeping volcano", with the name "Ember Cove", the inked houses, trees, villagers and a volcano](docs/media/still-r8-03-island-risen.jpg) | ![A paper rainbow standing over the island, a villager's speech slip "A rainbow! Over the Ash Terraces." clear beside it, and the red-capped shrine in the village](docs/media/still-r8-09b-rainbow.jpg) |
+| The island has folded up out of the page beside its sentence. | Rain, then sun, and the village calls out the rainbow. |
+| ![A villager's speech slip, "Ilsa? What does Ilsa say about me? Typical Ilsa.", over the paper village](docs/media/still-r8-07-whisper-reply.jpg) | ![The chronicle open beside the island: in red, "It is written: the giant's open palm parted the clouds over the Ash Terraces and raised a rainbow.", then "The bridge held. They named the new ground Far Table.", with the rope bridge running off the page](docs/media/still-r8-13-chronicle.jpg) |
+| Whisper to a villager and they answer back. | The chronicle keeps the village's own record. |
 
 *In-engine render from the CI PlayMode capture of the real Unity scene, with a plain table in place of passthrough.
 These are not headset or emulator captures. The villagers run on the offline village brain.*
