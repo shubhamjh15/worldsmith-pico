@@ -302,7 +302,7 @@ jobs:
               gaps.append((start, dur))
           for a, b in gaps:
               if b >= dur - lead and a >= dur - fade:
-                  continue  # the end fade's tail
+                  continue  # the tail of the end fade
               a2, b2 = max(a, lead), min(b, dur - lead)
               if b2 - a2 > longest:
                   print(f"{b - a:.2f}s@{a:.2f}")
