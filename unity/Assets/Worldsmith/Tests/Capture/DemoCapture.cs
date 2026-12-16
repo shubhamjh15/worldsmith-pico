@@ -2481,7 +2481,7 @@ namespace Worldsmith.Tests
                 var d = to - from;
                 var reach = d.magnitude - Mathf.Max(radius, 0.01f) * 1.2f;
                 if (reach <= 0f) continue;
-                if (Physics.Raycast(from, d.normalized, reach, ~(1 << IslandBuilder.LandmarkLayer), QueryTriggerInteraction.Ignore)) return false;
+                if (Physics.Raycast(from, d.normalized, reach, ~((1 << IslandBuilder.LandmarkLayer) | (1 << BiomeDressing.SmokeLayer)), QueryTriggerInteraction.Ignore)) return false;
             }
             return true;
         }
@@ -5134,8 +5134,8 @@ namespace Worldsmith.Tests
         private static bool Hits(Ray ray, Transform target)
         {
             Physics.SyncTransforms(); // colliders that moved this frame, as the app's own casts see them
-            // Pinches pass through the landmark's sight colliders, as the app's gesture layers do.
-            var hits = Physics.RaycastAll(ray, 3f, ~(1 << IslandBuilder.LandmarkLayer), QueryTriggerInteraction.Collide);
+            // Pinches pass through the landmark's and the smoke's sight colliders, as the app's gesture layers do.
+            var hits = Physics.RaycastAll(ray, 3f, ~((1 << IslandBuilder.LandmarkLayer) | (1 << BiomeDressing.SmokeLayer)), QueryTriggerInteraction.Collide);
             Array.Sort(hits, (x, y) => x.distance.CompareTo(y.distance));
             foreach (var hit in hits)
             {

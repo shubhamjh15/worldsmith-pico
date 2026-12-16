@@ -107,6 +107,10 @@ namespace Worldsmith.App
             // The landmark's sight colliders stop the gaze's sight lines, not a pinch or a palm: those look through the
             // mountain to the ground, a villager or a card, as they always have.
             gestures.layers &= ~(1 << IslandBuilder.LandmarkLayer);
+            // The volcano's smoke stops a speech slip's sight lines (BiomeDressing.SmokeLayer), never a pinch, a palm or the
+            // gaze: a puff drifting past is no wall between the giant and a villager.
+            gestures.layers &= ~(1 << BiomeDressing.SmokeLayer);
+            if (gaze != null) gaze.layers &= ~(1 << BiomeDressing.SmokeLayer);
             if (gaze != null) gaze.Moment += OnGaze;
 
             _memory = new CoachingMemory(rememberCoaching);

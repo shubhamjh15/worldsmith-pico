@@ -21,6 +21,16 @@ namespace Worldsmith.World
     public sealed class BiomeDressing : MonoBehaviour
     {
         private const int PuffCount = 12;
+
+        /// <summary>
+        /// The layer the smoke puffs' sight colliders are on. A speech slip's sight lines (VillagerView, every layer) stop
+        /// at a puff, so a slip steps clear of the smoke the way it steps clear of a roof or the volcano: round 11 filmed
+        /// "Talking about me again, Ilsa?" with two puffs over "Ta" for 0.7 s, because nothing a slip looked for stood
+        /// there. The app's pinch, palm and gaze rays are told to skip this layer (WorldsmithApp): smoke is no wall to
+        /// them, and a pinch through it still finds what is behind.
+        /// </summary>
+        public const int SmokeLayer = 29;
+        private const string SmokeSightName = "Smoke sight";
         private const float RevealStagger = 0.07f;
         private const float RevealPiece = 0.45f;
         private const float RippleSeconds = 3f;
@@ -357,6 +367,13 @@ namespace Worldsmith.World
             for (var i = 0; i < PuffCount; i++)
             {
                 var p = Piece("Smoke", PaperMeshes.Blot, transform, _paper, FolioPalette.Paper, false);
+                // Its outline as a collider on a child in SmokeLayer, carried, turned and scaled with the puff, and gone
+                // with it when it folds away.
+                var sight = new GameObject(SmokeSightName) { layer = SmokeLayer };
+                sight.transform.SetParent(p, false);
+                var mc = sight.AddComponent<MeshCollider>();
+                mc.convex = true;
+                mc.sharedMesh = PaperMeshes.Blot;
                 p.gameObject.SetActive(false);
                 _puff[i] = p;
                 _puffRenderer[i] = p.GetComponent<Renderer>();
