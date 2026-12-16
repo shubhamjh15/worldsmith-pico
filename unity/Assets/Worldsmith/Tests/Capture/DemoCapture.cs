@@ -1428,6 +1428,15 @@ namespace Worldsmith.Tests
 
         private static bool NameLine(TMP_Text t) => t != null && t.name == "Left footer" && !string.IsNullOrWhiteSpace(t.text);
 
+        /// <summary>The eight corners of a box in a transform's own space, in world space.</summary>
+        private static void AddCorners(Bounds local, Transform t, List<Vector3> into)
+        {
+            var c = local.center;
+            var e = local.extents;
+            for (var k = 0; k < 8; k++)
+                into.Add(t.TransformPoint(c + new Vector3((k & 1) == 0 ? -e.x : e.x, (k & 2) == 0 ? -e.y : e.y, (k & 4) == 0 ? -e.z : e.z)));
+        }
+
         private static void AddCorners(Bounds b, List<Vector3> into)
         {
             for (var k = 0; k < 8; k++)
@@ -2957,7 +2966,12 @@ namespace Worldsmith.Tests
             {
                 if (r == null || !r.enabled || r.bounds.size.sqrMagnitude < 1e-8f) continue;
                 _handCorners.Clear();
-                AddCorners(r.bounds, _handCorners);
+                // The piece's own box, turned with it (its mesh's bounds through its transform), not the world-aligned box
+                // round it: a finger lying across the view has a world box far bigger than the finger, and round 13 failed a
+                // card whose corner the fingers held because that empty box lay over its words.
+                var mf = r.GetComponent<MeshFilter>();
+                if (mf != null && mf.sharedMesh != null) AddCorners(mf.sharedMesh.bounds, r.transform, _handCorners);
+                else AddCorners(r.bounds, _handCorners);
                 if (ViewRect(_handCorners, out var rect)) into.Add(rect);
             }
         }
