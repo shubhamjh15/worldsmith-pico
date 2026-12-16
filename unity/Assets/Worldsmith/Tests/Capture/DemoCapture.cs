@@ -16,6 +16,7 @@ using Worldsmith.Core.Flow;
 using Worldsmith.Core.Interaction;
 using Worldsmith.Input;
 using Worldsmith.World;
+using TextCover = Worldsmith.Core.Design.TextCover;
 
 namespace Worldsmith.Tests
 {
@@ -4061,10 +4062,13 @@ namespace Worldsmith.Tests
                 // three of the five spoken lines sliced by the island's own houses and peak, and passed them).
                 if (kind != "text")
                 {
-                    var hidden = HiddenShare(t, kind == "slip" ? t.GetComponentInParent<VillagerView>() : null, out var middle);
-                    if (TooHidden(hidden, middle))
-                        TextProblem(t, kind, $"is hidden behind the world ({hidden:P0} of it{(middle > 0 ? ", on its middle line" : "")})",
-                                    serious: Opening || !_leaving.Contains(t));
+                    var hidden = HiddenShare(t, kind == "slip" ? t.GetComponentInParent<VillagerView>() : null, out var points);
+                    // Kept as one problem however much of it is hidden from check to check: round 11 keyed each sighting by
+                    // its share (7%, then 20%, then 13%), so smoke sliced "Talking about me again, Ilsa?" for 0.7 s as
+                    // runs of one that never lasted. The share goes in the log line only.
+                    if (TooHidden(hidden, points))
+                        TextProblem(t, kind, "is hidden behind the world", serious: Opening || !_leaving.Contains(t),
+                                    detail: $"{points} of {_cover.Seen} points on its words, {hidden:P0}, on {_cover.LinesHidden} of {_cover.Lines} lines");
                 }
             }
             for (var a = 0; a < _shown.Count; a++)
@@ -4117,42 +4121,46 @@ namespace Worldsmith.Tests
         }
 
         // ---- hidden behind the world --------------------------------------------------------------------------
-        // A slip or card is sampled at fifteen points over its words (a 5 by 3 grid a little in from their edges), and a line
-        // is drawn from the film camera to each. Every solid paper piece of the island, the expansion and the villagers is
-        // tested against those lines by its own triangles (after a quick box test), not by its colliders: round 12's
-        // volcano had none, so a test by physics would have passed a slip behind it. What is left out: the words' own
-        // slip and card, every other text and card (the overlap check's), the rainbow, see-through pieces, the slip's
-        // thread, the ghost hand, and the speaker when they stand behind their own slip.
+        // A slip or card is sampled on its words themselves, line by line (TextCover): every word at its line's
+        // mid-height, at its first, middle and last letters, and every line at five points across its own width, from
+        // TextMeshPro's laid-out letters and lines. A line is drawn from the film camera to each point. Every solid paper
+        // piece of the island (the volcano's smoke puffs among them), the expansion and the villagers is tested against
+        // those lines by its own triangles (after a quick box test), not by its colliders: round 12's volcano had none, so
+        // a test by physics would have passed a slip behind it. What is left out: the words' own slip and card, every
+        // other text and card (the overlap check's), the rainbow, see-through pieces, the slip's thread, the ghost hand,
+        // and the speaker when they stand behind their own slip.
 
         /// <summary>
-        /// The most of a slip's or card's words (sample points on screen) that may be hidden: two points in fifteen, and
-        /// those only on the top or bottom row; none on the middle row (HiddenMiddleMost), where the words' own line runs.
-        /// Round 9's 3 by 3 grid with one point in nine allowed let a volcano's smoke puff sit on "again" in a slip.
+        /// Whether words with these sample points hidden count as hidden behind the world: any point on any line
+        /// (TextCover.HiddenMost). Round 11's 5 by 3 grid over the whole text box ran its middle row between the two lines
+        /// of a two-line slip and allowed two points in fifteen on its other rows, so the terrain stood over "re" of
+        /// "really" for two seconds and passed; points on the words leave no line unlooked at and nothing to allow.
         /// </summary>
-        private const float HiddenShareMost = 0.15f;
-        private const int HiddenMiddleMost = 0;
+        private static bool TooHidden(float share, int hiddenPoints) => TextCover.TooHidden(hiddenPoints);
         private const int OccludersEvery = 15;    // frames between looking up the world's pieces again
-        private static readonly float[] HiddenU = { 0.08f, 0.29f, 0.5f, 0.71f, 0.92f };
-        private static readonly float[] HiddenV = { 0.15f, 0.5f, 0.85f };
-        private const int HiddenMiddleRow = 1;    // HiddenV's middle row
-
-        /// <summary>Whether words with this share of their sample points hidden, and this many on the middle row, count as hidden.</summary>
-        private static bool TooHidden(float share, int middleHidden) => middleHidden > HiddenMiddleMost || share > HiddenShareMost;
         private readonly List<MeshRenderer> _occluders = new List<MeshRenderer>();
         private readonly List<MeshRenderer> _occluderFound = new List<MeshRenderer>();
         private readonly HashSet<MeshRenderer> _occluderSeen = new HashSet<MeshRenderer>();
         private readonly Dictionary<Mesh, (Vector3[] vertices, int[] triangles)> _meshData = new Dictionary<Mesh, (Vector3[], int[])>();
         private int _occludersAt = int.MinValue, _occludersShot = -1;
         private int _hiddenChecks, _hiddenSeen;
+        private readonly List<TextCover.Glyph> _coverGlyphs = new List<TextCover.Glyph>();
+        private readonly List<TextCover.Line> _coverLines = new List<TextCover.Line>();
+        private readonly List<TextCover.Word> _coverWords = new List<TextCover.Word>();
+        private readonly List<TextCover.Point> _coverPoints = new List<TextCover.Point>();
+        /// <summary>What the last HiddenShare found: points seen and hidden, and on how many of how many lines.</summary>
+        private TextCover.Tally _cover;
 
         /// <summary>
         /// The share of a slip's or card's words, of the sample points on screen, that something solid in the world stands
-        /// in front of, as the film camera sees it (0 when fewer than three points are on screen to judge by).
-        /// <paramref name="speaker"/> is the villager the words are theirs, or null for a card.
+        /// in front of, as the film camera sees it (0 when fewer than three points are on screen to judge by), and how
+        /// many points that is (<paramref name="hiddenPoints"/>). <paramref name="speaker"/> is the villager the words are
+        /// theirs, or null for a card.
         /// </summary>
-        private float HiddenShare(TMP_Text text, VillagerView speaker, out int middleHidden)
+        private float HiddenShare(TMP_Text text, VillagerView speaker, out int hiddenPoints)
         {
-            middleHidden = 0;
+            hiddenPoints = 0;
+            _cover = default;
             if (text == null || _cam == null) return 0f;
             var b = text.textBounds;
             if (!(b.size.x > 0f) || !(b.size.y > 0f)) return 0f;
@@ -4162,25 +4170,50 @@ namespace Worldsmith.Tests
             var tt = text.transform;
             // The speaker counts only when they stand in front of their own words: behind them, they are what the slip hangs from.
             var centre = tt.TransformPoint(b.center);
-            var skipSpeaker = speaker != null &&
-                              (speaker.HeadTop - eye).sqrMagnitude > (centre - eye).sqrMagnitude;
-            int onScreen = 0, hidden = 0, middle = 0;
-            for (var iu = 0; iu < HiddenU.Length; iu++)
-            for (var iv = 0; iv < HiddenV.Length; iv++)
+            var skip = speaker != null && (speaker.HeadTop - eye).sqrMagnitude > (centre - eye).sqrMagnitude ? speaker : null;
+            CoverPoints(text, b);
+            var depth = b.center.z;
+            var tally = TextCover.Count(_coverPoints, p =>
             {
-                var local = new Vector3(Mathf.Lerp(b.min.x, b.max.x, HiddenU[iu]), Mathf.Lerp(b.min.y, b.max.y, HiddenV[iv]), b.center.z);
-                var point = tt.TransformPoint(local);
+                var point = tt.TransformPoint(new Vector3(p.X, p.Y, depth));
                 var vp = _cam.WorldToViewportPoint(point);
-                if (vp.z <= _cam.nearClipPlane || vp.x < 0f || vp.x > 1f || vp.y < 0f || vp.y > 1f) continue;
-                onScreen++;
-                if (!Blocked(eye, point, skipSpeaker ? speaker : null)) continue;
-                hidden++;
-                if (iv == HiddenMiddleRow) middle++;
+                if (vp.z <= _cam.nearClipPlane || vp.x < 0f || vp.x > 1f || vp.y < 0f || vp.y > 1f) return null;
+                return Blocked(eye, point, skip);
+            });
+            if (tally.Seen < 3) return 0f;
+            _cover = tally;
+            if (tally.Hidden > 0) _hiddenSeen++;
+            hiddenPoints = tally.Hidden;
+            return tally.Share;
+        }
+
+        /// <summary>
+        /// The points on a text's words (TextCover.Points), in its own space, from TextMeshPro's laid-out letters and
+        /// lines: letters past the text's visible count or lines are left out. A text not laid out yet is sampled line by
+        /// line over its box instead.
+        /// </summary>
+        private void CoverPoints(TMP_Text text, Bounds b)
+        {
+            _coverPoints.Clear();
+            var info = text.textInfo;
+            var lineCount = 0;
+            if (info != null && info.characterInfo != null && info.lineInfo != null)
+            {
+                lineCount = Mathf.Min(info.lineCount, info.lineInfo.Length);
+                _coverLines.Clear();
+                for (var l = 0; l < lineCount; l++) _coverLines.Add(new TextCover.Line(info.lineInfo[l].descender, info.lineInfo[l].ascender));
+                _coverGlyphs.Clear();
+                var count = Mathf.Min(info.characterCount, info.characterInfo.Length);
+                for (var i = 0; i < count; i++)
+                {
+                    var c = info.characterInfo[i];
+                    var blank = !c.isVisible || char.IsWhiteSpace(c.character) || i >= text.maxVisibleCharacters || c.lineNumber >= text.maxVisibleLines;
+                    _coverGlyphs.Add(new TextCover.Glyph(c.bottomLeft.x, c.topRight.x, c.lineNumber, blank));
+                }
+                TextCover.Words(_coverGlyphs, _coverWords);
+                TextCover.Points(_coverLines, _coverWords, _coverPoints);
             }
-            if (onScreen < 3) return 0f;
-            if (hidden > 0) _hiddenSeen++;
-            middleHidden = middle;
-            return hidden / (float)onScreen;
+            if (_coverPoints.Count == 0) TextCover.BoxPoints(b.min.x, b.min.y, b.max.x, b.max.y, Mathf.Max(1, lineCount), _coverPoints);
         }
 
         /// <summary>
@@ -4318,12 +4351,18 @@ namespace Worldsmith.Tests
             return dx > 0.02f * Mathf.Min(a.width, b.width) && dy > 0.02f * Mathf.Min(a.height, b.height);
         }
 
-        private void TextProblem(TMP_Text t, string kind, string problem, bool serious)
+        /// <summary>
+        /// Notes a problem with a text on show. A run of sightings is kept by the shot, the text and the kind of problem
+        /// alone; <paramref name="detail"/> (how much of it, where) changes from check to check, so it goes in the log
+        /// lines but never in the key, or a problem that shifts a little would start a new run each time and never last.
+        /// </summary>
+        private void TextProblem(TMP_Text t, string kind, string problem, bool serious, string detail = null)
         {
             var key = $"{_shotName}: {kind} \"{Snippet(t)}\" {problem}";
+            var told = detail != null ? $"{key} ({detail})" : key;
             _textCounts.TryGetValue(_shotName, out var n);
             _textCounts[_shotName] = n + 1;
-            if (_textLogged.Add(key)) Debug.LogWarning($"[DemoCapture] Text: {key} (frame {_frame}).");
+            if (_textLogged.Add(key)) Debug.LogWarning($"[DemoCapture] Text: {told} (frame {_frame}).");
             if (!serious || !_textSeen.Add(key)) return;
             // In a shot's opening frames nothing is let pass: a flash of cut or colliding words fails the film at once.
             if (Opening)
@@ -4332,7 +4371,7 @@ namespace Worldsmith.Tests
                 if (!_textLasting.Contains(opening))
                 {
                     _textLasting.Add(opening);
-                    Debug.LogWarning($"[DemoCapture] Text: on a cut, fails the film: {opening} (frame {_frame}, {_frame - _shotStart} after the cut).");
+                    Debug.LogWarning($"[DemoCapture] Text: on a cut, fails the film: {opening}{(detail != null ? $" ({detail})" : "")} (frame {_frame}, {_frame - _shotStart} after the cut).");
                 }
             }
             _textRuns.TryGetValue(key, out var run);
@@ -4341,7 +4380,7 @@ namespace Worldsmith.Tests
             if ((run - 1) * TextEvery + 1 > LastingFrames && !_textLasting.Contains(key))
             {
                 _textLasting.Add(key);
-                Debug.LogWarning($"[DemoCapture] Text: lasting, fails the film: {key} (frames {_frame - (run - 1) * TextEvery} to {_frame}).");
+                Debug.LogWarning($"[DemoCapture] Text: lasting, fails the film: {told} (frames {_frame - (run - 1) * TextEvery} to {_frame}).");
             }
         }
 

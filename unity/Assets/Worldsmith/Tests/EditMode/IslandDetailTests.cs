@@ -247,9 +247,9 @@ namespace Worldsmith.Tests
         public void ASlipHiddenEverywhereIsDrawnInFrontOfWhatHidIt()
         {
             // The grid tests the middles of equal strips, inside the paper.
-            Assert.AreEqual(1f / 6f, SlipSide.GridAt(0), 1e-6f);
-            Assert.AreEqual(0.5f, SlipSide.GridAt(1), 1e-6f);
-            Assert.AreEqual(5f / 6f, SlipSide.GridAt(SlipSide.GridSteps - 1), 1e-6f);
+            Assert.AreEqual(0.5f / SlipSide.GridSteps, SlipSide.GridAt(0), 1e-6f);
+            Assert.AreEqual(0.5f, SlipSide.GridAt(SlipSide.GridSteps / 2), 1e-6f);
+            Assert.AreEqual(1f - 0.5f / SlipSide.GridSteps, SlipSide.GridAt(SlipSide.GridSteps - 1), 1e-6f);
             Assert.AreEqual(0f, SlipSide.Hidden(0, 0));
             Assert.AreEqual(1f, SlipSide.Hidden(12, 9));
             // A wall over everything at 0.6 m, the slip at 0.8 m: drawn to 0.59 m, the same size as the eye sees it.

@@ -50,8 +50,16 @@ namespace Worldsmith.Core.Design
         public const float HiddenCost = 1f;
         /// <summary>The share of a slip that may be hidden before it is drawn in toward the eye (PullToward).</summary>
         public const float PullFrom = 0.1f;
-        /// <summary>The grid over a slip's rectangle that sight lines are tested along: this many points each way.</summary>
-        public const int GridSteps = 3;
+        /// <summary>
+        /// The grid over a slip's rectangle that sight lines are tested along: this many points each way (the view runs
+        /// <see cref="GridAcross"/> across and this many up). Round 11's film hung a two-line slip with its bottom line in
+        /// the island's top tier ("re" of "really") and a smoke puff on the first letters of a one-line slip: three rows
+        /// up a two-line slip ran through its bottom margin, between its lines and through its top margin, so a word
+        /// could be hidden with every sight line clear. Seven rows put at least one through the letters of every line of
+        /// a slip of one, two or three lines (TextCover's lines; TextCoverTests checks it), as the film's own text check
+        /// samples them.
+        /// </summary>
+        public const int GridSteps = 7;
         /// <summary>
         /// The view's own sight grid runs this many points across a slip (GridSteps up it). Round 17's film hung a slip on
         /// the volcano's side, and the narrow grey top stood between the 3 by 3 grid's columns (a sixth and a half of the
