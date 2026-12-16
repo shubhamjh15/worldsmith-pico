@@ -461,16 +461,20 @@ namespace Worldsmith.Tests
             // The ghost hand lays a flat palm over the spot first, as the coach would show it.
             ShowGhost(GhostGesture.PalmDown, palmAt);
             // Low and aimed between the roofs and the cloud, so the streaks fall across the frame against the room
-            // and land in rings on the island top.
+            // and land in rings on the island top. The palm's beat before it is filmed from higher (RainPalmHeight, about 27
+            // degrees down), so the flat palm reads as lying over the roofs, not as a hand raised to the lens (round 9: from
+            // 13 degrees up it read as a wave or a "stop"); the camera eases down to RainHeight as the rain starts.
             var rainAim = palmAt + _anchor.up * 0.1f;
-            Action<float> rainCamera = t => OrbitAt(rainAim, 64f - 12f * t, 0.68f, 0.16f);
+            Action<float> rainCamera = t => OrbitAt(rainAim, 64f - 12f * t, 0.68f,
+                                                    Mathf.Lerp(RainPalmHeight, RainHeight, Ease(Mathf.Clamp01(t * RainShotSeconds / RainDropSeconds))));
             _handsTallest = 0f;
-            yield return Shot(1.2f, t => rainCamera(0f), plan: new ShotPath().Then(1.2f, t => rainCamera(0f)).Then(5f, rainCamera),
+            yield return Shot(1.2f, t => rainCamera(0f), mark: "rain-palm",
+                              plan: new ShotPath().Then(1.2f, t => rainCamera(0f)).Then(RainShotSeconds, rainCamera),
                               afterFrame: _ => NoteHandsHeight());
             NotePalmSize("rain");
             Palm(palmAt, palmUp: false);
             var rainedAt = Time.time;
-            yield return Shot(5f, t => { if (t > 0.15f) HideGhost(); rainCamera(t); }, at: 2f, still: "08-rain", mark: "rain", continues: true);
+            yield return Shot(RainShotSeconds, t => { if (t > 0.15f) HideGhost(); rainCamera(t); }, at: 2f, still: "08-rain", mark: "rain", continues: true);
 
             // 8. Close in on the villagers on the island top, a little above their eye level, while the rain
             //    passes. Aimed at where the villagers are, not at the page, which framed the island's underside. Two
@@ -2145,6 +2149,9 @@ namespace Worldsmith.Tests
         private const float CloseSeconds = 2f;
         /// <summary>The least height a weather palm should stand on screen, a share of the frame (round 12: 8%).</summary>
         private const float PalmLeastHeight = 0.15f;
+        // The rain shot: its length, the camera's height over the aim for the palm's beat and for the rain, and how long
+        // it takes to come down from the one to the other once the rain starts.
+        private const float RainShotSeconds = 5f, RainPalmHeight = 0.35f, RainHeight = 0.16f, RainDropSeconds = 1.2f;
 
         /// <summary>Logs how tall the weather palm stood on screen in the shot just filmed (_handsTallest), with a warning under PalmLeastHeight.</summary>
         private void NotePalmSize(string shot)
