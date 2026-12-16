@@ -370,8 +370,11 @@ namespace Worldsmith.Book
             }
             else
             {
+                // Turned to the eye; a card at the eye itself keeps its last turn (LookRotation of nothing logs every frame
+                // and snaps the card square to the world), as the card does when it is taken (below).
                 var cam = Camera.main;
-                if (cam != null) transform.rotation = Quaternion.LookRotation(transform.position - cam.transform.position, Vector3.up) * Quaternion.Euler(0f, 0f, _roll);
+                var away = cam != null ? transform.position - cam.transform.position : Vector3.zero;
+                if (away.sqrMagnitude > 1e-8f) transform.rotation = Quaternion.LookRotation(away, Vector3.up) * Quaternion.Euler(0f, 0f, _roll);
             }
             // Lift toward the player: the card faces away from the camera along +z, so toward is -forward.
             var parent = transform.parent;
