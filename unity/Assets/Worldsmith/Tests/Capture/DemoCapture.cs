@@ -688,14 +688,21 @@ namespace Worldsmith.Tests
             {
                 var shrineAt = ShrineCentre(shrine);
                 var shrineYaw = ShrineSide(shrine, shrineAt, sayYaw);
-                Action<float> shrineCamera = t => OrbitAt(shrineAt, shrineYaw + 6f * t, Mathf.Lerp(ShrinePushFrom, ShrinePushTo, Ease(t)),
-                                                          Mathf.Lerp(0.1f, 0.07f, Ease(t)));
+                // Round 10's push-in sped up into the cut (a frame difference of 23 at 1719, still 15 at 1728): its turn ran at
+                // one speed to the last frame and its push only slowed in the last few. Now the turn and the push share one
+                // ease (ShrineEase) that comes to rest ShrineSettleFrames before the cut, so the camera all but stops over the
+                // shot's last six frames.
+                var pushFrames = Mathf.RoundToInt(ShrinePushSeconds * Fps);
+                Action<float> shrineCamera = t =>
+                {
+                    var e = ShrineEase(t, pushFrames);
+                    OrbitAt(shrineAt, shrineYaw + 6f * e, Mathf.Lerp(ShrinePushFrom, ShrinePushTo, e), Mathf.Lerp(0.1f, 0.07f, e));
+                };
                 var seen = 0;
                 _steady = true;
                 yield return Shot(ShrinePushSeconds, shrineCamera, at: ShrinePushSeconds * 0.8f, still: "09d-shrine", mark: "shrine",
                                   afterFrame: _ => { if (ShrineClear(shrine)) seen++; });
                 _steady = false;
-                var pushFrames = Mathf.RoundToInt(ShrinePushSeconds * Fps);
                 Debug.Log($"[DemoCapture] Shrine: the push-in showed \"{shrine.name}\" whole, in plain sight and clear of the slips on {seen} of {pushFrames} frames" +
                           $"{(seen * 2 < pushFrames && _shrineWhy != null ? $" (last miss: {_shrineWhy})" : "")}.");
                 if (seen * 2 < pushFrames)
@@ -3121,6 +3128,20 @@ namespace Worldsmith.Tests
         // than round 12's 0.3 to 0.2 m in 1.2 s, which read as a nudge: from where the island stands round it to the shrine
         // filling the frame's middle.
         private const float ShrinePushSeconds = 1.6f, ShrinePushFrom = 0.4f, ShrinePushTo = 0.16f;
+        /// <summary>Frames before the cut the shrine push-in has come to rest by.</summary>
+        private const int ShrineSettleFrames = 3;
+
+        /// <summary>
+        /// The shrine push-in's ease over a shot of <paramref name="frames"/> frames: smootherstep (no jolt in speed or in its
+        /// change at either end), done ShrineSettleFrames before the last frame and held there, so over the last six frames the
+        /// camera moves at under a twentieth of its top speed.
+        /// </summary>
+        private static float ShrineEase(float t, int frames)
+        {
+            var settle = frames > ShrineSettleFrames + 1 ? 1f - ShrineSettleFrames / (float)(frames - 1) : 1f;
+            var u = Mathf.Clamp01(t / settle);
+            return u * u * u * (u * (u * 6f - 15f) + 10f);
+        }
 
         /// <summary>
         /// The side to push in on the shrine from: of yaws around the one given (the rainbow shot's), the first whose start
