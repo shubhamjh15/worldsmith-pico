@@ -12,6 +12,8 @@ namespace Worldsmith.World
     /// crystal spires; layered dunes; a green hill; islets), the sheet around the island (a paper sea with ripple
     /// rings and bobbing paper boats, a sand sea with wind lines, an ice sea with floes), warm pools of lantern light
     /// on the ground at night and a few fireflies. Same paper as everything else, built from the world's own seed.
+    /// The landmark is drawn as well as cut: its slopes carry ink hachures (Paper.shader's _InkMarks.x), strokes running down
+    /// each tier like the hill shading on an old map, darker on the side away from the light.
     /// Mobile-minded: shared meshes where it can (puffs, boats, floes), one material for the paper, a handful of
     /// MaterialPropertyBlock writes a frame, small particle systems, no allocation once built.
     /// Lives on a child of the island's root, so it rises with the island and goes when the island is cleared.
@@ -27,6 +29,11 @@ namespace Worldsmith.World
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int GlowId = Shader.PropertyToID("_Glow");
         private static readonly int NightId = Shader.PropertyToID("_WorldsmithNight");
+        private static readonly int InkMarksId = Shader.PropertyToID("_InkMarks");
+
+        // How strongly the hachures ink each kind of landmark: the cones and the crater most, the soft hills and dunes and
+        // the crystals' facets lightly, so they shade rather than stripe.
+        private const float ConeHatch = 0.55f, HillHatch = 0.42f, SoftHatch = 0.3f;
 
         private IslandBuilder _island;
         private IslandShape _shape;
@@ -329,6 +336,7 @@ namespace Worldsmith.World
             var rim = Piece("Crater rim", Own(PaperMeshes.CraterRim(outerBottom, outerTop, innerTop, innerBottom, height, 0f, Vector2.zero)),
                             transform, _paper, rimColour, true);
             rim.localPosition = crown + Vector3.up * floorY;
+            SetHatch(rim.GetComponent<Renderer>(), ConeHatch);
             Rise(rim);
 
             // Lava on the crater floor: it lights itself, day and night, and throbs with the eruption.
@@ -423,7 +431,7 @@ namespace Worldsmith.World
 
         private void BuildCrystals(Vector3 centre, float radius, IList<Color> wash, System.Random rng)
         {
-            Terraces("Crystal bed", centre, radius, new[] { 1f }, 0.004f, new[] { Color.Lerp(FolioPalette.Night, FolioPalette.InkDim, 0.45f) }, rng, out _);
+            Terraces("Crystal bed", centre, radius, new[] { 1f }, 0.004f, new[] { Color.Lerp(FolioPalette.Night, FolioPalette.InkDim, 0.45f) }, rng, out _, SoftHatch);
             var hues = new[] { new Color(0.56f, 0.80f, 0.86f), new Color(0.74f, 0.70f, 0.93f), new Color(0.86f, 0.94f, 0.97f) };
             var count = 7;
             for (var i = 0; i < count; i++)
@@ -440,8 +448,9 @@ namespace Worldsmith.World
                 var lean = i == 0 ? 0f : Mathf.Lerp(6f, 16f, (float)rng.NextDouble());
                 spire.localRotation = Quaternion.LookRotation(new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a))) * Quaternion.Euler(lean, (float)rng.NextDouble() * 60f, 0f);
                 spire.localScale = new Vector3(w, h, w);
-                // Crystals hold a little light after dark.
+                // Crystals hold a little light after dark; their shaded facets are hatched lightly.
                 SetGlow(spire.GetComponent<Renderer>(), 0.45f);
+                SetHatch(spire.GetComponent<Renderer>(), SoftHatch);
                 Rise(spire);
             }
         }
@@ -473,6 +482,7 @@ namespace Worldsmith.World
                     var mesh = Own(PaperMeshes.Sheet(ring, 0f, 0f, size * (1f - k * 0.3f), 0f, 0.0045f));
                     var sheet = Piece("Dune", mesh, transform, _paper, sand[k], true);
                     sheet.localPosition = at + Vector3.up * (k * 0.0045f) - across * (k * size * 0.05f);
+                    SetHatch(sheet.GetComponent<Renderer>(), SoftHatch);
                     Rise(sheet);
                 }
             }
@@ -502,7 +512,8 @@ namespace Worldsmith.World
         /// Stacked paper sheets, each a smaller wobbly ring leaning a little one way, like a contour model.
         /// Returns the height of the top sheet above the base, and in <paramref name="crown"/> the top sheet's centre.
         /// </summary>
-        private float Terraces(string name, Vector3 centre, float radius, float[] fractions, float tierHeight, Color[] colours, System.Random rng, out Vector3 crown)
+        private float Terraces(string name, Vector3 centre, float radius, float[] fractions, float tierHeight, Color[] colours, System.Random rng, out Vector3 crown,
+                               float hatch = HillHatch)
         {
             float p1 = (float)rng.NextDouble() * 6.28f, p2 = (float)rng.NextDouble() * 6.28f, p3 = (float)rng.NextDouble() * 6.28f;
             var ring = new float[48];
@@ -520,6 +531,7 @@ namespace Worldsmith.World
                 var mesh = Own(PaperMeshes.Sheet(ring, drift.x, drift.z, radius * fractions[k], 0f, tierHeight));
                 var tier = Piece(name, mesh, transform, _paper, colours[Mathf.Min(k, colours.Length - 1)], true);
                 tier.localPosition = centre + Vector3.up * (k * tierHeight);
+                SetHatch(tier.GetComponent<Renderer>(), hatch);
                 Rise(tier);
                 crown = centre + drift;
             }
@@ -577,6 +589,7 @@ namespace Worldsmith.World
                 var mesh = Own(PaperMeshes.Frustum(bottom, top, 0f, tierHeight, Vector2.zero, topDrift));
                 var tier = Piece(name, mesh, transform, _paper, colours[k], true);
                 tier.localPosition = centre + new Vector3(footDrift.x, k * tierHeight, footDrift.y);
+                SetHatch(tier.GetComponent<Renderer>(), ConeHatch);
                 Rise(tier);
                 if (k == tiers - 1)
                 {
@@ -851,6 +864,16 @@ namespace Worldsmith.World
             if (_block == null) _block = new MaterialPropertyBlock();
             r.GetPropertyBlock(_block);
             _block.SetFloat(EmissionId, emission);
+            r.SetPropertyBlock(_block);
+        }
+
+        /// <summary>Ink hachures down a landmark piece's slopes (Paper.shader's _InkMarks.x), round its own vertical axis.</summary>
+        private static void SetHatch(Renderer r, float hatch)
+        {
+            if (r == null) return;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(_block);
+            _block.SetVector(InkMarksId, new Vector4(hatch, 0f, 1f, 0f)); // hachures only: no folds, drawn whole
             r.SetPropertyBlock(_block);
         }
 

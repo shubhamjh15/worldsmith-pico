@@ -21,6 +21,7 @@ The goal is a piece that feels hand-crafted and confident, like an award site tu
 - **Shading:** stylized toon lighting with a soft rim light, two-band shadows and a warm key light that follows the in-world sun. Hand-painted gradient ramps per biome.
 - **Palette:** five colors from the director, mapped to roles (ground, structure, accent, water, glow). A palette remap shader quantizes generated textures to these roles.
 - **Island form:** a paper pop-up rising from the open atlas, with a soft contact shadow on the real table, so it reads as an object in the room.
+- **Line work:** the island is drawn as well as cut, in the one iron-gall ink: a rim round every sheet and building, thin fold lines along wall corners, ridges and eaves, hachures down the landmark's shaded slopes, the same rim on every hand (never finer than the island's), and a coastline the pen traces round the island as it rises, which stays as a quiet rim. Lines are thin and darken with the night; none glows.
 - **Light and time:** full day cycle. Night brings windows that glow, fireflies and a starfield dome over the island only.
 - **Signature moment:** "ink to island". Your sentence writes itself in ink, bleeds into coastlines and folds up off the page into a village in about 9 seconds.
 
