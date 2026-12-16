@@ -686,6 +686,7 @@ namespace Worldsmith.Tests
             var pullFrom = GhostHand.StretchPullFrom * GhostHand.StretchLoopSeconds;
             _steady = true;
             _handsTallest = 0f;
+            var stretchIsland = 1f;
             yield return Shot(GhostHand.StretchLoopSeconds, stretchHold, mark: "stretch", plan: StretchPlan(stretchFraming),
                               afterFrame: i =>
                               {
@@ -698,6 +699,7 @@ namespace Worldsmith.Tests
                                   }
                                   NoteHandOverPaper();
                                   NoteHandsHeight();
+                                  stretchIsland = Mathf.Min(stretchIsland, IslandInFrame());
                               });
             _steady = false;
             HideGhost();
@@ -705,6 +707,10 @@ namespace Worldsmith.Tests
             Debug.Log($"[DemoCapture] Stretch: filmed {stretchFraming.Elevation:F0} degrees down; the hands stood at most {_handsTallest:P0} of the frame high.");
             if (_handsTallest < StretchLeastHands)
                 _subjectFailures.Add($"stretch: the ghost hands stood at most {_handsTallest:P0} of the frame high, under {StretchLeastHands:P0}");
+            // Round 9's stretch ran the island off the frame's edge: what the hands act on stays whole in the shot.
+            Debug.Log($"[DemoCapture] Stretch: the island's outline was at least {stretchIsland:P0} inside the frame.");
+            if (stretchIsland < StretchIslandWhole)
+                _subjectFailures.Add($"stretch: only {stretchIsland:P0} of the island's outline was inside the frame, under {StretchIslandWhole:P0}");
             if (stretchFraming.Elevation > StretchMostElevation + 0.5f)
                 _subjectFailures.Add($"stretch: filmed {stretchFraming.Elevation:F0} degrees down, steeper than {StretchMostElevation:F0}");
             Debug.Log($"[DemoCapture] Stretch: {ticks} clock ticks; the hands' least share over the paper while shown {(_handOverPaper <= 1f ? _handOverPaper.ToString("P0") : "n/a")}.");
@@ -2600,6 +2606,13 @@ namespace Worldsmith.Tests
                 foreach (var range in new[] { 0.64f, 0.74f, 0.86f })
                     foreach (var yaw in new[] { 0f, -12f, 12f })
                         list.Add((-0.14f, -0.02f, elevation, range, yaw));
+            // Aimed nearer the spine and from further out, so the island on the right page fits whole beside the hands
+            // (round 9's stretch, aimed over the left page, ran the island off the right edge for the whole shot).
+            foreach (var across in new[] { -0.05f, 0.03f })
+                foreach (var elevation in new[] { 55f, 51f, 47f })
+                    foreach (var range in new[] { 0.74f, 0.86f, 0.98f })
+                        foreach (var yaw in new[] { 0f, -12f, 12f })
+                            list.Add((across, -0.02f, elevation, range, yaw));
             return list.ToArray();
         }
 
@@ -2607,6 +2620,8 @@ namespace Worldsmith.Tests
         private const float StretchMostElevation = 55f;
         /// <summary>The least height of the two hands' outline on screen, a share of the frame: a gesture that reads.</summary>
         private const float StretchLeastHands = 0.09f;
+        /// <summary>The least share of the island's top-sheet outline inside the frame for the stretch to hold the island whole.</summary>
+        private const float StretchIslandWhole = 0.92f;
         // Costs: per degree of elevation over 45, per share of the frame the hands fall short of 14%, and per share of the
         // island's outline outside the frame (it is what the stretch acts on: it stays in the shot).
         private const float StretchElevationCost = 0.02f, StretchSmallHandsCost = 1f, StretchIslandOutCost = 0.5f;
@@ -2669,6 +2684,9 @@ namespace Worldsmith.Tests
             var intoThings = 0;
             var subjectsDown = 0;
             var wordCount = 0;
+            var bestWhole = false;
+            var bestIslandIn = 0f;
+            var notWhole = 0;
             var planned = new List<TMP_Text>();
             // Round 10 put the hands on the seed sentence (cost 0.0161, "no words covered"): the sun and rainbow shots' plans
             // had kept the page text down, and it was still down here, so the hands were placed as if the page had no words,
@@ -2681,6 +2699,14 @@ namespace Worldsmith.Tests
             {
                 index++;
                 if (candidate.Elevation > StretchMostElevation + 0.01f) { steep++; continue; }
+                // Whether the framing holds the whole island (what the stretch acts on): a framing that doesn't can't beat a
+                // best that does and has everything else, so it isn't tried further.
+                StretchHold(candidate)(0f);
+                Follow();
+                var islandIn = IslandInFrame();
+                var whole = islandIn >= StretchIslandWhole;
+                if (!whole) notWhole++;
+                if (!whole && bestWhole && bestSubjects && bestBig) continue;
                 // The labels this framing's plan would keep down, as PlanLabels will decide them for the shot.
                 planned.Clear();
                 KeepDownFor(StretchPlan(candidate), planned);
@@ -2754,10 +2780,14 @@ namespace Worldsmith.Tests
                             cost += StretchNearIsland * Vector3.Distance(pinch, islandTop);
                             cost += framingCost + StretchSmallHandsCost * Mathf.Max(0f, 0.14f - tall);
                             // A framing that keeps the subjects up beats any that doesn't; then hands big enough to read beat
-                            // hands that aren't; then the cheaper spot.
-                            if ((subjects && !bestSubjects) || (subjects == bestSubjects && ((big && !bestBig) || (big == bestBig && cost < bestCost))))
+                            // hands that aren't (both fail the film otherwise); then a framing that holds the whole island beats
+                            // one that crops it; then the cheaper spot.
+                            if ((subjects && !bestSubjects)
+                                || (subjects == bestSubjects && ((big && !bestBig)
+                                    || (big == bestBig && ((whole && !bestWhole) || (whole == bestWhole && cost < bestCost))))))
                             {
                                 bestCost = cost; bestWords = covered; bestSubjects = subjects; best = at; bestBig = big; bestTall = tall;
+                                bestWhole = whole; bestIslandIn = islandIn;
                                 framing = candidate; bestIndex = index; wordCount = words.Count;
                             }
                         }
@@ -2770,6 +2800,7 @@ namespace Worldsmith.Tests
                       $"framing {bestIndex} (aim {aim.ToString("F2")}, yaw {framing.Yaw:F0}, {framing.Distance:F2} m out, {framing.Height:F2} m up, " +
                       $"{framing.Elevation:F0} degrees down; {steep} steeper than {StretchMostElevation:F0} passed over), hands {bestTall:P0} of the frame high " +
                       $"({(bestBig ? "big enough" : $"under {StretchLeastHands:P0}")}), " +
+                      $"the island {bestIslandIn:P0} in the frame{(bestWhole ? "" : $", under {StretchIslandWhole:P0}")} ({notWhole} framings cropped it), " +
                       $"clear of {wordCount} texts ({tried} spots over the paper and clear of the edge tried, {offPaper} off the paper or over the island, " +
                       $"{intoThings} into the island, a building or the paper, {subjectsDown} framings that would keep the seed sentence or the name down, cost {bestCost:F4}, " +
                       $"{(bestWords > 0f ? $"covering {bestWords:F4} of the frame's words" : "no words covered")}).");
@@ -2801,6 +2832,34 @@ namespace Worldsmith.Tests
         {
             foreach (var f in StretchFramings()) return f;
             return default;
+        }
+
+        private readonly List<Vector3> _islandOutline = new List<Vector3>();
+
+        /// <summary>
+        /// The share of the island's top-sheet outline (its coast, every fourth segment, at the top sheet's height) inside the
+        /// frame as the camera stands now; 1 with no island to judge.
+        /// </summary>
+        private float IslandInFrame()
+        {
+            var island = _app.director != null ? _app.director.island : null;
+            var top = island != null && island.Shape != null ? island.Shape.Top : null;
+            if (top == null || top.Length == 0 || !island.gameObject.activeInHierarchy) return 1f;
+            _islandOutline.Clear();
+            var t = island.transform;
+            for (var i = 0; i < top.Length; i += 4)
+            {
+                var a = Worldsmith.Core.Design.IslandShape.AngleOf(i);
+                var r = top[i] * island.islandSize;
+                _islandOutline.Add(t.TransformPoint(new Vector3(Mathf.Cos(a) * r, island.TopY, Mathf.Sin(a) * r)));
+            }
+            var inside = 0;
+            foreach (var w in _islandOutline)
+            {
+                var p = _cam.WorldToViewportPoint(w);
+                if (p.z > _cam.nearClipPlane && p.x >= 0.01f && p.x <= 0.99f && p.y >= 0.01f && p.y <= 0.99f) inside++;
+            }
+            return inside / (float)_islandOutline.Count;
         }
 
         /// <summary>The stretch shot's camera: held still in its framing.</summary>
