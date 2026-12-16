@@ -57,6 +57,12 @@ namespace Worldsmith.World
         private const float SlipLift = 0.012f;
         // ... and its near edge this far to the side of the villager's middle, so it never covers the head.
         private const float SlipAside = 0.008f;
+        // Hung low beside the shoulders, its near edge clears the body by this much more.
+        private const float SlipLowAside = 0.006f;
+        // Over the rainbow's arc it may climb this much above its usual place, no more (a long thread looks lost).
+        private const float SlipOverClimb = 0.08f;
+        // How often a slip that shows checks again where it should hang, seconds.
+        private const float SpotEvery = 0.25f;
         // A slip closes over this many seconds: its words fade out over the first part (a above WordsGoneAt), then
         // the empty paper rolls up, pinching in from the sides over the last SlipPinchFrom of the roll.
         private const float SlipCloseSeconds = 0.6f;
@@ -95,7 +101,13 @@ namespace Worldsmith.World
         private Vector3 _slipSize;
         private float _slipBottom;     // the slip's lower edge, in the caption's space
         private float _slipCentreX;    // the middle of the slip across, in the caption's space
-        private float _speechSide = 1f; // +1: the slip hangs to the player's right of the villager, -1: to the left
+        // Where the slip hangs (SlipSide.Place): the side (+1: to the player's right of the villager, -1: to the left),
+        // and above the head, low beside the shoulders, or climbed over the rainbow's arc. Checked again every
+        // SpotEvery seconds while it shows, so a rainbow that rises (or a speaker who walks) never ends up behind it.
+        private SlipSide.Spot _spot = new SlipSide.Spot(1f, SlipSide.Hang.Above);
+        private float _spotCheckAt;
+        private float _slipRise = SlipLift;   // the slip's lower edge above the top of the head, metres (below it when low)
+        private float _slipNearEdge = SlipAside; // the slip's near edge from the villager's middle, metres
         private bool _captionShown = true;
         private float _bob;
         private float _stand; // flat in the ink until the creation stands them up (SetStandUp)
@@ -302,24 +314,127 @@ namespace Worldsmith.World
         public static float SpeechSideFor(Vector3 from, Vector3 islandCentre, Transform viewer) => -SideToward(from, islandCentre, viewer);
 
         /// <summary>
-        /// The side this villager's slip hangs on now: away from the island's middle, unless the paper rainbow is
-        /// showing, when it takes whichever side covers less of the arc (SlipSide.Choose). Measured as angles across
-        /// the viewer's view, so a near slip and a far rainbow compare as the viewer sees them.
+        /// Where this villager's slip hangs now: away from the island's middle, above the head, unless that covers the
+        /// rainbow's arc while it shows, the island's landmark (while the rainbow shows, or when the line names it) or a
+        /// building the line names, when it takes the spot of the six that covers least (SlipSide.Place). Measured as
+        /// angles across and up the viewer's view, so a near slip and a far rainbow compare as the viewer sees them.
+        /// Also works out how high and how far aside that spot puts the slip, in metres, for PlaceSpeech.
         /// </summary>
-        private float SlipSideFor(Camera cam)
+        private SlipSide.Spot SpotFor(Camera cam, SlipSide.Spot? current)
         {
-            var usual = SpeechSideFor(transform.position, _island.transform.position, cam != null ? cam.transform : null);
-            var rainbow = RainbowView.Latest;
-            if (cam == null || rainbow == null || !rainbow.Showing) return usual;
+            var usual = SpeechSideFor(transform.position, _island != null ? _island.transform.position : transform.position, cam != null ? cam.transform : null);
+            var above = new SlipSide.Spot(usual, SlipSide.Hang.Above);
+            _slipRise = SlipLift + _slipClear;
+            _slipNearEdge = SlipAside;
+            if (cam == null) return above;
             var eye = cam.transform.position;
             var forward = cam.transform.forward;
             var right = cam.transform.right;
-            var me = HeadTop;
-            var near = Mathf.Max(0.05f, Vector3.Dot(me - eye, forward));
-            var far = Mathf.Max(0.05f, Vector3.Dot(rainbow.Foot - eye, forward));
-            var side = SlipSide.Choose(Across(me, eye, forward, right), Across(_island.transform.position, eye, forward, right),
-                                       _slipSize.x / near, SlipAside / near, Across(rainbow.Foot, eye, forward, right), rainbow.OuterRadius / far);
-            return side;
+            var viewUp = cam.transform.up;
+            var head = HeadTop;
+            var near = Mathf.Max(0.05f, Vector3.Dot(head - eye, forward));
+            // A metre up the villager's up is this much of a metre up the view (the camera looks down on the table).
+            var upScale = Mathf.Max(0.3f, Vector3.Dot(transform.up, viewUp));
+            var lowAside = FootRadius + SlipLowAside;
+            var slip = new SlipSide.Slip(_slipSize.x / near, _slipSize.y * upScale / near, (SlipLift + _slipClear) * upScale / near,
+                                         SlipAside / near, lowAside / near, SlipOverClimb * upScale / near);
+
+            SlipSide.Arc? arc = null;
+            var rainbow = RainbowView.Latest;
+            var showing = rainbow != null && rainbow.Showing;
+            if (showing)
+            {
+                var far = Vector3.Dot(rainbow.Foot - eye, forward);
+                if (far > 0.05f)
+                {
+                    var outer = rainbow.OuterRadius / far;
+                    arc = new SlipSide.Arc(Across(rainbow.Foot, eye, forward, right), Rise(rainbow.Foot, eye, forward, viewUp),
+                                           outer, outer * (1f - RainbowFeet.BandsShare));
+                }
+            }
+            KeepClear.Clear();
+            var words = _caption != null ? _caption.text : null;
+            if (_island != null && (showing || NamesLandmark(words)) && _island.LandmarkBox(out var landmark))
+                AddKeepClear(landmark, _island.transform, eye, forward, right, viewUp);
+            if (_island != null && _structures != null && !string.IsNullOrEmpty(words))
+                for (var i = 0; i < _structures.Count; i++)
+                {
+                    var plan = _structures[i];
+                    if (plan == null || string.IsNullOrEmpty(plan.name) || words.IndexOf(plan.name, System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    var t = _island.FindStructure(plan.id);
+                    if (t == null) continue;
+                    t.GetComponentsInChildren(false, RoofRenderers);
+                    var has = false;
+                    var b = default(Bounds);
+                    for (var k = 0; k < RoofRenderers.Count; k++)
+                    {
+                        var r = RoofRenderers[k];
+                        if (r == null || !r.enabled || r is ParticleSystemRenderer) continue;
+                        if (has) b.Encapsulate(r.bounds); else { b = r.bounds; has = true; }
+                    }
+                    RoofRenderers.Clear();
+                    if (has) AddKeepClear(b, null, eye, forward, right, viewUp);
+                }
+
+            var headX = Across(head, eye, forward, right);
+            var headY = Rise(head, eye, forward, viewUp);
+            var spot = SlipSide.Place(usual, headX, headY, slip, arc, KeepClear, current);
+            var rect = SlipSide.Rect(spot, headX, headY, slip, arc);
+            var rise = (rect.Y0 - headY) * near / upScale;
+            if (!float.IsNaN(rise) && !float.IsInfinity(rise))
+            {
+                _slipRise = Mathf.Clamp(rise, -_slipSize.y - 0.01f, SlipLift + SlipClimb + SlipOverClimb);
+                _slipNearEdge = spot.Low ? lowAside : SlipAside;
+            }
+            else spot = current ?? above;
+            return spot;
+        }
+
+        private static readonly System.Collections.Generic.List<SlipSide.Box> KeepClear = new System.Collections.Generic.List<SlipSide.Box>();
+        private static readonly Vector3[] Corners = new Vector3[8];
+
+        /// <summary>
+        /// Adds a box (in <paramref name="space"/>'s space, or world space when null) to KeepClear as the rectangle it
+        /// takes in the view; left out when any corner is behind the viewer.
+        /// </summary>
+        private static void AddKeepClear(Bounds b, Transform space, Vector3 eye, Vector3 forward, Vector3 right, Vector3 viewUp)
+        {
+            var min = b.min;
+            var max = b.max;
+            for (var i = 0; i < 8; i++)
+            {
+                var p = new Vector3((i & 1) == 0 ? min.x : max.x, (i & 2) == 0 ? min.y : max.y, (i & 4) == 0 ? min.z : max.z);
+                Corners[i] = space != null ? space.TransformPoint(p) : p;
+            }
+            float x0 = float.MaxValue, x1 = float.MinValue, y0 = float.MaxValue, y1 = float.MinValue;
+            for (var i = 0; i < 8; i++)
+            {
+                if (Vector3.Dot(Corners[i] - eye, forward) < 0.02f) return;
+                var x = Across(Corners[i], eye, forward, right);
+                var y = Rise(Corners[i], eye, forward, viewUp);
+                x0 = Mathf.Min(x0, x); x1 = Mathf.Max(x1, x);
+                y0 = Mathf.Min(y0, y); y1 = Mathf.Max(y1, y);
+            }
+            var box = new SlipSide.Box(x0, y0, x1, y1);
+            if (box.Valid && box.Area > 0f) KeepClear.Add(box);
+        }
+
+        private static readonly string[] LandmarkWords = { "volcano", "peak", "mountain", "crystal", "summit", "crater" };
+
+        /// <summary>True when the words name the island's landmark.</summary>
+        private static bool NamesLandmark(string words)
+        {
+            if (string.IsNullOrEmpty(words)) return false;
+            for (var i = 0; i < LandmarkWords.Length; i++)
+                if (words.IndexOf(LandmarkWords[i], System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+
+        /// <summary>How far up the view a point lies, in radians above the view's middle.</summary>
+        private static float Rise(Vector3 p, Vector3 eye, Vector3 forward, Vector3 up)
+        {
+            var d = p - eye;
+            return Mathf.Atan2(Vector3.Dot(d, up), Mathf.Max(1e-4f, Vector3.Dot(d, forward)));
         }
 
         /// <summary>How far across the view a point lies, in radians right of the view's middle.</summary>
@@ -407,10 +522,11 @@ namespace Worldsmith.World
             _slipBottom = b.center.y - _slipSize.y * 0.5f;
             _slipCentreX = b.center.x;
             _slipClear = RoofsAround();
-            // The slip hangs away from the middle of the island (or, while the rainbow shows, on whichever side covers
-            // less of it), and keeps that side while it shows.
+            // The slip hangs away from the middle of the island, above the head, unless that covers the rainbow or a
+            // landmark the line names (SpotFor); it checks again while it shows.
             var cam = Camera.main;
-            _speechSide = SlipSideFor(cam);
+            _spot = SpotFor(cam, null);
+            _spotCheckAt = Time.time + SpotEvery;
             _slipRollSet = -1f;
             _alphaSet = -1f;
             _speechUntil = Time.time + SpeechSeconds;
@@ -482,7 +598,7 @@ namespace Worldsmith.World
         }
 
         /// <summary>
-        /// Hangs the slip above the head and to the side, facing the player, and runs the thread from the top
+        /// Hangs the slip at its spot (above the head and to the side, low beside the shoulders, or over the rainbow), facing the player, and runs the thread from the top
         /// of the head to the slip's near lower corner. World space, so it follows the villager's walk but not
         /// its turning.
         /// </summary>
@@ -495,14 +611,17 @@ namespace Worldsmith.World
             right.Normalize();
             var head = HeadTop;
             var half = _slipSize.x * 0.5f;
-            var anchor = head + up * (SlipLift + _slipClear) + right * (_speechSide * (half + SlipAside));
+            var side = _spot.Side;
+            var anchor = head + up * _slipRise + right * (side * (half + _slipNearEdge));
             var away = anchor - cam.transform.position;
             var rot = away.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(away, up) : _caption.transform.rotation;
             _caption.transform.SetPositionAndRotation(anchor - rot * new Vector3(_slipCentreX, _slipBottom, 0f), rot);
 
             if (_thread == null) return;
             var from = head + up * 0.001f;
-            var to = anchor - right * (_speechSide * Mathf.Max(0f, half - 0.006f));
+            // To the near lower corner; hung low beside the shoulders, to the near upper corner.
+            var to = anchor - right * (side * Mathf.Max(0f, half - 0.006f));
+            if (_spot.Low) to += up * Mathf.Max(0f, _slipSize.y - 0.004f);
             var d = to - from;
             var length = d.magnitude;
             if (length < 1e-5f) return;
@@ -670,6 +789,11 @@ namespace Worldsmith.World
                         var pinch = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(roll / SlipPinchFrom));
                         _slip.localScale = new Vector3(_slipSize.x * Mathf.Max(0.001f, pinch), _slipSize.y * Mathf.Max(0.001f, roll), _slipSize.z);
                         _slipRollSet = roll;
+                    }
+                    if (cam != null && Time.time >= _spotCheckAt && roll >= 1f)
+                    {
+                        _spotCheckAt = Time.time + SpotEvery;
+                        _spot = SpotFor(cam, _spot);
                     }
                     if (cam != null) PlaceSpeech(cam);
                 }

@@ -177,6 +177,23 @@ namespace Worldsmith.World
             return true;
         }
 
+        /// <summary>
+        /// The island's tall landmark (a volcano, a peak or a stand of crystals) as a box in this transform's space,
+        /// metres, so a speech slip can keep clear of it; false when the island has none.
+        /// </summary>
+        public bool LandmarkBox(out Bounds box)
+        {
+            box = default;
+            if (Shape == null || !(Shape.Landmark == Landmark.Volcano || Shape.Landmark == Landmark.Peak || Shape.Landmark == Landmark.Crystals)) return false;
+            var r = Shape.LandmarkRadius * islandSize;
+            if (!(r > 1e-5f) || float.IsInfinity(r)) return false;
+            var x = Shape.LandmarkX * islandSize;
+            var z = Shape.LandmarkZ * islandSize;
+            var h = Mathf.Max(BiomeDressing.LandmarkHeightAt(Shape, islandSize, x, z), r * 0.8f);
+            box = new Bounds(new Vector3(x, TopY + h * 0.5f, z), new Vector3(r * 2f, h, r * 2f));
+            return true;
+        }
+
         public Transform FindStructure(string id) => id != null && _structures.TryGetValue(id, out var t) ? t : null;
 
         /// <summary>

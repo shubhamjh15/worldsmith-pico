@@ -369,21 +369,21 @@ namespace Worldsmith.Core
             {
                 switch (temper)
                 {
-                    case Temper.Bold: line = second ? "Everyone! A rainbow, over the bay!" : "A rainbow over the bay! I saw it first!"; break;
-                    case Temper.Gentle: line = second ? "A rainbow, out over the bay. So pretty." : "Look, over the bay. A rainbow."; break;
-                    case Temper.Wry: line = second ? "A rainbow over the bay. Showing off." : "Now a rainbow. Over the bay, of course."; break;
+                    case Temper.Bold: line = second ? "Everyone, look! Rainbow over the bay!" : "Rainbow! Right over the bay!"; break;
+                    case Temper.Gentle: line = second ? "A rainbow! Out over the bay." : "Rainbow over the bay. So pretty."; break;
+                    case Temper.Wry: line = second ? "Now a rainbow, over the bay. Fancy." : "A rainbow over the bay. Naturally."; break;
                     case Temper.Dreamy: line = second ? "The rainbow came down in the bay!" : "A rainbow over the bay. Make a wish!"; break;
-                    default: line = second ? "Look, a rainbow over the bay." : "A rainbow, out over the bay. Well, well."; break;
+                    default: line = second ? "Look, a rainbow. Out over the bay." : "Rainbow over the bay."; break;
                 }
                 return line;
             }
             switch (temper)
             {
-                case Temper.Bold: line = second ? $"Everyone! A rainbow, behind {p}!" : $"A rainbow behind {p}! I saw it first!"; break;
-                case Temper.Gentle: line = second ? $"Look, just behind {p}. A rainbow." : $"A rainbow, behind {p}. So pretty."; break;
-                case Temper.Wry: line = second ? $"A rainbow behind {p}. Showing off." : $"Now a rainbow. Behind {p}, of course."; break;
-                case Temper.Dreamy: line = second ? $"The rainbow came down behind {p}!" : $"A rainbow behind {p}. Make a wish!"; break;
-                default: line = second ? $"Look, a rainbow behind {p}." : $"A rainbow, behind {p}. Well, well."; break;
+                case Temper.Bold: line = second ? $"Everyone, look! Rainbow over {p}!" : $"Rainbow! Right over {p}!"; break;
+                case Temper.Gentle: line = second ? $"A rainbow! Over {p}." : $"Rainbow over {p}. So pretty."; break;
+                case Temper.Wry: line = second ? $"Now a rainbow, over {p}. Fancy." : $"A rainbow behind {p}. Naturally."; break;
+                case Temper.Dreamy: line = second ? $"The rainbow touched down by {p}!" : $"A rainbow over {p}. Make a wish!"; break;
+                default: line = second ? $"Look, a rainbow. Behind {p}." : $"Rainbow over {p}."; break;
             }
             return line.Length <= MaxSay ? line : RainbowCall(temper, null, pick);
         }
