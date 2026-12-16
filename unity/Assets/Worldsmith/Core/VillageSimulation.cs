@@ -94,6 +94,13 @@ namespace Worldsmith.Core
         public string AnswerHeard;
         /// <summary>The turn on which the answer is due (the one after the visit).</summary>
         public int AnswerTurn = -1;
+        /// <summary>
+        /// A villager who asked this one "What do you think it means?" (OfflineVillageBrain.AskWhatItMeans), waiting for
+        /// the answer, or null; kept here so the question is answered even when this one was busy, or it grew dark.
+        /// </summary>
+        public string MeaningAskedBy;
+        /// <summary>The turn the question was asked on.</summary>
+        public int MeaningAskedTurn = -1;
 
         /// <summary>The offline brain's recently used lines (template keys), newest last.</summary>
         public readonly List<string> RecentLines = new List<string>();
@@ -495,6 +502,7 @@ namespace Worldsmith.Core
                 v.Mood = string.IsNullOrEmpty(intent.mood) ? "calm" : intent.mood;
                 v.Thought = intent.thought ?? "";
                 v.Say = string.IsNullOrWhiteSpace(intent.say) ? null : intent.say;
+                NoteMeaningQuestion(v, intent);
 
                 v.Path.Clear();
                 if (TryResolveTarget(intent.target, out var goal))
@@ -537,6 +545,25 @@ namespace Worldsmith.Core
             }
             Turn++;
             if (_faith != null) _faith.Turn = Turn; // a wonder seen last turn no longer waits for its deed
+        }
+
+        /// <summary>
+        /// A villager who asks another "What do you think it means?" leaves the question with them (MeaningAskedBy), so
+        /// it is answered on a later turn whatever the hour; turning to the asker to talk on a later turn answers it.
+        /// </summary>
+        private void NoteMeaningQuestion(VillagerState v, VillagerIntent intent)
+        {
+            if (v.MeaningAskedBy != null && Turn > v.MeaningAskedTurn && v.Action == VillageVocabulary.Talk && intent.target == v.MeaningAskedBy)
+                v.MeaningAskedBy = null;
+            if (v.Say == null) return;
+            foreach (var other in Villagers)
+            {
+                if (other == v || other.Plan == null || string.IsNullOrEmpty(other.Plan.name)) continue;
+                if (v.Say != OfflineVillageBrain.AskWhatItMeans(other.Plan.name)) continue;
+                other.MeaningAskedBy = v.Plan.id;
+                other.MeaningAskedTurn = Turn;
+                return;
+            }
         }
 
         private static bool IsWork(string action) =>

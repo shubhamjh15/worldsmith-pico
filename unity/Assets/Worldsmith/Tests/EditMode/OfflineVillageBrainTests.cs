@@ -124,6 +124,72 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void AQuestionAskedAtDuskIsAnsweredInTheDark()
+        {
+            // Round 12's film: Ada asked Bo what the giant's rain meant at dusk, and Bo went to bed: the question hung.
+            var sim = new VillageSimulation(World());
+            sim.RecordPlayerAction("The giant's lowered hand brought rain to the Farm.");
+            sim.Advance(13.5f); // 21:30, the village asleep
+            var ask = new TickResponse();
+            ask.intents.Add(new VillagerIntent { villagerId = "a", action = VillageVocabulary.Talk, target = "b", mood = "curious", say = OfflineVillageBrain.AskWhatItMeans("Bo") });
+            ask.intents.Add(new VillagerIntent { villagerId = "b", action = "rest", mood = "calm" });
+            sim.ApplyTick(ask);
+            var bo = sim.Find("b");
+            Assert.AreEqual("a", bo.MeaningAskedBy, "the question is left with Bo");
+            var r = new OfflineVillageBrain().Decide(sim);
+            var answer = r.intents.Find(i => i.villagerId == "b");
+            Assert.AreEqual(VillageVocabulary.Talk, answer.action, "answered, though it is dark");
+            Assert.AreEqual("a", answer.target);
+            StringAssert.Contains("giant", answer.say);
+            sim.ApplyTick(r);
+            Assert.IsNull(bo.MeaningAskedBy, "answered, so no longer waiting");
+        }
+
+        [Test]
+        public void AQuestionLeftWithABusyVillagerIsAnsweredLater()
+        {
+            var sim = new VillageSimulation(World());
+            sim.RecordPlayerAction("The giant's lowered hand brought rain to the Farm.");
+            var ask = new TickResponse();
+            ask.intents.Add(new VillagerIntent { villagerId = "a", action = VillageVocabulary.Talk, target = "b", mood = "curious", say = OfflineVillageBrain.AskWhatItMeans("Bo") });
+            ask.intents.Add(new VillagerIntent { villagerId = "b", action = "build", target = "farm", mood = "calm" });
+            sim.ApplyTick(ask);
+            // Next turn Bo is busy (a turn of something else); Ada says something else too.
+            var busy = new TickResponse();
+            busy.intents.Add(new VillagerIntent { villagerId = "a", action = "rest", mood = "calm", say = "Long day." });
+            busy.intents.Add(new VillagerIntent { villagerId = "b", action = "build", target = "farm", mood = "calm" });
+            sim.ApplyTick(busy);
+            Assert.AreEqual("a", sim.Find("b").MeaningAskedBy, "still waiting");
+            var r = new OfflineVillageBrain().Decide(sim);
+            var answer = r.intents.Find(i => i.villagerId == "b");
+            Assert.AreEqual("a", answer.target, "the question left with Bo is answered, though Ada said something since");
+            StringAssert.Contains("giant", answer.say);
+        }
+
+        [Test]
+        public void ALineNamesEachVillagerOnce()
+        {
+            Assert.AreEqual("What does Ilsa say about me? Typical.", OfflineVillageBrain.NameOnce("Ilsa? What does Ilsa say about me? Typical Ilsa.", "Ilsa"));
+            Assert.AreEqual("What is Ilsa hiding? I'll ask them.", OfflineVillageBrain.NameOnce("Ilsa? What is Ilsa hiding? I'll ask Ilsa.", "Ilsa"));
+            Assert.AreEqual("Ask Ilsa? Here I come!", OfflineVillageBrain.NameOnce("Ask Ilsa? Here I come, Ilsa!", "Ilsa"));
+            Assert.AreEqual("Supper with Ilsa? If they want to.", OfflineVillageBrain.NameOnce("Supper with Ilsa? If Ilsa wants to.", "Ilsa"));
+            Assert.AreEqual("Move Ilsa's tools? They'll be so confused.", OfflineVillageBrain.NameOnce("Move Ilsa's tools? Ilsa will be so confused.", "Ilsa"));
+            Assert.AreEqual("Maybe Ilsa is just shy.", OfflineVillageBrain.NameOnce("Ilsa? Maybe Ilsa is just shy.", "Ilsa"));
+            // Once is left alone, and so is a name inside another word.
+            Assert.AreEqual("Ilsa? I'll ask.", OfflineVillageBrain.NameOnce("Ilsa? I'll ask.", "Ilsa"));
+            Assert.AreEqual("Ilsabel and Ilsa.", OfflineVillageBrain.NameOnce("Ilsabel and Ilsa.", "Ilsa"));
+            Assert.AreEqual("Bo, Ada! Ada? Bo.", OfflineVillageBrain.NameOnce("Bo, Ada! Ada? Bo.", new string[0]));
+            Assert.IsNull(OfflineVillageBrain.NameOnce(null, "Ilsa"));
+            // Never a gendered word.
+            foreach (var line in new[] { "Ilsa? What is Ilsa hiding? Typical Ilsa.", "Count Ilsa's mistakes? Ilsa has time.", "Ilsa? Ilsa and me!" })
+            {
+                var once = OfflineVillageBrain.NameOnce(line, "Ilsa");
+                foreach (var g in new[] { " he ", " she ", " him ", " her ", " his ", "He ", "She " }) StringAssert.DoesNotContain(g, " " + once + " ");
+                Assert.AreEqual(1, System.Text.RegularExpressions.Regex.Matches(once, "Ilsa").Count, once);
+            }
+        }
+
+        [Test]
         public void AskedWhatItMeansAVillagerNamesTheGiantsDeed()
         {
             var sim = new VillageSimulation(World());

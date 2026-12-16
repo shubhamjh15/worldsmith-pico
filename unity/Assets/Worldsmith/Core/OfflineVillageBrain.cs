@@ -161,11 +161,10 @@ namespace Worldsmith.Core
             }
             var phase = w.B.PhaseAt(sim.Hour);
             if (sim.DroughtBrokenTurn == sim.Turn && phase != DayPhase.Asleep) return DroughtOver(w, null);
-            if (phase != DayPhase.Asleep)
-            {
-                var answer = AnswerMeaning(w);
-                if (answer != null) return answer;
-            }
+            // A friend's "What do you think it means?" is answered on the next turn even at dusk or in the dark (the
+            // question never hangs over the film's night), and while awake for a while after that.
+            var answer = AnswerMeaning(w, phase);
+            if (answer != null) return answer;
             if (ev != null)
             {
                 var happening = DuringEvent(w, ev);
@@ -527,22 +526,104 @@ namespace Worldsmith.Core
             }
         }
 
+        /// <summary>How many turns a question left with a villager (MeaningAskedBy) waits for them while they are awake.</summary>
+        public const int MeaningWaitTurns = 8;
+
         /// <summary>
-        /// Another villager who asked this one "What do you think it means?" last turn, if any: this one turns to them
-        /// and answers with the giant's deed (Meaning), so the question never hangs unanswered.
+        /// Another villager who asked this one "What do you think it means?", if any: this one turns to them and answers
+        /// with the giant's deed (Meaning), so the question never hangs unanswered. A question asked last turn is
+        /// answered whatever the hour (asked at dusk, answered before bed); one left waiting while this villager was busy
+        /// is answered within MeaningWaitTurns, while awake.
         /// </summary>
-        private static VillagerIntent AnswerMeaning(Who w)
+        private static VillagerIntent AnswerMeaning(Who w, DayPhase phase)
         {
-            var question = AskWhatItMeans(w.State.Plan.name);
-            foreach (var other in w.Sim.Villagers)
+            var s = w.State;
+            VillagerState asker = null;
+            if (s.MeaningAskedBy != null)
             {
-                if (other == w.State || other.Say != question) continue;
-                var say = Meaning(w.Sim, w.Temper, w.Rng.Next(2));
-                if (say == null) return null;
-                return Intent(w, V.Talk, other.Plan.id, w.Pick(V.Calm, V.Curious), Choose(w, TalkLines(w, other.Plan)), say);
+                var since = w.Sim.Turn - s.MeaningAskedTurn;
+                if (since >= 1 && (since == 1 || (phase != DayPhase.Asleep && since <= MeaningWaitTurns)))
+                    asker = w.Sim.Find(s.MeaningAskedBy);
             }
-            return null;
+            if (asker == null || asker == s)
+            {
+                asker = null;
+                var question = AskWhatItMeans(s.Plan.name);
+                foreach (var other in w.Sim.Villagers)
+                    if (other != s && other.Say == question) { asker = other; break; }
+            }
+            if (asker == null) return null;
+            var say = Meaning(w.Sim, w.Temper, w.Rng.Next(2));
+            if (say == null) return null;
+            return Intent(w, V.Talk, asker.Plan.id, w.Pick(V.Calm, V.Curious), Choose(w, TalkLines(w, asker.Plan)), say);
         }
+
+        /// <summary>
+        /// A spoken line with each villager's name in it at most once: a reply like "Ilsa? What does Ilsa say about me?
+        /// Typical Ilsa." reads "What does Ilsa say about me? Typical." Later mentions become "them" or "they" (with the
+        /// verb that follows put right), a name called out at the end of a sentence goes, and an opening "Ilsa?" goes
+        /// when the name follows. Never a gendered word; the line is otherwise left as it was.
+        /// </summary>
+        public static string NameOnce(string line, IEnumerable<string> names)
+        {
+            if (string.IsNullOrEmpty(line) || names == null) return line;
+            foreach (var name in names) line = NameOnce(line, name);
+            return line;
+        }
+
+        /// <inheritdoc cref="NameOnce(string, IEnumerable{string})"/>
+        public static string NameOnce(string line, string name)
+        {
+            if (string.IsNullOrEmpty(line) || string.IsNullOrWhiteSpace(name)) return line;
+            var word = new System.Text.RegularExpressions.Regex($@"(?<![\p{{L}}\p{{N}}]){System.Text.RegularExpressions.Regex.Escape(name.Trim())}(?![\p{{L}}\p{{N}}])");
+            if (word.Matches(line).Count <= 1) return line;
+            // "Ilsa? What does Ilsa ...": the opening call goes.
+            var open = word.Match(line);
+            if (open.Index == 0 && line.Length > open.Length + 2 && line[open.Length] == '?' && line[open.Length + 1] == ' ')
+            {
+                var rest = line.Substring(open.Length + 2).TrimStart();
+                line = rest.Length > 0 ? char.ToUpperInvariant(rest[0]) + rest.Substring(1) : rest;
+            }
+            for (var guard = 0; guard < 8; guard++)
+            {
+                var all = word.Matches(line);
+                if (all.Count <= 1) break;
+                var m = all[all.Count - 1];
+                var before = line.Substring(0, m.Index);
+                var after = line.Substring(m.Index + m.Length);
+                // "Here I come, Ilsa!": a name called at the end of a sentence goes.
+                if (before.EndsWith(", ", StringComparison.Ordinal) && after.Length > 0 && ".!?".IndexOf(after[0]) >= 0)
+                {
+                    line = before.Substring(0, before.Length - 2) + after;
+                    continue;
+                }
+                // "Typical Ilsa." reads "Typical."; "Poor Ilsa." reads "Poor thing."
+                if (before.EndsWith("Typical ", StringComparison.Ordinal) && after.StartsWith(".", StringComparison.Ordinal)) { line = before.TrimEnd() + after; continue; }
+                if (before.EndsWith("Poor ", StringComparison.Ordinal) && after.StartsWith(".", StringComparison.Ordinal)) { line = before + "thing" + after; continue; }
+                var start = before.TrimEnd().Length == 0 || ".!?".IndexOf(before.TrimEnd()[before.TrimEnd().Length - 1]) >= 0;
+                if (after.StartsWith("'s", StringComparison.Ordinal)) { line = before + (start ? "Their" : "their") + after.Substring(2); continue; }
+                foreach (var verb in TheyVerbs)
+                {
+                    if (!after.StartsWith(verb.Key, StringComparison.Ordinal)) continue;
+                    line = before + (start ? "They" : "they") + verb.Value + after.Substring(verb.Key.Length);
+                    goto next;
+                }
+                line = before + (start ? "Them" : "them") + after;
+            next:;
+            }
+            return line;
+        }
+
+        // A name followed by its verb, and what "they" takes instead.
+        private static readonly KeyValuePair<string, string>[] TheyVerbs =
+        {
+            new KeyValuePair<string, string>(" is ", "'re "), new KeyValuePair<string, string>(" has ", " have "),
+            new KeyValuePair<string, string>(" wants", " want"), new KeyValuePair<string, string>(" brings", " bring"),
+            new KeyValuePair<string, string>(" cooks", " cook"), new KeyValuePair<string, string>(" doesn't", " don't"),
+            new KeyValuePair<string, string>(" will ", "'ll "), new KeyValuePair<string, string>(" had ", " had "),
+            new KeyValuePair<string, string>(" says", " say"), new KeyValuePair<string, string>(" knows", " know"),
+            new KeyValuePair<string, string>(" was ", " were "), new KeyValuePair<string, string>(" does ", " do "),
+        };
 
         private static VillagerIntent AnswerVisit(Who w)
         {
@@ -881,9 +962,15 @@ namespace Worldsmith.Core
             {
                 villagerId = w.Id, action = action, target = target, mood = mood,
                 thought = VillageText.Clip(line.Value, MaxThought),
-                say = VillageText.Clip(say, MaxSay),
+                say = VillageText.Clip(NameOnce(say, Names(w.World)), MaxSay),
                 template = line.Key,
             };
+
+        private static IEnumerable<string> Names(WorldSpec world)
+        {
+            if (world?.villagers == null) yield break;
+            foreach (var v in world.villagers) if (v != null && !string.IsNullOrWhiteSpace(v.name)) yield return v.name;
+        }
 
         private static string ActionAt(StructurePlan s)
         {
