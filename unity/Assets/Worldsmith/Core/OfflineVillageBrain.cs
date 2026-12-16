@@ -834,6 +834,7 @@ namespace Worldsmith.Core
         {
             "a", "an", "the", "my", "our", "his", "her", "their", "new", "big", "small", "little", "great", "proper", "first",
             "to", "for", "with", "of", "in", "on", "at", "up", "out", "and", "it", "them", "something", "every", "each", "some",
+            "whole", "all", "entire", // "Light the whole square": the square, not "My whole!"
         };
 
         /// <summary>True when the goal ("Forge a bell loud enough...") was to make or mend a thing that now stands to be seen.</summary>

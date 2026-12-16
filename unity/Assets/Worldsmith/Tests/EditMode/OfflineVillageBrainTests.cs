@@ -272,6 +272,9 @@ namespace Worldsmith.Tests
             Assert.AreEqual("bell", OfflineVillageBrain.MadeThing("Forge a bell loud enough to warn the whole cove"));
             Assert.AreEqual("nets", OfflineVillageBrain.MadeThing("Mend the nets before the storm"));
             Assert.IsNull(OfflineVillageBrain.MadeThing("Fill the smokehouse before the storm season"));
+            // The dune's lantern maker: the square is lit, not a "whole" (which made "My whole! Everyone, come look!").
+            Assert.AreEqual("square", OfflineVillageBrain.MadeThing("Light the whole square before the caravan comes"));
+            Assert.AreEqual("chimes", OfflineVillageBrain.MadeThing("Mend all the chimes"));
             Assert.AreEqual("Look what I made! My lantern!", OfflineVillageBrain.CelebrateCall(Temper.Dreamy, "Carve a lantern"));
             foreach (Temper t in System.Enum.GetValues(typeof(Temper)))
             {
