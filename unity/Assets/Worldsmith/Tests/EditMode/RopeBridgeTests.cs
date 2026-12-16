@@ -120,5 +120,35 @@ namespace Worldsmith.Tests
             Assert.LessOrEqual(dy, 0f);
             Assert.IsFalse(KeepClear.PushOff(0.6f + dx * 1.001f, 0.62f + dy * 1.001f, 0.05f, 0.3f, 0.4f, 0.9f, 0.6f, out _, out _));
         }
+
+        [Test]
+        public void PlanksGoDownUnevenlyButInOrder()
+        {
+            // Round 12's film: the knocks ticked like a clock. Each plank now goes down a little early or late.
+            const int n = 20;
+            const float last = 0.93f;
+            var even = 0;
+            var before = -1f;
+            for (var i = 0; i < n; i++)
+            {
+                var at = RopeBridge.LaidAt(i, n, last, 0.01f, 1234);
+                Assert.That(at, Is.InRange(0f, last));
+                Assert.Greater(at, before, "in order");
+                Assert.LessOrEqual(System.Math.Abs(at - i / (float)n * last), 0.01f + 1e-6f, "within the jitter");
+                if (System.Math.Abs(at - i / (float)n * last) < 1e-4f) even++;
+                Assert.AreEqual(at, RopeBridge.LaidAt(i, n, last, 0.01f, 1234), "the same seed lays it the same way");
+                before = at;
+            }
+            Assert.Less(even, 4, "most planks are off the even beat");
+            Assert.AreEqual(0f, RopeBridge.LaidAt(0, n, last, 0.01f, 7));
+            // However large the jitter asked for, never more than 0.3 of the gap: never out of turn, never bunched.
+            for (var i = 1; i < n; i++)
+            {
+                var gap = RopeBridge.LaidAt(i, n, last, 5f, 99) - RopeBridge.LaidAt(i - 1, n, last, 5f, 99);
+                Assert.GreaterOrEqual(gap, (1f - 2f * RopeBridge.JitterMostOfGap) * last / n - 1e-5f);
+            }
+            Assert.AreEqual(5 / (float)n * last, RopeBridge.LaidAt(5, n, last, float.NaN, 3), 1e-6f);
+            Assert.AreEqual(0f, RopeBridge.LaidAt(3, 0, last, 0.01f, 3));
+        }
     }
 }

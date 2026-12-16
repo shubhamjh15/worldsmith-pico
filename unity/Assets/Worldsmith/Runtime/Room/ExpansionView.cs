@@ -58,6 +58,8 @@ namespace Worldsmith.World
         private const float RailOut = DeckWidth * 0.5f + 0.004f;
         // A plank pops in over this share of the build; it is lowered this far (metres) on its strings as it does.
         private const float PlankPop = 0.07f, PlankLower = 0.005f;
+        // Each plank goes down up to this many seconds early or late (RopeBridge.LaidAt keeps them in order).
+        private const float KnockJitterSeconds = 0.06f;
         // The fallback paper table's top is this much larger than the surface it stands for (room for the outpost).
         private const float TableOversize = 1.25f;
         // The porter's one-way walks a second along the bridge while it is being laid.
@@ -622,9 +624,11 @@ namespace Worldsmith.World
             var pitch = c.Length / n;
             var seed = ((int)(c.A.x * 1000f) * 73856093 ^ (int)(c.B.z * 1000f) * 19349663) & 0x3fffffff;
             var lastAt = 1f - PlankPop;
+            // The planks go down a little unevenly, as hands lay them (and so their knocks never tick like a clock).
+            var jitter = KnockJitterSeconds / Mathf.Max(0.01f, buildSeconds);
 
             // Near posts first, far posts last: the far ones are planted with the last plank, as the handrails reach them.
-            var lastPlankAt = (n - 1) / (float)n * lastAt;
+            var lastPlankAt = RopeBridge.LaidAt(n - 1, n, lastAt, jitter, seed);
             for (var side = -1; side <= 1; side += 2)
             {
                 Post(c, new Vector3(side * RailOut, 0f, -0.005f), 0f);
@@ -635,7 +639,7 @@ namespace Worldsmith.World
             for (var i = 0; i < n; i++)
             {
                 var t = RopeBridge.PlankAt(i, n);
-                var at = i / (float)n * lastAt;
+                var at = RopeBridge.LaidAt(i, n, lastAt, jitter, seed);
                 var y = c.Rise * t + RopeBridge.Drop(t, c.Sag);
                 var slope = c.Length > 1e-4f ? (c.Rise + RopeBridge.Slope(t, c.Sag)) / c.Length : 0f;
                 var pitchDeg = -Mathf.Atan(slope) * Mathf.Rad2Deg;
