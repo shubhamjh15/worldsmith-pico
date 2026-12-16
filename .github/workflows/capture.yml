@@ -9,12 +9,21 @@
 # Passthrough can't be filmed this way: the island sits on a plain dark table, and the footage is
 # labelled an in-engine render wherever it is used.
 #
-# Uses the same three Unity licence secrets as apk.yml. Runs on every pull request that touches the Unity project
-# or this workflow, so the sound and text gates guard a change before it merges, and from the Actions tab.
+# Two jobs. On a pull request that touches the Unity project or this workflow, a light check: the engine-free Core
+# tests, then (when the Unity licence secrets are there, which a fork's pull request doesn't get) the whole project
+# compiled in the editor with its EditMode tests run, in minutes rather than the film's three quarters of an hour.
+# The film itself runs on a push to main, from the Actions tab, and on a pull request labelled "film".
+# Uses the same three Unity licence secrets as apk.yml.
 name: Film in-engine footage
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - "unity/**"
+      - ".github/workflows/capture.yml"
+  push:
+    branches: [main]
     paths:
       - "unity/**"
       - ".github/workflows/capture.yml"
@@ -28,7 +37,106 @@ permissions:
   contents: read
 
 jobs:
+  check:
+    name: Compile and EditMode tests
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      IMAGE: unityci/editor:ubuntu-6000.6.12f1-android-4
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run the engine-free Core tests
+        run: dotnet test tools/core-tests --nologo
+
+      - name: Check the Unity licence secrets
+        id: secrets
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          if [ -n "$UNITY_LICENSE" ] && [ -n "$UNITY_EMAIL" ] && [ -n "$UNITY_PASSWORD" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No Unity licence secrets (a fork's pull request): only the Core tests ran. Label the pull request \"film\" from the main repository to film it."
+          fi
+
+      - name: Free disk space for the Unity image
+        if: ${{ steps.secrets.outputs.ok == 'true' }}
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: false
+
+      - name: Cache the Unity Library folder
+        if: ${{ steps.secrets.outputs.ok == 'true' }}
+        uses: actions/cache@v4
+        with:
+          path: unity/Library
+          key: library-check-${{ hashFiles('unity/Packages/packages-lock.json', 'unity/ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: |
+            library-check-
+            library-capture-
+
+      - name: Compile the project and run the EditMode tests in Unity
+        if: ${{ steps.secrets.outputs.ok == 'true' }}
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          mkdir -p check
+          UNITY_SERIAL=$(printf '%s' "$UNITY_LICENSE" | python3 -c 'import sys,re,base64; m=re.search(r"<DeveloperData Value=\"([^\"]+)\"",sys.stdin.read()); print(base64.b64decode(m.group(1))[4:].decode())')
+          echo "::add-mask::$UNITY_SERIAL"
+          export UNITY_SERIAL
+          code=0
+          docker run --rm --cpus=4 \
+            -e UNITY_EMAIL -e UNITY_PASSWORD -e UNITY_SERIAL \
+            -v "$GITHUB_WORKSPACE:/ws" -w /ws \
+            "$IMAGE" bash -c '
+              UNITY=/opt/unity/Editor/Unity
+              "$UNITY" -batchmode -nographics -quit -logFile /ws/check/activate.log \
+                -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD"
+              echo "Activation exit: $?"
+              rm -f /ws/check/activate.log
+              # Opening the project compiles every assembly in it, the PlayMode capture included; a compile error fails here.
+              "$UNITY" -batchmode -nographics -logFile /ws/check/editor.log -projectPath /ws/unity \
+                -runTests -testPlatform EditMode -testResults /ws/check/results.xml
+              code=$?
+              "$UNITY" -batchmode -nographics -quit -logFile /dev/null -returnlicense -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" || true
+              chmod -R a+rwX /ws/check /ws/unity/Library || true
+              exit $code
+            ' || code=$?
+          errors=$(grep -c "error CS" check/editor.log || true)
+          grep -E "error CS|warning CS" check/editor.log | sort -u | head -n 40 || true
+          if [ "${errors:-0}" != "0" ]; then echo "::error::$errors compile errors"; exit 1; fi
+          if [ ! -s check/results.xml ]; then echo "::error::the EditMode tests wrote no results"; tail -n 60 check/editor.log; exit 1; fi
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          run = ET.parse("check/results.xml").getroot()
+          print(f"EditMode tests: {run.get('passed')} passed, {run.get('failed')} failed, {run.get('skipped')} skipped of {run.get('total')}")
+          PY
+          exit $code
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.secrets.outputs.ok == 'true' }}
+        with:
+          name: worldsmith-editmode-check
+          path: |
+            check/results.xml
+            check/editor.log
+          if-no-files-found: warn
+
   film:
+    # Not on every pull request: a pull request films only when it is labelled "film".
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'film') }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:
@@ -145,6 +253,9 @@ jobs:
         # sound never holds still that long; a broken engine take or a limiter pinning a block does); a sample that isn't
         # a number; a dead start (nothing above -60 dBFS in the first 0.25 s); or a gap of silence (under -60 dB, ffmpeg's
         # silencedetect) longer than 150 ms anywhere but the first and last 0.1 s (round 5 had 0.45 s at the chronicle cut).
+        # The film fades out over its last 1.5 s (FilmFade.FadeOutSeconds, with the picture), so a silence that runs on
+        # to the very end and starts no earlier than 1.6 s before it is that fade's tail, not a gap; one that starts
+        # earlier, or stops before the end, is still a gap.
         if: ${{ !cancelled() }}
         run: |
           fail=0
@@ -178,7 +289,7 @@ jobs:
               | grep -oE 'silence_(start|end): *-?[0-9.]+' | python3 -c '
           import sys
           dur = float(sys.argv[1])
-          lead, longest = 0.1, 0.15
+          lead, longest, fade = 0.1, 0.15, 1.6
           gaps, start = [], None
           for line in sys.stdin:
               key, value = line.split(":")
@@ -190,6 +301,8 @@ jobs:
           if start is not None:
               gaps.append((start, dur))
           for a, b in gaps:
+              if b >= dur - lead and a >= dur - fade:
+                  continue  # the end fade's tail
               a2, b2 = max(a, lead), min(b, dur - lead)
               if b2 - a2 > longest:
                   print(f"{b - a:.2f}s@{a:.2f}")

@@ -145,6 +145,24 @@ namespace Worldsmith.Book
         /// </summary>
         public const float StretchStart = 0.012f;
 
+        /// <summary>How far the stretching hands' fingers point down to the pinch, for each unit they point in to it.</summary>
+        public const float StretchFingerDrop = 0.7f;
+
+        /// <summary>
+        /// How far the stretching hands' fingers turn toward the viewer, for each unit they point in to the pinch: with the
+        /// palm to the viewer, so each hand reads as a hand taking hold of the paper's time, not the back of a fist.
+        /// </summary>
+        public const float StretchFingerToViewer = 0.35f;
+
+        /// <summary>
+        /// The way a stretching hand's fingers point (unit length): in to the pinch, down to it and a little toward the
+        /// viewer. <paramref name="side"/> is +1 for the hand on the viewer's right (fingers pointing left), -1 for the left;
+        /// <paramref name="toward"/> runs level from the viewer to the stretch. The hand itself lies the other way from its
+        /// pinch, which is how the filmed demo keeps the whole hand over open paper.
+        /// </summary>
+        public static Vector3 StretchFingers(Vector3 right, Vector3 up, Vector3 toward, float side) =>
+            (-right * side - up * StretchFingerDrop - toward * StretchFingerToViewer).normalized;
+
         /// <summary>The hand never comes closer to the viewer's eye than this, metres, so it can't fill the view.</summary>
         public const float NearestToEye = 0.22f;
 
@@ -354,10 +372,11 @@ namespace Worldsmith.Book
                     var pullTo = StretchPullFrom + StretchPullSeconds / StretchLoopSeconds;
                     var apart = CubicBezier.EaseInOut.Evaluate(Mathf.InverseLerp(StretchPullFrom, pullTo, p));
                     var half = Mathf.Lerp(StretchStart, StretchHalf, apart);
-                    // Each hand stands up to the viewer, its back to them, fingers pointing down and in to the pinch.
+                    // Each hand stands up to the viewer, its palm to them, fingers pointing down and in to the pinch and a
+                    // little toward them (StretchFingers): the back of the hand read as a fist in round 7.
                     var centre = _at + up * StretchLift;
-                    var rotR = Broadside(centre + right * half, viewer, -right - up * 0.7f, true, 0.25f);
-                    var rotL = Broadside(centre - right * half, viewer, right - up * 0.7f, true, 0.25f);
+                    var rotR = Broadside(centre + right * half, viewer, StretchFingers(right, up, toward, 1f), false, 0.25f);
+                    var rotL = Broadside(centre - right * half, viewer, StretchFingers(right, up, toward, -1f), false, 0.25f);
                     _right.Pose(pinch, 0f, 0.35f, 1f);
                     _left.Pose(pinch, 0f, 0.35f, 1f);
                     Place(_right.Root, centre + right * half, rotR, _right.PinchTip, k * _scale, viewer);

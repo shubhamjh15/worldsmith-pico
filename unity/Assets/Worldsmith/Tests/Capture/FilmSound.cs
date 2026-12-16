@@ -21,8 +21,9 @@ namespace Worldsmith.Tests
     ///   audio device at all.
     /// At the end the engine's recording is used if it came out whole, not silent and free of flaws (a clip, a stuck
     /// value, a dropout or an offset: FilmMaster.Flaw), otherwise the mix; either way DC is taken out, it is faded in and
-    /// out over 30 ms, brought to about -16 LUFS with a gentle true-peak limiter at -3 dBTP (FilmMaster) and written as
-    /// 16-bit WAV beside the frames. Bad sound fails the capture rather than ship: when neither recording is sound, or
+    /// out over 30 ms, brought to about -16 LUFS with a gentle true-peak limiter at -3 dBTP (FilmMaster), faded out over
+    /// the film's last FilmFade.FadeOutSeconds with the picture, and written as 16-bit WAV beside the frames. Bad sound
+    /// fails the capture rather than ship: when neither recording is sound, or
     /// the 16-bit file itself has a flaw, the WAV is still written (to listen to) and then the test fails.
     /// </summary>
     public sealed class FilmSound : MonoBehaviour
@@ -176,6 +177,9 @@ namespace Worldsmith.Tests
             }
             var before = Loudness.Integrated(raw, 2, _rate);
             var mastered = FilmMaster.Master(raw, 2, _rate, out var after);
+            // The film ends on a fade, the sound with the picture (DemoCapture fades its last frames the same way), not on
+            // a hard stop mid-orbit.
+            FilmFade.FadeOut(mastered, 2, _rate);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllBytes(path, Wav.Pcm16(mastered, 2, _rate));
             Debug.Log($"[DemoCapture] Sound: wrote {path} from the {(useEngine ? "engine's recording" : "frame-locked mix")}, " +

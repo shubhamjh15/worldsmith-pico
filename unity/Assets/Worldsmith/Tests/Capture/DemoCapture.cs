@@ -11,6 +11,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Worldsmith.App;
 using Worldsmith.Book;
+using Worldsmith.Core.Audio;
 using Worldsmith.Core.Flow;
 using Worldsmith.Core.Interaction;
 using Worldsmith.Input;
@@ -252,7 +253,14 @@ namespace Worldsmith.Tests
                     if (i >= noticeFrames && watched != heroId) missLongest = Mathf.Max(missLongest, ++missRun);
                     else missRun = 0;
                 };
-                yield return Shot(6.5f, t =>
+                //    The hero's line is the shot's payoff: round 7 took it down as soon as the close frame cut it. Now the
+                //    shot draws back (and up a little) as far as the slip needs (GazePull), the slip is kept up while it does
+                //    (HushCutSlips spares _keepSlip), and the shot runs on (at most GazeMoreSeconds) until the slip has been
+                //    seen whole for GazeLineSeconds.
+                _gazePull = 0f;
+                _keepSlip = hero;
+                int heroSpoke = 0, heroSlipShown = 0;
+                Action<float> gazeMove = t =>
                 {
                     var head = Head(hero.transform);
                     var dist = GazeDistance + 0.03f * (1f - t);
@@ -264,9 +272,39 @@ namespace Worldsmith.Tests
                             && ClearYaw(hero.transform, dist, GazeHeight, out var y)) { aimYaw = y; turns++; }
                     }
                     heroYaw = Mathf.LerpAngle(heroYaw, aimYaw, 0.12f);
-                    OrbitAt(Framed(hero, head), heroYaw - 6f + 12f * t, dist, GazeHeight);
-                }, at: 6f, still: "05-gaze", mark: "gaze", plan: gazePlan, afterFrame: watch);
-                var gazeFrames = Mathf.RoundToInt(6.5f * Fps);
+                    var aim = Framed(hero, head);
+                    var yaw = heroYaw - 6f + 12f * t;
+                    OrbitAt(aim, yaw, dist, GazeHeight);
+                    GazePull(hero);
+                    OrbitAt(aim, yaw, dist + _gazePull, GazeHeight + _gazePull * 0.4f);
+                };
+                Action<int> watchAndLine = i =>
+                {
+                    watch(i);
+                    if (!hero.Speaking) return;
+                    heroSpoke++;
+                    if (SlipWhole(hero)) heroSlipShown++;
+                };
+                yield return Shot(6.5f, gazeMove, at: 6f, still: "05-gaze", mark: "gaze", plan: gazePlan, afterFrame: watchAndLine);
+                var gazeMore = 0;
+                var lineFrames = Mathf.RoundToInt(GazeLineSeconds * Fps);
+                while (hero.Speaking && heroSlipShown < lineFrames && gazeMore < Mathf.RoundToInt(GazeMoreSeconds * Fps))
+                {
+                    var index = Mathf.RoundToInt(6.5f * Fps) + gazeMore;
+                    yield return Shot(1f / Fps, _ => gazeMove(1f), continues: true, afterFrame: _ => watchAndLine(index));
+                    gazeMore++;
+                }
+                _keepSlip = null;
+                var gazeFrames = Mathf.RoundToInt(6.5f * Fps) + gazeMore;
+                var lineNote = $"{hero.name}'s line up for {heroSpoke / (float)Fps:F1} s, shown whole for {heroSlipShown / (float)Fps:F1} s" +
+                               $"{(gazeMore > 0 ? $" (the shot ran {gazeMore / (float)Fps:F1} s on for it)" : "")}, the camera drawn back at most {_gazePullMost:F2} m";
+                if (heroSpoke == 0) Debug.LogWarning($"[DemoCapture] Gaze: {hero.name} never spoke in the gaze shot; the line could not be shown.");
+                else if (heroSlipShown < lineFrames)
+                {
+                    Debug.LogWarning($"[DemoCapture] Gaze: {lineNote}, under {GazeLineSeconds:F1} s.");
+                    _subjectFailures.Add($"gaze: {lineNote}, under {GazeLineSeconds:F1} s");
+                }
+                else Debug.Log($"[DemoCapture] Gaze: {lineNote}.");
                 Debug.Log($"[DemoCapture] Gaze: shot turned to a clear side {turns} times; {hero.name} watched on {heroWatched} of {gazeFrames} frames " +
                           $"(the gaze rested on them on {heroResting}, on another villager on {otherResting}); longest look at another villager " +
                           $"{otherLongest} frames{(otherWho != null ? $" ({otherWho})" : "")}; longest gap in the hero's watch after the notice {missLongest} frames; " +
@@ -293,14 +331,14 @@ namespace Worldsmith.Tests
                 if (PinchHeight(hero, readerDir, out var pinchUp)) ShowGhost(GhostGesture.Pinch, hero.transform, _anchor.up * pinchUp);
                 Action<float> reach = t => OrbitAt(Head(hero.transform) + _anchor.up * 0.07f, readerYaw + 2f * t, 0.42f, 0.2f);
                 // The pinch and the cards after it are one camera move: planned as one, so no label leaves between them.
-                var whisperPlan = new ShotPath().Then(0.9f, reach).Then(2.5f, t =>
+                var whisperPlan = new ShotPath().Then(0.9f, reach).Then(WhisperShotSeconds + WhisperFoldMaxSeconds, t =>
                 {
                     reach(1f);
                     var readerEnd = _cam.transform.position;
                     var fanHead = Head(hero.transform);
                     var fanLine = readerEnd - fanHead;
                     if (fanLine.sqrMagnitude < 1e-6f) fanLine = -_anchor.forward;
-                    _cam.transform.position = readerEnd + fanLine.normalized * 0.16f * Ease(Mathf.Clamp01(t * 2.5f));
+                    _cam.transform.position = readerEnd + fanLine.normalized * 0.16f * Ease(Mathf.Clamp01(t * (WhisperShotSeconds + WhisperFoldMaxSeconds)));
                     _cam.transform.LookAt(fanHead, _anchor.up);
                 });
                 yield return Shot(0.9f, reach, plan: whisperPlan);
@@ -311,10 +349,58 @@ namespace Worldsmith.Tests
                 // fan and the villager, so the whole fan and the villager share the frame.
                 var readerAt = _cam.transform.position;
                 _fanAim = null;
-                yield return Shot(2.5f, t => FrameFan(readerAt, Head(hero.transform), 0.16f * Ease(Mathf.Clamp01(t * 2.5f))), at: 2f, still: "06-whisper-cards", mark: "whisper", continues: true);
-                var card = LowestWhisperCard(island.transform);
-                if (card != null) Tap(card.transform);
-                else Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
+                // The choice, shown as the seed's was: once the fan is up the ghost hand reaches in and takes the card by its
+                // edge (the one that names a neighbour, "Ilsa talks about you when you leave.", which makes the best reply),
+                // the card lifts and presses in as the pinch closes, and only then is it picked, exactly as a pinch on it
+                // would pick it. The camera then holds while the fan folds away (WhisperFoldMinSeconds, and until the last
+                // card has gone, at most WhisperFoldMaxSeconds), so the reply shot never opens on a flash of huge cards
+                // folding past the frame's edge (round 7, 0:29.9).
+                CardView card = null;
+                var cardPressed = false;
+                var pressedAt = -1;
+                var heroName = hero.name;
+                Action<float> fanCamera = t => FrameFan(readerAt, Head(hero.transform), 0.16f * Ease(Mathf.Clamp01(t * WhisperShotSeconds / 1f)));
+                yield return Shot(WhisperShotSeconds, fanCamera, at: 2f, still: "06-whisper-cards", mark: "whisper", continues: true, afterFrame: i =>
+                {
+                    var sec = i / (float)Fps;
+                    if (sec < WhisperHandAt || cardPressed) return;
+                    if (card == null)
+                    {
+                        card = WhisperCardToTake(island.transform, director.CurrentWorld?.villagers, heroName);
+                        if (card == null) return;
+                    }
+                    if (!_ghostOn) { ShowGhost(GhostGesture.Pinch, card.transform.position); _ghostCard = card; }
+                    if (sec >= WhisperHandAt + GhostHand.LoopSeconds * 0.3f) card.SetHover(true);
+                    if (sec >= WhisperHandAt + GhostHand.LoopSeconds * SeedPressAt)
+                    {
+                        cardPressed = true;
+                        pressedAt = i;
+                        card.Pulse();
+                        Tap(card.transform);
+                    }
+                });
+                if (card == null) card = WhisperCardToTake(island.transform, director.CurrentWorld?.villagers, heroName);
+                if (card != null && !cardPressed)
+                {
+                    // The hand never got to close (no cards until late): pick it now, still in the whisper shot.
+                    cardPressed = true;
+                    Tap(card.transform);
+                }
+                if (card == null) Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
+                else Debug.Log($"[DemoCapture] Whisper: the ghost hand pinched \"{card.Text}\"{(pressedAt >= 0 ? $" at {pressedAt / (float)Fps:F2} s into the whisper shot" : " (no hand: picked at the shot's end)")}.");
+                // Hold on the fan while it folds: the hand lets go and leaves, the picked card flies into the villager.
+                var folded = 0;
+                var foldMin = Mathf.RoundToInt(WhisperFoldMinSeconds * Fps);
+                var foldMax = Mathf.RoundToInt(WhisperFoldMaxSeconds * Fps);
+                while (card != null && folded < foldMax && (folded < foldMin || WhisperCardsShowing(island.transform)))
+                {
+                    if (folded == 4) HideGhost();
+                    yield return Shot(1f / Fps, _ => fanCamera(1f), continues: true);
+                    folded++;
+                }
+                HideGhost();
+                if (card != null)
+                    Debug.Log($"[DemoCapture] Whisper: held {folded / (float)Fps:F2} s while the fan folded{(WhisperCardsShowing(island.transform) ? "; some of it was still up at the cut" : "")}.");
                 _lookAt = null; // look away, so the villager goes back to work
                 _framed = Head(hero.transform);
                 yield return Shot(5f, t => OrbitAt(Framed(hero, Head(hero.transform)), 6f + 18f * t, 0.34f, 0.17f), at: 2.5f, still: "07-whisper-reply", mark: "reply");
@@ -349,14 +435,34 @@ namespace Worldsmith.Tests
                 yield return Shot(0.5f, t => OrbitAt(crowd, -12f, 0.24f, 0.07f), continues: true);
             var talking = new HashSet<VillagerView>();
             foreach (var v in director.Villagers) if (v != null && v.Speaking) talking.Add(v);
-            Palm(palmAt, palmUp: true);
+
+            //    The sun, with its gesture (round 7 had none: the rainbow just appeared). A held shot framed as the rain shot
+            //    ended, over the same spot: the ghost hand opens palm up and rises as if lifting the sky, and as it does the
+            //    palm is given (the same PalmOver a tracked hand sends) and the sun comes out, so the rainbow that follows has
+            //    a cause on screen.
+            var sunPalmAim = palmAt + _anchor.up * 0.1f;
+            Action<float> sunPalmCamera = t => OrbitAt(sunPalmAim, 52f - 4f * t, 0.68f, 0.16f);
+            ResetRainbowLine(talking);
+            ShowGhost(GhostGesture.PalmUp, palmAt);
+            var sunGiven = false;
+            _eachFrame = HoldRainbowLine;
+            yield return Shot(SunPalmSeconds, sunPalmCamera, mark: "sun-palm", afterFrame: i =>
+            {
+                if (sunGiven || i / (float)Fps < SunPalmAt) return;
+                sunGiven = true;
+                Palm(palmAt, palmUp: true);
+            });
+            if (!sunGiven) Palm(palmAt, palmUp: true);
+            HideGhost();
 
             //    The sun, and the rainbow inking in: lower than the old sun shot, so the arc stands against the room
             //    instead of lying flat on the page. Held until the arc is whole and a villager who wasn't already
-            //    talking speaks up (the rainbow's line), at most three and a half seconds.
+            //    talking speaks up (the rainbow's line), at most four seconds. The line waits for the arc: while it inks
+            //    every slip is kept down, and a rainbow line said meanwhile is held and said again the moment the arc is
+            //    whole (HoldRainbowLine), so the words never go up over a half-drawn arc and then sit on it (round 7).
             //    The rainbow's tenet raises a shrine on the island as the sun comes out: the shot leans its aim a little
-            //    toward it and holds until the shrine has been seen whole, in frame and clear of every speech slip, for
-            //    ShrineHoldSeconds (round 10's sun shot gave it a few pixels by the speaker).
+            //    toward it and holds until the shrine has been seen whole, in frame, clear of every speech slip and in
+            //    plain sight (ShrineClear), for ShrineHoldSeconds (round 10's sun shot gave it a few pixels by the speaker).
             var islandTop = island.transform.position + island.transform.up * island.TopY;
             var shrine = NewestShrine(island.transform);
             var sunAim = islandTop + _anchor.up * 0.05f;
@@ -370,30 +476,32 @@ namespace Worldsmith.Tests
             var shrineFrames = 0;
             var shrineHold = Mathf.RoundToInt(ShrineHoldSeconds * Fps);
             var sunMin = Mathf.RoundToInt(1.9f * Fps);
-            var sunMax = Mathf.RoundToInt(3.5f * Fps);
+            var sunMax = Mathf.RoundToInt(4f * Fps);
             while (sunFrames < sunMax && (sunFrames < sunMin || speaker == null || (shrine != null && shrineFrames < shrineHold)))
             {
                 var k = sunFrames / (float)sunMax;
                 yield return Shot(1f / Fps, _ => OrbitAt(sunAim, 34f - 10f * k, 0.56f - 0.04f * k, 0.17f), mark: sunFrames == 0 ? "sun" : null,
                                   plan: sunFrames == 0 ? new ShotPath().Then(sunMax / (float)Fps, u => OrbitAt(sunAim, 34f - 10f * u, 0.56f - 0.04f * u, 0.17f)) : null,
-                                  continues: sunFrames > 0);
+                                  continues: sunFrames > 0, afterFrame: _ => NoteRainbowCover());
                 if (sunFrames == Mathf.RoundToInt(1.6f * Fps)) Still("09b-rainbow");
                 if (shrine != null && ShrineClear(shrine)) shrineFrames++;
                 sunFrames++;
-                if (speaker == null)
+                if (speaker == null && _rainbowSpeaker != null && _rainbowSpeaker.Speaking) speaker = _rainbowSpeaker;
+                if (speaker == null && !RainbowInking())
                     foreach (var v in director.Villagers)
                         if (v != null && v.Speaking && !talking.Contains(v)) { speaker = v; break; }
             }
             if (shrine != null)
             {
-                var held = $"[DemoCapture] Shrine: \"{shrine.name}\" in frame and clear of the speech slips for {shrineFrames / (float)Fps:F1} s of the sun shot";
+                var held = $"[DemoCapture] Shrine: \"{shrine.name}\" in frame, in plain sight, at least {ShrineLeastHeight:P0} of the frame high and clear of the speech slips for {shrineFrames / (float)Fps:F1} s of the sun shot";
                 if (shrineFrames >= shrineHold) Debug.Log(held + ".");
-                else Debug.LogWarning(held + $", under the {ShrineHoldSeconds:F1} s it should have.");
+                else Debug.LogWarning(held + $", under the {ShrineHoldSeconds:F1} s it should have{(_shrineWhy != null ? $" (last: {_shrineWhy})" : "")}.");
             }
             else Debug.Log("[DemoCapture] Shrine: none rose with the sun.");
             var arc = app.weather != null ? app.weather.Rainbow : null;
             Debug.Log($"[DemoCapture] {(arc != null ? $"A rainbow stands over the island (radius {arc.OuterRadius:F3} m)" : "No rainbow after the sun")}; " +
-                      $"{(speaker != null ? speaker.name + " speaks up" : "nobody spoke up")} after {sunFrames / (float)Fps:F1} s.");
+                      $"{(speaker != null ? speaker.name + " speaks up" : "nobody spoke up")} after {sunFrames / (float)Fps:F1} s" +
+                      $"{(_rainbowWords != null ? $"; the line \"{_rainbowWords}\" was held {(_rainbowSaidAgain ? "and said once the arc was whole" : "and never said again")}" : "")}.");
 
             //    Close on whoever spoke, from the side away from the rainbow, so the arc stands behind them with their
             //    words; low and a little back, so the arc's crown and feet both stay in the frame.
@@ -411,7 +519,33 @@ namespace Worldsmith.Tests
                 var head = said != null ? Head(said) : crowd;
                 var aim = (speaker != null ? Framed(speaker, head) : head) + _anchor.up * 0.025f;
                 OrbitAt(aim, sayYaw - 5f + 10f * t, 0.36f, 0.06f);
-            }, at: 1.5f, still: "09c-rainbow-said", mark: "rainbow");
+            }, at: 1.5f, still: "09c-rainbow-said", mark: "rainbow", afterFrame: _ => NoteRainbowCover());
+            _eachFrame = null;
+            LogRainbowCover();
+
+            //    The shrine, seen: after the rainbow line, a 1.2 s push-in on the shrine the tenet raised, from a side where
+            //    nothing stands between it and the camera (ShrineSide), held still. Round 7 logged a shrine "in frame and
+            //    clear" that was a few fingertips behind a villager's elbow: this shot has to show it, in plain sight and big
+            //    enough to read, for at least half its length, or the film fails.
+            shrine = NewestShrine(island.transform);
+            if (shrine != null)
+            {
+                var shrineAt = ShrineCentre(shrine);
+                var shrineYaw = ShrineSide(shrine, shrineAt, sayYaw);
+                Action<float> shrineCamera = t => OrbitAt(shrineAt, shrineYaw + 6f * t, Mathf.Lerp(ShrinePushFrom, ShrinePushTo, Ease(t)),
+                                                          Mathf.Lerp(0.1f, 0.07f, Ease(t)));
+                var seen = 0;
+                _steady = true;
+                yield return Shot(ShrinePushSeconds, shrineCamera, at: ShrinePushSeconds * 0.8f, still: "09d-shrine", mark: "shrine",
+                                  afterFrame: _ => { if (ShrineClear(shrine)) seen++; });
+                _steady = false;
+                var pushFrames = Mathf.RoundToInt(ShrinePushSeconds * Fps);
+                Debug.Log($"[DemoCapture] Shrine: the push-in showed \"{shrine.name}\" whole, in plain sight and clear of the slips on {seen} of {pushFrames} frames" +
+                          $"{(seen * 2 < pushFrames && _shrineWhy != null ? $" (last miss: {_shrineWhy})" : "")}.");
+                if (seen * 2 < pushFrames)
+                    _subjectFailures.Add($"shrine: the push-in showed \"{shrine.name}\" on only {seen} of {pushFrames} frames ({_shrineWhy ?? "unknown"})");
+            }
+            DropSightColliders();
 
             // 9. Time runs forward to night: lanterns and windows light up from inside the paper.
             //    Two ghost hands, the size of the rain palm, meet all but touching low over the open paper beside the island,
@@ -480,11 +614,20 @@ namespace Worldsmith.Tests
             _steady = true;
             if (director.Simulation != null)
                 director.FastForward(Mathf.Repeat(8f - director.Simulation.Hour, 24f) + 0.25f);
-            HoldDaylight();
-            // The outpost shot opens where the bridge shot leaves off: one camera move, planned as one.
-            yield return Shot(TableRiseSeconds + BridgeSeconds + 0.4f, FollowBuild,
+            // Dawn, not a jump: round 7 cut from the blue night straight to full day. The bridge shot opens in the last of
+            // the night (DawnFromHour, as dark as the night shot ended) and the light comes up through sunrise to the held
+            // morning over its first DawnSeconds, while the paper table rises; then it holds as before.
+            if (_day != null) _day.HourOverride = DawnFromHour;
+            var bridgeSeconds = TableRiseSeconds + BridgeSeconds + 0.4f;
+            yield return Shot(bridgeSeconds, t =>
+                              {
+                                  if (_day != null)
+                                      _day.HourOverride = Mathf.Lerp(DawnFromHour, HeldHour, Ease(Mathf.Clamp01(t * bridgeSeconds / DawnSeconds)));
+                                  FollowBuild(t);
+                              },
                               at: TableRiseSeconds + BridgeSeconds * 0.86f, still: "11-bridge", mark: "bridge",
-                              plan: new ShotPath().Then(TableRiseSeconds + BridgeSeconds + 0.4f, FollowBuild).Then(4f, PushInOnOutpost));
+                              plan: new ShotPath().Then(bridgeSeconds, FollowBuild).Then(4f, PushInOnOutpost));
+            HoldDaylight();
             LogExpansion("bridge");
             director.FastForward(24f);
             yield return Shot(4f, PushInOnOutpost, at: 3.2f, still: "12-outpost", mark: "outpost", continues: true);
@@ -497,9 +640,16 @@ namespace Worldsmith.Tests
             // A ribbon hidden from this angle is opened the way the ribbon would open it, page sound and all.
             if (app.Flow.State != ExperienceState.Reading && app.Flow.OpenChronicle() && app.sound != null)
                 app.sound.PageTurn(app.book.transform.position);
-            yield return Shot(5f, t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f), at: 3.5f, still: "13-chronicle", mark: "chronicle", fit: true);
+            //     The film ends here on a fade to black over its last FilmFade.FadeOutSeconds, the sound with it (FilmSound),
+            //     rather than a hard stop mid-orbit; the shot runs a second longer so the page is read whole before it goes.
+            var chronicleFrames = Mathf.RoundToInt(ChronicleSeconds * Fps);
+            yield return Shot(ChronicleSeconds, t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f), at: 3.5f, still: "13-chronicle",
+                              mark: "chronicle", fit: true,
+                              afterFrame: i => _fadeLevel = FilmFade.Level((chronicleFrames - 1 - i) / (double)Fps));
+            _fadeLevel = 1f;
 
             LogTextCheck();
+            LogSubjects();
             Time.captureFramerate = 0;
             // The soundtrack is written even when it is flawed (to listen to); then a flawed one fails the test here.
             var wav = _sound.Finish(Path.Combine(root, "audio.wav"), _frame);
@@ -510,7 +660,7 @@ namespace Worldsmith.Tests
             // So do a label taken down mid-shot (the shot's plan missed it) and a gaze that rests on the wrong villager.
             var failures = new List<string>();
             if (_textLasting.Count > 0)
-                failures.Add($"Text: {_textLasting.Count} problems lasted more than {LastingFrames} frames: {string.Join("; ", _textLasting)}");
+                failures.Add($"Text: {_textLasting.Count} problems lasted more than {LastingFrames} frames or showed in a shot's first {OpeningFrames}: {string.Join("; ", _textLasting)}");
             if (_labelDrops.Count > 0)
                 failures.Add($"Labels: {_labelDrops.Count} taken down mid-shot: {string.Join("; ", _labelDrops)}");
             failures.AddRange(_subjectFailures);
@@ -614,6 +764,7 @@ namespace Worldsmith.Tests
             // Where each shot starts, by frame, so the trailer can be cut from the film without guessing.
             if (mark != null) File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "shots.txt"), $"{mark} {_frame}\n");
             if (mark != null) _shotName = mark;
+            if (!continues) _shotStart = _frame; // a cut: the text check holds the next OpeningFrames frames to no problem at all
             var frames = Mathf.RoundToInt(seconds * Fps);
             var stillFrame = at >= 0f ? Mathf.RoundToInt(at * Fps) : -1;
             if (!continues || _plan == null) PlanLabels(plan ?? new ShotPath().Then(seconds, move, fit));
@@ -633,7 +784,9 @@ namespace Worldsmith.Tests
                 // A speech slip the frame's edge would cut comes down rather than be filmed in half; the page's own words,
                 // hints and tabs keep to the shot's plan (KeepLabelsToPlan).
                 HushCutSlips();
+                _eachFrame?.Invoke();
                 KeepLabelsToPlan();
+                if (fit) NoteSubjects();
                 CheckText();
                 afterFrame?.Invoke(i);
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
@@ -844,6 +997,46 @@ namespace Worldsmith.Tests
         }
 
         private readonly Vector3[] _slipCorners = new Vector3[4];
+        // The gaze shot's hero's line: how far back the shot may draw for it, how long it must be seen whole, and how much
+        // longer the shot may run for that.
+        private const float GazePullMax = 0.3f, GazeLineSeconds = 1.5f, GazeMoreSeconds = 2.5f;
+        private float _gazePull, _gazePullMost;
+        private VillagerView _keepSlip;
+        private int _keepSlipCut;
+        private const int KeepSlipCutFrames = 6;
+
+        /// <summary>
+        /// Eases the gaze shot's draw-back (_gazePull) toward what the hero's slip needs to sit inside the frame with 5% to
+        /// spare, measured from the shot's own place (the camera as it is now, not drawn back); back in slowly when it is down.
+        /// </summary>
+        private void GazePull(VillagerView hero)
+        {
+            var goal = 0f;
+            if (hero.Speaking && hero.TrySlipCorners(_slipCorners))
+            {
+                _pullPoints.Clear();
+                _pullPoints.AddRange(_slipCorners);
+                _pullPoints.Add(hero.HeadTop);
+                goal = Mathf.Min(GazePullMax, PullNeeded(_pullPoints, 0.05f) * 1.15f);
+            }
+            _gazePull = Mathf.Lerp(_gazePull, goal, goal > _gazePull ? 0.35f : 0.05f);
+            _gazePullMost = Mathf.Max(_gazePullMost, _gazePull);
+        }
+
+        private readonly List<Vector3> _pullPoints = new List<Vector3>();
+
+        /// <summary>Whether a villager's slip is up and wholly inside the frame (a hair in from each edge) this frame.</summary>
+        private bool SlipWhole(VillagerView v)
+        {
+            if (v == null || !v.Speaking || !v.TrySlipCorners(_slipCorners)) return false;
+            foreach (var c in _slipCorners)
+            {
+                var p = _cam.WorldToViewportPoint(c);
+                if (p.z <= _cam.nearClipPlane || p.x < 0.01f || p.x > 0.99f || p.y < 0.01f || p.y > 0.99f) return false;
+            }
+            return true;
+        }
+
         private int _slipsHushed;
 
         /// <summary>
@@ -852,6 +1045,7 @@ namespace Worldsmith.Tests
         /// </summary>
         private void HushCutSlips()
         {
+            var keptCut = false;
             var live = VillagerView.Live;
             for (var i = live.Count - 1; i >= 0; i--)
             {
@@ -867,10 +1061,19 @@ namespace Worldsmith.Tests
                 // Shots that turn to keep speech in frame (KeepSlipsInFrame) only lose a slip that is mostly cut off;
                 // steady shots, which don't turn, lose any slip the edge cuts.
                 if (inside == 0 || outside == 0 || (!_steady && inside > outside)) continue;
+                // The gaze shot's hero keeps their line while the shot draws back for it (GazePull); taken down once the
+                // shot has drawn back as far as it may and the slip is still cut, or it has been cut KeepSlipCutFrames in a
+                // row (well under the text check's LastingFrames).
+                if (v == _keepSlip && _keepSlipCut < KeepSlipCutFrames && (v.SpeakingFor < 0.5f || _gazePull < GazePullMax - 0.01f))
+                {
+                    keptCut = true;
+                    continue;
+                }
                 WorldsmithApp.HushVillager(v);
                 _slipsHushed++;
                 Debug.Log($"[DemoCapture] Text: {_shotName}: {v.name}'s slip would be cut by the frame at frame {_frame}; taken down.");
             }
+            _keepSlipCut = keptCut ? _keepSlipCut + 1 : 0;
         }
 
         // ---- the book's own words: tabs, page text and hints --------------------------------------------------
@@ -882,6 +1085,10 @@ namespace Worldsmith.Tests
         private const float FitSafe = 0.05f;       // what FitBook keeps clear of the frame's edges, a fraction of the frame
         private const float FitMaxPull = 0.35f;    // metres a wide shot may be drawn back
         private const float FitMaxTurn = 4f;       // degrees a wide shot may be turned
+        // The shot's subjects on the page, the seed sentence and the world's name (FitSubject), may draw it back and turn
+        // it further: round 7's wide shots hid both for most of the film rather than frame them.
+        private const float FitSubjectPull = 0.6f, FitSubjectTurn = 8f;
+        private readonly List<bool> _fitSubjects = new List<bool>();
         private float _fitPull;
         private Vector2 _fitTurn;
         private readonly List<List<Vector3>> _fitItems = new List<List<Vector3>>();
@@ -896,10 +1103,18 @@ namespace Worldsmith.Tests
         private void FitBook(bool snap)
         {
             var t = _cam.transform;
-            FitItems(_fitItems);
-            // Only what a pull within reach can bring in counts.
+            FitItems(_fitItems, _fitSubjects);
+            // Only what a pull within reach can bring in counts (further for a subject).
+            var subject = false;
             for (var k = _fitItems.Count - 1; k >= 0; k--)
-                if (PullNeeded(_fitItems[k]) > FitMaxPull) _fitItems.RemoveAt(k);
+            {
+                if (PullNeeded(_fitItems[k]) > (_fitSubjects[k] ? FitSubjectPull : FitMaxPull))
+                {
+                    _fitItems.RemoveAt(k);
+                    _fitSubjects.RemoveAt(k);
+                }
+                else if (_fitSubjects[k]) subject = true;
+            }
 
             // Turn toward the middle of what has to be in frame, but only when something is cut.
             var goal = Vector2.zero;
@@ -920,7 +1135,7 @@ namespace Worldsmith.Tests
                 {
                     var hFov = Camera.VerticalToHorizontalFieldOfView(_cam.fieldOfView, _cam.aspect);
                     goal = new Vector2(((x0 + x1) * 0.5f - 0.5f) * hFov, -((y0 + y1) * 0.5f - 0.5f) * _cam.fieldOfView);
-                    goal = Vector2.ClampMagnitude(goal, FitMaxTurn);
+                    goal = Vector2.ClampMagnitude(goal, subject ? FitSubjectTurn : FitMaxTurn);
                 }
             }
             _fitTurn = snap ? goal : Vector2.Lerp(_fitTurn, goal, 0.15f);
@@ -929,7 +1144,7 @@ namespace Worldsmith.Tests
 
             var pull = 0f;
             foreach (var item in _fitItems) pull = Mathf.Max(pull, PullNeeded(item));
-            pull = Mathf.Min(pull, FitMaxPull);
+            pull = Mathf.Min(pull, subject ? FitSubjectPull : FitMaxPull);
             _fitPull = snap ? pull : Mathf.Lerp(_fitPull, pull, pull > _fitPull ? 0.35f : 0.08f);
             if (_fitPull > 1e-4f) t.position -= t.forward * _fitPull;
         }
@@ -958,11 +1173,13 @@ namespace Worldsmith.Tests
 
         /// <summary>
         /// What a wide shot keeps whole: each tab, each of the book's words on show (the seed cards on the page included),
-        /// and the island's footprint.
+        /// and the island's footprint; <paramref name="subjects"/> says, item by item, which are the shot's subjects
+        /// (FitSubject: the seed sentence and the world's name).
         /// </summary>
-        private void FitItems(List<List<Vector3>> items)
+        private void FitItems(List<List<Vector3>> items, List<bool> subjects)
         {
             items.Clear();
+            subjects.Clear();
             foreach (var id in new[] { BookView.NewPageId, BookView.ChronicleId })
             {
                 var tab = Ribbon(id);
@@ -970,7 +1187,7 @@ namespace Worldsmith.Tests
                 var points = new List<Vector3>();
                 foreach (var r in tab.GetComponentsInChildren<Renderer>())
                     if (r.enabled && (r.name == "Tag" || r.GetComponent<TMP_Text>() != null)) AddCorners(r.bounds, points);
-                if (points.Count > 0) items.Add(points);
+                if (points.Count > 0) { items.Add(points); subjects.Add(false); }
             }
             var island = _app.director != null ? _app.director.island : null;
             var texts = new List<TMP_Text>(BookTexts());
@@ -984,7 +1201,7 @@ namespace Worldsmith.Tests
                 var r = t.GetComponent<Renderer>();
                 if (r == null || !r.enabled || !Showing(t)) continue;
                 var points = new List<Vector3>();
-                if (TextCorners(t, points)) items.Add(points);
+                if (TextCorners(t, points)) { items.Add(points); subjects.Add(FitSubject(t)); }
             }
             if (island != null && island.gameObject.activeInHierarchy)
             {
@@ -993,8 +1210,17 @@ namespace Worldsmith.Tests
                 for (var k = 0; k < 8; k++)
                     points.Add(island.transform.TransformPoint(new Vector3(k % 2 == 0 ? -half : half, (k / 4) == 0 ? 0f : island.TopY, (k / 2) % 2 == 0 ? -half : half)));
                 items.Add(points);
+                subjects.Add(false);
             }
         }
+
+        /// <summary>The seed sentence on the left page (its words are the seed) or the world's name under it.</summary>
+        private static bool FitSubject(TMP_Text t) => SeedLine(t) || NameLine(t);
+
+        private static bool SeedLine(TMP_Text t) =>
+            t != null && t.name == "Left text" && t.text != null && t.text.IndexOf(Seed, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        private static bool NameLine(TMP_Text t) => t != null && t.name == "Left footer" && !string.IsNullOrWhiteSpace(t.text);
 
         private static void AddCorners(Bounds b, List<Vector3> into)
         {
@@ -1044,8 +1270,18 @@ namespace Worldsmith.Tests
         // appears, and either shows to the end of the shot or never shows. A label that is up and is still cut mid-shot
         // (the plan missed it) is taken down, counted, and fails the film.
 
-        /// <summary>What a label kept up for a whole shot keeps clear of the frame's edges on every planned frame.</summary>
+        /// <summary>
+        /// What a label kept up for a whole shot keeps clear of the frame's edges on most planned frames. The rule is a
+        /// share, not every frame (round 7 hid the seed sentence for whole wide shots that crowded it for a moment): a
+        /// label is kept down only if some frame would bring it within TextSafe of an edge or cut it (PlanCuts), or more
+        /// than PlanCrowdShare of the frames would bring it within PlanSafe.
+        /// </summary>
         private const float PlanSafe = 0.06f;
+        private const float PlanCrowdShare = 0.15f;
+        private readonly Dictionary<TMP_Text, int> _crowded = new Dictionary<TMP_Text, int>();
+
+        /// <summary>Whether a planned frame would genuinely cut a label: it would come within TextSafe of an edge.</summary>
+        private static bool PlanCuts(Rect rect) => !Inside(rect, TextSafe);
         private ShotPath _plan;          // the shot now filming, for labels
         private int _planAt;             // frames of it filmed so far
         private readonly Dictionary<TMP_Text, string> _labelsUp = new Dictionary<TMP_Text, string>(); // up last frame, with their words
@@ -1067,12 +1303,23 @@ namespace Worldsmith.Tests
             for (var pass = 0; pass < 3; pass++)
             {
                 down.Clear();
+                _crowded.Clear();
+                var frames = 0;
                 Simulate(plan, 0, frame =>
                 {
+                    frames++;
                     foreach (var t in BookTexts())
-                        if (!down.Contains(t) && LabelUp(t, out var rect) && !Inside(rect, PlanSafe)) down.Add(t);
+                    {
+                        if (down.Contains(t) || !LabelUp(t, out var rect)) continue;
+                        if (PlanCuts(rect)) { down.Add(t); continue; }
+                        if (Inside(rect, PlanSafe)) continue;
+                        _crowded.TryGetValue(t, out var n);
+                        _crowded[t] = n + 1;
+                    }
                     return true;
                 });
+                foreach (var pair in _crowded)
+                    if (!down.Contains(pair.Key) && pair.Value > PlanCrowdShare * frames) down.Add(pair.Key);
                 foreach (var t in down) TakeDown(t, "is kept off for the whole shot: its camera would cut it");
                 _labelsPlanned += down.Count;
                 if (down.Count == 0) break;
@@ -1170,17 +1417,21 @@ namespace Worldsmith.Tests
             foreach (var t in _labelsNow) _labelsUp[t] = t.text;
         }
 
-        /// <summary>Whether a label that has just appeared stays clear of the frame's edges for the rest of the shot's path.</summary>
+        /// <summary>Whether a label that has just appeared stays clear of the frame's edges for the rest of the shot's path (PlanSafe's share rule).</summary>
         private bool SurvivesRestOfShot(TMP_Text label)
         {
             if (_plan == null || _planAt + 1 >= _plan.Frames) return true;
             var clear = true;
+            int frames = 0, crowded = 0;
             Simulate(_plan, _planAt + 1, frame =>
             {
-                if (LabelUp(label, out var rect) && !Inside(rect, PlanSafe)) clear = false;
+                frames++;
+                if (!LabelUp(label, out var rect)) return true;
+                if (PlanCuts(rect)) clear = false;
+                else if (!Inside(rect, PlanSafe)) crowded++;
                 return clear;
             });
-            return clear;
+            return clear && crowded <= PlanCrowdShare * frames;
         }
 
         /// <summary>A label on show with some of it in the frame (or about to be), and its rectangle on screen.</summary>
@@ -1223,12 +1474,233 @@ namespace Worldsmith.Tests
             Debug.Log($"[DemoCapture] Labels: {_shotName}: {(coach != null ? "hint slip" : tab != null ? "tab" : "page text")} \"{Snippet(t)}\" {why} (frame {_frame}).");
         }
 
+        // The wide shots' subjects: frames of a wide shot (FitBook) with the seed sentence on the page, and with the world's
+        // name under it, against frames with each of them shown whole inside the frame. Fewer than SubjectShare fails.
+        private const float SubjectShare = 0.8f;
+        private int _seedFrames, _seedShown, _nameFrames, _nameShown;
+
+        private void NoteSubjects()
+        {
+            if (_app.book == null) return;
+            foreach (var t in _app.book.GetComponentsInChildren<TMP_Text>())
+            {
+                var seed = SeedLine(t);
+                if (!seed && !NameLine(t)) continue;
+                if (!t.isActiveAndEnabled) continue;
+                var r = t.GetComponent<Renderer>();
+                var whole = Showing(t) && r != null && r.enabled && ScreenRect(t, out var rect) && Inside(rect, 0f);
+                if (seed) { _seedFrames++; if (whole) _seedShown++; }
+                else { _nameFrames++; if (whole) _nameShown++; }
+            }
+        }
+
+        private void LogSubjects()
+        {
+            foreach (var (what, shown, of) in new[] { ("Seed sentence", _seedShown, _seedFrames), ("World name", _nameShown, _nameFrames) })
+            {
+                var line = $"{what} on screen {shown / (float)Fps:F1} s of {of / (float)Fps:F1} s of wide shots with it on the page";
+                if (of == 0) { Debug.Log($"[DemoCapture] Subjects: {line}."); continue; }
+                Debug.Log($"[DemoCapture] Subjects: {line} ({shown / (float)of:P0}).");
+                if (shown < SubjectShare * of)
+                    _subjectFailures.Add($"{what.ToLowerInvariant()}: on screen {shown / (float)Fps:F1} s of {of / (float)Fps:F1} s, under {SubjectShare:P0}");
+            }
+        }
+
         /// <summary>The bookmark (ribbon, tag and label) a tab label belongs to, or null for any other text.</summary>
         private static Transform Bookmark(Component text)
         {
             var target = text != null ? text.GetComponentInParent<HandTargetable>() : null;
             if (target == null || target.kind != TargetKind.Book) return null;
             return target.id == BookView.NewPageId || target.id == BookView.ChronicleId || target.id == BookView.ComfortId ? target.transform : null;
+        }
+
+        // ---- the rainbow's line: said once the arc is whole, and kept off the arc -----------------------------------
+        // Round 7 put the villager's rainbow line up while the arc was still inking in, and the slip then sat on the arc and
+        // on the volcano the line names. Now the line waits for the arc (HoldRainbowLine), and a frame whose slips cover more
+        // than RainbowCoverShare of the arc as the camera sees it, or more than half of a named landmark (the volcano, the
+        // building the line says the rainbow stands behind), is counted (NoteRainbowCover); too many fail the film.
+
+        /// <summary>Run on every frame of every shot, after the app's frame and before the text check, while set.</summary>
+        private Action _eachFrame;
+        /// <summary>Seconds the sun palm shot lasts, and how far into it the palm is given (the sun comes out).</summary>
+        private const float SunPalmSeconds = 1.2f, SunPalmAt = 0.6f;
+        /// <summary>The share of the arc's points on screen a frame's slips may cover.</summary>
+        private const float RainbowCoverShare = 0.25f;
+        /// <summary>Frames the slips may cover more than RainbowCoverShare of the arc: the one a slip goes up on and the next.</summary>
+        private const int RainbowCoverFrames = 2;
+        /// <summary>The share of a landmark's outline a slip must lie over for the frame to count as covering it.</summary>
+        private const float LandmarkCoverShare = 0.5f;
+        /// <summary>Frames a slip may cover a landmark.</summary>
+        private const int LandmarkCoverFrames = 10;
+
+        private HashSet<VillagerView> _talkingBefore;
+        private float _arcSeenAt = -1f;
+        private VillagerView _rainbowSpeaker;
+        private string _rainbowWords;
+        private bool _rainbowSaidAgain;
+        private int _arcFrames, _arcCovered, _landmarkCovered;
+        private float _arcWorst, _landmarkWorst;
+        private string _landmarkWorstName;
+        private readonly List<Vector3> _arcVertices = new List<Vector3>();
+        private readonly List<Vector3> _landmarkPoints = new List<Vector3>();
+        private readonly List<Rect> _slipRects = new List<Rect>();
+
+        private void ResetRainbowLine(HashSet<VillagerView> talking)
+        {
+            _talkingBefore = talking;
+            _arcSeenAt = -1f;
+            _rainbowSpeaker = null;
+            _rainbowWords = null;
+            _rainbowSaidAgain = false;
+            _arcFrames = _arcCovered = _landmarkCovered = 0;
+            _arcWorst = _landmarkWorst = 0f;
+            _landmarkWorstName = null;
+        }
+
+        private RainbowView Arc() => _app.weather != null ? _app.weather.Rainbow : null;
+
+        /// <summary>Whether the rainbow is up and still inking in (with two frames to spare), by when the film first saw it.</summary>
+        private bool RainbowInking() =>
+            Arc() != null && _arcSeenAt >= 0f && Time.time - _arcSeenAt < Worldsmith.Core.Design.RainbowArc.InkSeconds + 2f / Fps;
+
+        /// <summary>
+        /// While the arc inks in, every speech slip is kept down; the first line a villager who wasn't already talking
+        /// says meanwhile (the rainbow's line) is held, and said again, word for word, the frame the arc is whole.
+        /// </summary>
+        private void HoldRainbowLine()
+        {
+            if (Arc() == null) { if (!_rainbowSaidAgain) _arcSeenAt = -1f; return; }
+            if (_arcSeenAt < 0f) _arcSeenAt = Time.time;
+            if (RainbowInking())
+            {
+                var live = VillagerView.Live;
+                for (var i = live.Count - 1; i >= 0; i--)
+                {
+                    var v = live[i];
+                    if (v == null || !v.Speaking) continue;
+                    if (_rainbowWords == null && (_talkingBefore == null || !_talkingBefore.Contains(v)))
+                    {
+                        var words = SpokenWords(v);
+                        if (!string.IsNullOrWhiteSpace(words))
+                        {
+                            _rainbowSpeaker = v;
+                            _rainbowWords = words;
+                            Debug.Log($"[DemoCapture] Rainbow: {v.name} spoke up while the arc was still inking in; the line is held until it is whole.");
+                        }
+                    }
+                    WorldsmithApp.HushVillager(v);
+                }
+                return;
+            }
+            if (_rainbowWords == null || _rainbowSaidAgain || _rainbowSpeaker == null) return;
+            _rainbowSaidAgain = true;
+            _rainbowSpeaker.Speak(_rainbowWords);
+            Debug.Log($"[DemoCapture] Rainbow: the arc is whole after {Time.time - _arcSeenAt:F2} s; {_rainbowSpeaker.name} says the held line now.");
+        }
+
+        private static string SpokenWords(VillagerView v)
+        {
+            foreach (var t in v.GetComponentsInChildren<TMP_Text>(true))
+                if (t != null && t.name == "Caption") return t.text;
+            return null;
+        }
+
+        /// <summary>
+        /// Counts this frame against the rainbow gate when the arc is whole and a slip is up: the share of the arc's points
+        /// on screen that lie under a slip, and the share of each landmark's outline (the volcano's tiers, the building the
+        /// line names) that does.
+        /// </summary>
+        private void NoteRainbowCover()
+        {
+            var arc = Arc();
+            if (arc == null || RainbowInking()) return;
+            _slipRects.Clear();
+            foreach (var v in VillagerView.Live)
+            {
+                if (v == null || !v.Speaking || !v.TrySlipCorners(_slipCorners)) continue;
+                _landmarkPoints.Clear();
+                _landmarkPoints.AddRange(_slipCorners);
+                if (ViewRect(_landmarkPoints, out var slip)) _slipRects.Add(slip);
+            }
+            if (_slipRects.Count == 0) return;
+
+            // The arc: its strips' own vertices, a few dozen of each, where the camera sees them.
+            int seen = 0, under = 0;
+            foreach (var mf in arc.GetComponentsInChildren<MeshFilter>())
+            {
+                var r = mf.GetComponent<Renderer>();
+                if (mf.sharedMesh == null || r == null || !r.enabled) continue;
+                _arcVertices.Clear();
+                mf.sharedMesh.GetVertices(_arcVertices);
+                var step = Mathf.Max(1, _arcVertices.Count / 48);
+                var toWorld = mf.transform.localToWorldMatrix;
+                for (var i = 0; i < _arcVertices.Count; i += step)
+                {
+                    var p = _cam.WorldToViewportPoint(toWorld.MultiplyPoint3x4(_arcVertices[i]));
+                    if (p.z <= _cam.nearClipPlane || p.x < 0f || p.x > 1f || p.y < 0f || p.y > 1f) continue;
+                    seen++;
+                    foreach (var rect in _slipRects)
+                        if (rect.Contains(new Vector2(p.x, p.y))) { under++; break; }
+                }
+            }
+            if (seen >= 8)
+            {
+                _arcFrames++;
+                var share = under / (float)seen;
+                _arcWorst = Mathf.Max(_arcWorst, share);
+                if (share > RainbowCoverShare) _arcCovered++;
+            }
+
+            // The landmarks.
+            var island = _app.director != null ? _app.director.island : null;
+            if (island == null) return;
+            var worst = 0f;
+            string worstName = null;
+            _landmarkPoints.Clear();
+            foreach (var r in island.GetComponentsInChildren<Renderer>())
+                if (r != null && r.enabled && r.name.StartsWith("Volcano", StringComparison.Ordinal)) AddCorners(r.bounds, _landmarkPoints);
+            if (LandmarkUnder(_landmarkPoints, out var volcano) && volcano > worst) { worst = volcano; worstName = "the volcano"; }
+            var named = _app.director.Simulation != null ? _app.director.Simulation.RainbowPlace : null;
+            var place = named != null ? island.FindStructure(named.id) : null;
+            if (place != null)
+            {
+                _landmarkPoints.Clear();
+                foreach (var r in place.GetComponentsInChildren<Renderer>())
+                    if (r != null && r.enabled && r.bounds.size.sqrMagnitude > 1e-10f) AddCorners(r.bounds, _landmarkPoints);
+                if (LandmarkUnder(_landmarkPoints, out var building) && building > worst) { worst = building; worstName = $"the {named.kind}"; }
+            }
+            if (worst > _landmarkWorst) { _landmarkWorst = worst; _landmarkWorstName = worstName; }
+            if (worst > LandmarkCoverShare) _landmarkCovered++;
+        }
+
+        /// <summary>The share of a landmark's outline on screen (the points' rectangle) under this frame's slips.</summary>
+        private bool LandmarkUnder(List<Vector3> points, out float share)
+        {
+            share = 0f;
+            if (points.Count == 0 || !ViewRect(points, out var at)) return false;
+            var area = at.width * at.height;
+            if (area <= 1e-6f || at.xMax < 0f || at.xMin > 1f || at.yMax < 0f || at.yMin > 1f) return false;
+            var under = 0f;
+            foreach (var rect in _slipRects) under += OverlapArea(rect, at);
+            share = Mathf.Min(1f, under / area);
+            return true;
+        }
+
+        /// <summary>Logs the rainbow gate and fails the film if the slips sat on the arc or a landmark too long.</summary>
+        private void LogRainbowCover()
+        {
+            if (_arcFrames == 0)
+            {
+                Debug.Log("[DemoCapture] Rainbow cover: no frame had a whole arc and a slip on screen together.");
+                return;
+            }
+            Debug.Log($"[DemoCapture] Rainbow cover: over {_arcFrames} frames with the arc whole and a slip up, the slips covered more than " +
+                      $"{RainbowCoverShare:P0} of the arc on {_arcCovered} (at worst {_arcWorst:P0}), and more than {LandmarkCoverShare:P0} of a " +
+                      $"landmark on {_landmarkCovered} (at worst {_landmarkWorst:P0}{(_landmarkWorstName != null ? " of " + _landmarkWorstName : "")}).");
+            if (_arcCovered > RainbowCoverFrames)
+                _subjectFailures.Add($"rainbow: a speech slip covered more than {RainbowCoverShare:P0} of the arc on {_arcCovered} frames (at worst {_arcWorst:P0})");
+            if (_landmarkCovered > LandmarkCoverFrames)
+                _subjectFailures.Add($"rainbow: a speech slip covered {_landmarkWorstName ?? "a landmark"} on {_landmarkCovered} frames (at worst {_landmarkWorst:P0})");
         }
 
         // ---- the shrine: seen as it rises -------------------------------------------------------------------
@@ -1255,18 +1727,28 @@ namespace Worldsmith.Tests
 
         /// <summary>
         /// Whether the shrine is on screen this frame: all of it inside the frame (TextSafe in from the edges), standing
-        /// (past half its height as it pops up), and no speech slip (its words, with the paper round them) lying over more
-        /// than a sliver of it.
+        /// (past half its height as it pops up), big enough to read (ShrineLeastHeight of the frame high), in plain sight
+        /// (ShrineSeen), and no speech slip (its words, with the paper round them) lying over more than a sliver of it.
+        /// Why the last frame that failed failed is kept in _shrineWhy for the log.
         /// </summary>
         private bool ShrineClear(Transform shrine)
         {
-            if (shrine == null || !shrine.gameObject.activeInHierarchy || shrine.localScale.y < 0.5f) return false;
+            if (shrine == null || !shrine.gameObject.activeInHierarchy || shrine.localScale.y < 0.5f) return Miss("not standing yet");
             _shrineCorners.Clear();
+            var have = false;
+            var box = default(Bounds);
             foreach (var r in shrine.GetComponentsInChildren<Renderer>())
-                if (r != null && r.enabled && r.bounds.size.sqrMagnitude > 1e-10f) AddCorners(r.bounds, _shrineCorners);
-            if (!ViewRect(_shrineCorners, out var at) || !Inside(at, TextSafe)) return false;
+            {
+                if (r == null || !r.enabled || r.bounds.size.sqrMagnitude <= 1e-10f) continue;
+                AddCorners(r.bounds, _shrineCorners);
+                if (have) box.Encapsulate(r.bounds); else { box = r.bounds; have = true; }
+            }
+            if (!have) return Miss("nothing drawn");
+            if (!ViewRect(_shrineCorners, out var at) || !Inside(at, TextSafe)) return Miss("not all in frame");
             var area = at.width * at.height;
-            if (area <= 0f) return false;
+            if (area <= 0f) return Miss("not in frame");
+            if (at.height < ShrineLeastHeight) return Miss($"{at.height:P1} of the frame high");
+            if (!ShrineSeen(shrine, box)) return Miss("behind something");
             var villagers = _app.director != null ? _app.director.Villagers : null;
             if (villagers == null) return true;
             foreach (var v in villagers)
@@ -1277,10 +1759,109 @@ namespace Worldsmith.Tests
                     if (t == null || t.name != "Caption" || !Showing(t)) continue;
                     var tr = t.GetComponent<Renderer>();
                     if (tr == null || !tr.enabled || !ScreenRect(t, out var words)) continue;
-                    if (OverlapArea(Grow(words, 0.015f), at) > 0.1f * area) return false;
+                    if (OverlapArea(Grow(words, 0.015f), at) > 0.1f * area) return Miss($"under {v.name}'s slip");
                 }
             }
             return true;
+        }
+
+        /// <summary>The least height of the frame the shrine must fill to count as seen (round 7's was a few pixels).</summary>
+        private const float ShrineLeastHeight = 0.04f;
+        /// <summary>Of the points ShrineSeen sights, how many must be in plain sight.</summary>
+        private const int ShrineSightsNeeded = 3;
+        private string _shrineWhy;
+        private static readonly RaycastHit[] ShrineHits = new RaycastHit[32];
+
+        private bool Miss(string why)
+        {
+            _shrineWhy = why;
+            return false;
+        }
+
+        /// <summary>
+        /// Whether the camera sees the shrine itself and not something in front of it: sight lines from the camera to its
+        /// middle and to four points around it (most of the way to its edges, across and up as the camera sees them) are
+        /// cast against the island's real geometry (EnsureSightColliders), the villagers and the buildings, and at least
+        /// ShrineSightsNeeded of them must reach it. The ground's own pick box (the island's whole height) is passed over,
+        /// as is anything of the shrine's.
+        /// </summary>
+        private bool ShrineSeen(Transform shrine, Bounds box)
+        {
+            EnsureSightColliders();
+            var from = _cam.transform.position;
+            var right = _cam.transform.right;
+            var up = _cam.transform.up;
+            var across = 0.6f * Vector3.Dot(box.extents, new Vector3(Mathf.Abs(right.x), Mathf.Abs(right.y), Mathf.Abs(right.z)));
+            var high = 0.6f * Vector3.Dot(box.extents, new Vector3(Mathf.Abs(up.x), Mathf.Abs(up.y), Mathf.Abs(up.z)));
+            var seen = 0;
+            for (var k = 0; k < 5; k++)
+            {
+                var to = box.center;
+                if (k == 1) to += right * across;
+                else if (k == 2) to -= right * across;
+                else if (k == 3) to += up * high;
+                else if (k == 4) to -= up * high;
+                if (SightTo(from, to, shrine)) seen++;
+                if (seen >= ShrineSightsNeeded) return true;
+                if (seen + (4 - k) < ShrineSightsNeeded) return false;
+            }
+            return seen >= ShrineSightsNeeded;
+        }
+
+        private static bool SightTo(Vector3 from, Vector3 to, Transform target)
+        {
+            var d = to - from;
+            var length = d.magnitude - 0.004f;
+            if (length <= 0f) return true;
+            var n = Physics.RaycastNonAlloc(from, d / d.magnitude, ShrineHits, length, ~0, QueryTriggerInteraction.Collide);
+            for (var i = 0; i < n; i++)
+            {
+                var t = ShrineHits[i].transform;
+                if (t == null || t.IsChildOf(target)) continue;
+                var pick = ShrineHits[i].collider.GetComponent<HandTargetable>();
+                if (pick != null && pick.kind == TargetKind.Ground) continue;
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>The middle of what is drawn of the shrine (its renderers' bounds), or its foot if nothing is.</summary>
+        private static Vector3 ShrineCentre(Transform shrine)
+        {
+            var have = false;
+            var box = default(Bounds);
+            foreach (var r in shrine.GetComponentsInChildren<Renderer>())
+            {
+                if (r == null || !r.enabled || r.bounds.size.sqrMagnitude <= 1e-10f) continue;
+                if (have) box.Encapsulate(r.bounds); else { box = r.bounds; have = true; }
+            }
+            return have ? box.center : shrine.position;
+        }
+
+        // The push-in on the shrine after the rainbow line: how long, and from how far to how far.
+        private const float ShrinePushSeconds = 1.2f, ShrinePushFrom = 0.3f, ShrinePushTo = 0.2f;
+
+        /// <summary>
+        /// The side to push in on the shrine from: of yaws around the one given (the rainbow shot's), the first whose start
+        /// and end of the push-in both see the shrine in plain sight; the one given if none does.
+        /// </summary>
+        private float ShrineSide(Transform shrine, Vector3 at, float near)
+        {
+            EnsureSightColliders();
+            foreach (var turn in new[] { 0f, 20f, -20f, 40f, -40f, 60f, -60f, 90f, -90f, 120f, -120f, 150f, -150f, 180f })
+            {
+                var yaw = near + turn;
+                var clear = true;
+                foreach (var (distance, height) in new[] { (ShrinePushFrom, 0.1f), (ShrinePushTo, 0.07f) })
+                {
+                    var dir = Quaternion.AngleAxis(yaw, _anchor.up) * -_anchor.forward;
+                    var from = at + dir * distance + _anchor.up * height;
+                    if (!SightTo(from, at, shrine)) { clear = false; break; }
+                }
+                if (clear) return yaw;
+            }
+            Debug.LogWarning("[DemoCapture] Shrine: no side gives the push-in a clear view; pushing in from the rainbow shot's side.");
+            return near;
         }
 
         // ---- the stretch: where the ghost hands pull apart ------------------------------------------------------
@@ -1310,8 +1891,10 @@ namespace Worldsmith.Tests
         /// side, each hand standing up and out from its pinch at GhostHand.StretchScale) stays inside the frame, lies over
         /// the pages as the camera sees it (StretchOverPaper of its outline: round 6 put the hands in the void past the far
         /// edge), covers no words at all (every text on show, a margin round each), and as little as it can of a standing
-        /// rainbow and the island, nearest the island among equals. Over the island the hands' pinch keeps clear of the
-        /// roofs. Round 5 put them on the seed sentence; round 8 on its last words (cost 0.207).
+        /// rainbow and the island, nearest the island among equals. Open paper means paper: the island's footprint, as the
+        /// camera sees it, is not (OverPaper), and no part of the hands' reach may go into the island, a building or below
+        /// the paper (IntoThings): round 7 stood them over the village and into a roof. Round 5 put them on the seed
+        /// sentence; round 8 on its last words (cost 0.207).
         /// </summary>
         private Vector3 StretchSpot(Action<float> frame, out float wider)
         {
@@ -1330,6 +1913,7 @@ namespace Worldsmith.Tests
             var others = new List<(Rect rect, float weight)>();
             var corners = new List<Vector3>();
             var offPaper = 0;
+            var intoThings = 0;
             // Round 10 put the hands on the seed sentence (cost 0.0161, "no words covered"): the sun and rainbow shots' plans
             // had kept the page text down, and it was still down here, so the hands were placed as if the page had no words,
             // and then the stretch shot's own plan showed it again under them. The words the stretch must keep clear of are
@@ -1395,6 +1979,7 @@ namespace Worldsmith.Tests
                             }
                             if (!StretchReach(at, cam, up, corners) || !ViewRect(corners, out var reach)) continue;
                             if (reach.xMin < 0.04f || reach.xMax > 0.96f || reach.yMin < 0.04f || reach.yMax > 0.96f) continue;
+                            if (IntoThings(corners)) { intoThings++; continue; }
                             if (OverPaper(corners) < StretchOverPaper) { offPaper++; continue; }
                             tried++;
                             var covered = 0f;
@@ -1409,7 +1994,7 @@ namespace Worldsmith.Tests
             // The shot is framed afresh by its own first frame; leave the camera where the chosen framing put it meanwhile.
             frame(wider);
             Debug.Log($"[DemoCapture] Stretch hands at {(_anchor.InverseTransformPoint(best)).ToString("F2")} in the atlas's frame, " +
-                      $"the shot {wider * 100f:F0}% wider, clear of {words.Count} texts ({tried} spots over the paper and clear of the edge tried, {offPaper} off the paper, cost {bestCost:F4}, " +
+                      $"the shot {wider * 100f:F0}% wider, clear of {words.Count} texts ({tried} spots over the paper and clear of the edge tried, {offPaper} off the paper or over the island, {intoThings} into the island, a building or the paper, cost {bestCost:F4}, " +
                       $"{(bestWords > 0f ? $"covering {bestWords:F4} of the frame's words" : "no words covered")}).");
             return best;
         }
@@ -1434,7 +2019,9 @@ namespace Worldsmith.Tests
                 foreach (var side in new[] { -1f, 1f })
                 {
                     var tip = centre + right * (side * half);
-                    var hand = tip + (right * (side * 0.82f) + up * 0.57f) * length; // the hand stands up and out from its pinch
+                    // The hand lies the other way from its pinch than its fingers point (GhostHand.StretchFingers): up, out
+                    // and a little away from the viewer.
+                    var hand = tip - GhostHand.StretchFingers(right, up, toward, side) * length;
                     foreach (var p in new[] { tip, hand })
                         for (var k = 0; k < 8; k++)
                             into.Add(p + up * (k % 2 == 0 ? -margin : margin) + toward * ((k / 2) % 2 == 0 ? -margin : margin)
@@ -1448,8 +2035,9 @@ namespace Worldsmith.Tests
 
         /// <summary>
         /// The share of some world points that lie over the open pages as the film camera sees them: the line from the camera
-        /// through each point, carried on to the paper's plane, lands inside the two pages (a little in from their edges).
-        /// A point the line meets the paper in front of, or never meets, is over the room, not the paper.
+        /// through each point, carried on to the paper's plane, lands inside the two pages (a little in from their edges)
+        /// without passing through the island (IslandBox) on the way. A point the line meets the paper in front of, or never
+        /// meets, is over the room, not the paper; one with the island behind it, or in it, is over the island.
         /// </summary>
         private float OverPaper(List<Vector3> points)
         {
@@ -1459,6 +2047,7 @@ namespace Worldsmith.Tests
             var eye = _cam.transform.position;
             var halfW = _app.book.pageWidth - 0.005f;
             var halfD = _app.book.pageDepth * 0.5f - 0.005f;
+            var haveIsland = IslandBox(out var island, out var islandBox);
             var over = 0;
             foreach (var w in points)
             {
@@ -1466,10 +2055,60 @@ namespace Worldsmith.Tests
                 if (d.sqrMagnitude < 1e-10f) continue;
                 var ray = new Ray(eye, d.normalized);
                 if (!plane.Raycast(ray, out var along) || along * along < d.sqrMagnitude) continue; // the paper is in front of it
-                var local = book.InverseTransformPoint(ray.GetPoint(along));
-                if (Mathf.Abs(local.x) <= halfW && Mathf.Abs(local.z) <= halfD) over++;
+                var hit = ray.GetPoint(along);
+                var local = book.InverseTransformPoint(hit);
+                if (Mathf.Abs(local.x) > halfW || Mathf.Abs(local.z) > halfD) continue;
+                if (haveIsland && IslandBetween(island, islandBox, w, hit)) continue;
+                over++;
             }
             return over / (float)points.Count;
+        }
+
+        /// <summary>
+        /// The island's footprint as a box in its own space: a little wider than its square, from just under its foot to
+        /// above the volcano's crown (BiomeDressing.VolcanoHeight over its top) with room for the roofs and the shrine.
+        /// </summary>
+        private bool IslandBox(out Transform island, out Bounds box)
+        {
+            var built = _app.director != null ? _app.director.island : null;
+            island = built != null && built.gameObject.activeInHierarchy ? built.transform : null;
+            box = default;
+            if (island == null) return false;
+            var half = built.islandSize * 0.5f * 1.05f;
+            var top = built.TopY + BiomeDressing.VolcanoHeight + 0.03f;
+            box = new Bounds(new Vector3(0f, (top - 0.01f) * 0.5f, 0f), new Vector3(half * 2f, top + 0.01f, half * 2f));
+            return true;
+        }
+
+        /// <summary>Whether the island's box lies on the line from a point to where the camera's line through it meets the paper.</summary>
+        private static bool IslandBetween(Transform island, Bounds box, Vector3 point, Vector3 paper)
+        {
+            var a = island.InverseTransformPoint(point);
+            if (box.Contains(a)) return true;
+            var d = island.InverseTransformPoint(paper) - a;
+            var length = d.magnitude;
+            if (length < 1e-6f) return false;
+            return box.IntersectRay(new Ray(a, d / length), out var along) && along <= length;
+        }
+
+        /// <summary>
+        /// Whether any of the points (the hands' reach, StretchReach) lies in the island (its box, a centimetre wider), in a
+        /// building's box, or under the paper: a hand is to stand over open paper, not in the village or through the page.
+        /// </summary>
+        private bool IntoThings(List<Vector3> points)
+        {
+            var haveIsland = IslandBox(out var island, out var islandBox);
+            if (haveIsland) islandBox.Expand(0.02f);
+            var book = _app.book.transform;
+            var paper = book.TransformPoint(new Vector3(0f, BookPageTop, 0f));
+            var buildings = BuildingBoxes();
+            foreach (var p in points)
+            {
+                if (Vector3.Dot(p - paper, book.up) < 0f) return true;
+                if (haveIsland && islandBox.Contains(island.InverseTransformPoint(p))) return true;
+                foreach (var b in buildings) if (b.Contains(p)) return true;
+            }
+            return false;
         }
 
         // The least share of the shown ghost hands' boxes (every piece's corners) that must lie over the paper on every
@@ -1539,9 +2178,19 @@ namespace Worldsmith.Tests
         private readonly List<Vector3> _handCorners = new List<Vector3>();
         private int _textChecks;
 
+        /// <summary>
+        /// Frames after a cut in which no text problem at all is let pass, cards on their way out included: a shot that
+        /// opens on cut or colliding words is seen as a flash however short (round 7 opened the reply shot on three huge
+        /// cards cut by the frame, 5 frames, under LastingFrames). Checked on every one of these frames.
+        /// </summary>
+        private const int OpeningFrames = 6;
+        private int _shotStart;   // the frame the shot now filming was cut to
+
+        private bool Opening => _frame - _shotStart < OpeningFrames;
+
         private void CheckText()
         {
-            if (_frame % TextEvery != 0) return;
+            if (_frame % TextEvery != 0 && !Opening) return;
             _textChecks++;
             _textSeen.Clear();
             _shown.Clear();
@@ -1564,7 +2213,7 @@ namespace Worldsmith.Tests
                 var outX = Mathf.Max(0f, -rect.xMin) + Mathf.Max(0f, rect.xMax - 1f);
                 var outY = Mathf.Max(0f, -rect.yMin) + Mathf.Max(0f, rect.yMax - 1f);
                 if (outX > 0.02f * rect.width || outY > 0.02f * rect.height)
-                    TextProblem(t, kind, "is cut by the frame's edge", serious: !_leaving.Contains(t));
+                    TextProblem(t, kind, "is cut by the frame's edge", serious: Opening || !_leaving.Contains(t));
                 else if (rect.xMin < TextSafe || rect.xMax > 1f - TextSafe || rect.yMin < TextSafe || rect.yMax > 1f - TextSafe)
                     TextProblem(t, kind, "runs out of the safe area", serious: false);
             }
@@ -1576,7 +2225,7 @@ namespace Worldsmith.Tests
                     if (_shown[b].kind == "text") continue;
                     if (!Overlap(_shown[a].rect, _shown[b].rect)) continue;
                     TextProblem(_shown[a].text, _shown[a].kind, $"overlaps the {_shown[b].kind} \"{Snippet(_shown[b].text)}\"",
-                                serious: !_leaving.Contains(_shown[a].text) && !_leaving.Contains(_shown[b].text));
+                                serious: Opening || (!_leaving.Contains(_shown[a].text) && !_leaving.Contains(_shown[b].text)));
                 }
             }
             // Any words under the ghost hand: each of its pieces (palm, fingers) as a rectangle on screen.
@@ -1648,6 +2297,16 @@ namespace Worldsmith.Tests
             _textCounts[_shotName] = n + 1;
             if (_textLogged.Add(key)) Debug.LogWarning($"[DemoCapture] Text: {key} (frame {_frame}).");
             if (!serious || !_textSeen.Add(key)) return;
+            // In a shot's opening frames nothing is let pass: a flash of cut or colliding words fails the film at once.
+            if (Opening)
+            {
+                var opening = key + $" in the first {OpeningFrames} frames after the cut";
+                if (!_textLasting.Contains(opening))
+                {
+                    _textLasting.Add(opening);
+                    Debug.LogWarning($"[DemoCapture] Text: on a cut, fails the film: {opening} (frame {_frame}, {_frame - _shotStart} after the cut).");
+                }
+            }
             _textRuns.TryGetValue(key, out var run);
             _textRuns[key] = ++run;
             // Seen on this many checks in a row: it has lasted (run - 1) * TextEvery + 1 frames at least.
@@ -1679,10 +2338,24 @@ namespace Worldsmith.Tests
                       $"{(total > 0 ? ": " + sb : "")}; {_slipsHushed} cut slips taken down; labels: {_labelsPlanned} kept off for whole shots, " +
                       $"{_labelsKeptDown} kept down as they appeared, {_labelsDropped} taken down mid-shot" +
                       $"{(_labelDrops.Count > 0 ? " (" + string.Join("; ", _labelDrops) + ")" : "")}; " +
-                      $"{_textLasting.Count} lasted more than {LastingFrames} frames{(_textLasting.Count > 0 ? ": " + string.Join("; ", _textLasting) : "")}.");
+                      $"{_textLasting.Count} lasted more than {LastingFrames} frames or showed in a shot's first {OpeningFrames}{(_textLasting.Count > 0 ? ": " + string.Join("; ", _textLasting) : "")}.");
         }
 
         private void Still(string name) => Write(_stillRt, _stillTex, Path.Combine(_stills, name + ".png"), jpg: false);
+
+        /// <summary>The chronicle shot's length: its last FilmFade.FadeOutSeconds fade the film out.</summary>
+        private const float ChronicleSeconds = 6f;
+        /// <summary>How much of the picture a written frame keeps (1 but in the closing fade); stills are never faded.</summary>
+        private float _fadeLevel = 1f;
+
+        /// <summary>Darkens the frame just read back toward black by the closing fade (RGB24, scaled in place).</summary>
+        private void FadeFrame(Texture2D tex)
+        {
+            if (_fadeLevel >= 0.999f) return;
+            var k = Mathf.Clamp01(_fadeLevel);
+            var data = tex.GetRawTextureData<byte>();
+            for (var i = 0; i < data.Length; i++) data[i] = (byte)(data[i] * k + 0.5f);
+        }
 
         private void Write(RenderTexture rt, Texture2D tex, string path, bool jpg)
         {
@@ -1691,6 +2364,7 @@ namespace Worldsmith.Tests
             var previous = RenderTexture.active;
             RenderTexture.active = rt;
             tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, false);
+            if (jpg) FadeFrame(tex);
             tex.Apply(false);
             RenderTexture.active = previous;
             _cam.targetTexture = null;
@@ -1799,6 +2473,7 @@ namespace Worldsmith.Tests
         {
             foreach (var c in _addedColliders) if (c != null) UnityEngine.Object.Destroy(c.gameObject);
             _addedColliders.Clear();
+            _sightColliders = false; // a later sight test (the shrine's) gives them back, with whatever has been built since
             Physics.SyncTransforms();
         }
 
@@ -2096,6 +2771,41 @@ namespace Worldsmith.Tests
             return false;
         }
 
+        // ---- the whisper choice ---------------------------------------------------------------------------------
+        private const float WhisperShotSeconds = 2.4f;    // the fan up, the hand reaching in, and the pinch closing on a card
+        private const float WhisperHandAt = 1.3f;         // when the ghost hand starts to reach for the card, seconds in
+        private const float WhisperFoldMinSeconds = 0.3f; // the least the camera holds on the fan as it folds
+        private const float WhisperFoldMaxSeconds = 0.6f; // ... and the most, waiting for the last card to go
+
+        /// <summary>
+        /// The whisper card the film takes: the one that names Ilsa, else one that names another villager of this world (a
+        /// rumour about a neighbour makes the reply that sounds most like a person), else the bottom card of the stack.
+        /// </summary>
+        private static CardView WhisperCardToTake(Transform island, List<Worldsmith.Core.VillagerPlan> villagers, string heroName)
+        {
+            CardView named = null;
+            foreach (var c in UnityEngine.Object.FindObjectsByType<CardView>())
+            {
+                if (c == null || string.IsNullOrEmpty(c.Text) || c.transform.parent != island || c.Leaving) continue;
+                if (c.Text.IndexOf("Ilsa", StringComparison.Ordinal) >= 0) return c;
+                if (named != null || villagers == null) continue;
+                foreach (var v in villagers)
+                {
+                    if (v == null || string.IsNullOrEmpty(v.name) || (heroName != null && heroName.IndexOf(v.name, StringComparison.Ordinal) >= 0)) continue;
+                    if (c.Text.IndexOf(v.name, StringComparison.Ordinal) >= 0) { named = c; break; }
+                }
+            }
+            return named ?? LowestWhisperCard(island);
+        }
+
+        /// <summary>Whether any whisper card still hangs on the island (folding or flying included).</summary>
+        private static bool WhisperCardsShowing(Transform island)
+        {
+            foreach (var c in UnityEngine.Object.FindObjectsByType<CardView>())
+                if (c != null && c.transform.parent == island && c.isActiveAndEnabled) return true;
+            return false;
+        }
+
         /// <summary>The bottom card of the whisper stack hung on the island (the first of the three).</summary>
         private static CardView LowestWhisperCard(Transform island)
         {
@@ -2118,6 +2828,8 @@ namespace Worldsmith.Tests
 
         private const float FilmHoursPerSecond = 0.25f; // 8:00 to about 18:00 across the day shots
         private const float HeldHour = 11f, NightHour = 20f;
+        // Dawn at the start of the bridge shot: from this hour (still full night, Daylight's Night 1) up to HeldHour.
+        private const float DawnFromHour = 4.8f, DawnSeconds = 1.4f;
 
         /// <summary>Holds the island's light at late morning, whatever the village clock says.</summary>
         private void HoldDaylight()
