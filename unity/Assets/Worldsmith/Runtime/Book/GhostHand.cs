@@ -24,21 +24,27 @@ namespace Worldsmith.Book
     /// of two segments, every piece the same cream card rimmed in ink (no coloured fingertips), so it reads as a paper
     /// hand (not a mitten, a glove or clip art) at arm's length, drawn at four fifths of a real hand's size. Each gesture
     /// has its own pose: a pinch closes index and thumb with the other fingers folded in, a point holds the index
-    /// straight with the rest curled and the thumb tucked, an open hand spreads its fingers. Every pose stands up to the
-    /// viewer, the broad of the hand turned to them (see <see cref="Broadside"/>): it never lies flat on the table,
-    /// where it would read as a dropped glove.
+    /// straight with the rest curled and the thumb tucked, an open hand spreads its fingers. The pinch, the point, the
+    /// stretch and the swipe stand up to the viewer, the broad of the hand turned to them (see <see cref="Broadside"/>).
+    /// The weather palms lie level in the air over the island instead (see <see cref="Flat"/>), so the two read apart:
+    /// rain is a flat hand palm down, its back to the viewer and its fingers spread, pressing over the roofs; sun is a
+    /// flat hand palm up, its fingers cupped, lifting, with a small warm sun glowing off the palm (round 8 filmed both
+    /// as the same upright hand, a wave). Both are tipped toward the viewer so a low camera still sees the hand's face.
     /// It is opaque cream paper (depth-written, in the Geometry+50 queue) rimmed with an ink outline (a back-face
     /// shell, as OutlineShell draws), so it sorts like any other paper piece: it never turns text or the land
-    /// behind it see-through. It pops in and out by scale, not by alpha, so there is nothing to sort.
+    /// behind it see-through. It pops in and out by scale, not by alpha, so there is nothing to sort. The rim keeps a
+    /// least width in the world for the small hands seen from afar (the stretch and the weather palms, see
+    /// <see cref="RimFor"/>): round 8 filmed the stretch's hands as cream outlines on cream paper.
     /// It keeps off words: every frame it is moved aside (sideways or down) until it no longer covers a villager's
-    /// speech slip or a card's face as the viewer sees them (a card it pinches, it takes by its edge, from the side,
-    /// and keeps its palm off its face), and aside or up off the words printed on the book's pages and tabs (the seed
+    /// speech slip or a card's face as the viewer sees them (a card it pinches, it takes by an outer corner, coming in
+    /// from outside the card, and keeps its palm off its face), and aside or up off the words printed on the book's pages and tabs (the seed
     /// sentence, the footer, the ribbon labels; a label it pinches excepted), and it folds away while the villager it acts on is
     /// speaking (their reply), or while a slip it would cover is just going up.
     /// Built once from rounded paper slabs; nothing is allocated per frame.
     ///
-    /// Use it from anywhere: <c>GhostHand.Ensure().Show(GhostGesture.Pinch, target)</c>, then <c>Hide()</c>.
-    /// The coach (CoachView.Demonstrate) shows it beside each hint.
+    /// Use it from anywhere: <c>GhostHand.Ensure().Show(GhostGesture.Pinch, target)</c> (or <c>ShowPinch(card)</c>), then
+    /// <c>Hide()</c>. The coach (CoachView.Demonstrate) shows it beside each hint. It judges what covers what from
+    /// <see cref="ViewCamera"/> when one is set (a film camera), else from Camera.main.
     /// </summary>
     public sealed class GhostHand : MonoBehaviour
     {
@@ -80,7 +86,12 @@ namespace Worldsmith.Book
         private bool _coveredNewSlip, _pushTooFar;
         private float _begun;          // when the gesture now shown began
         private readonly Vector3[] _corners = new Vector3[4];
-        private CardView _pinchCard;   // the card a pinch takes by its edge, or null
+        private CardView _pinchCard;   // the card a pinch takes by its corner, or null
+        private CardView _heldCard;    // the card ShowPinch named, or null (then the card at the spot, if any)
+        private bool _cornerUp;        // the pinch takes the card's upper outer corner (as the viewer sees it), not its lower one
+        private Transform _glow;       // the small sun the palm-up hand lifts
+        private readonly List<(Transform rim, Vector3 size)> _rims = new List<(Transform, Vector3)>();
+        private float _rimApplied = -1f, _rimScale = -1f;
         private float _scale = HandScale; // the shown gesture's hand size
         private bool _onVillager;         // the gesture acts on a villager (it follows one), so the hand is island-sized
         private float _pinchSide = 1f;    // +1: a pinch comes in from the viewer's right; -1: from the left
@@ -95,13 +106,36 @@ namespace Worldsmith.Book
 
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int EmissionId = Shader.PropertyToID("_Emission");
         private static Material _paperMaterial, _inkMaterial;
 
         /// <summary>The ghost draws just after the world's opaque paper, with depth, so it sorts by depth like the rest.</summary>
         public const int RenderQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry + 50;
 
-        /// <summary>Width of the ink rim round every piece, metres.</summary>
+        /// <summary>Width of the ink rim round every piece, metres (in the hand's own size: it shrinks with a smaller hand).</summary>
         public const float InkRim = 0.0012f;
+
+        /// <summary>
+        /// The least width of the ink rim in the world, metres, for the stretch's two hands, filmed from a metre off over
+        /// cream paper: a line that still reads at that distance (at the book's size the rim is about a millimetre).
+        /// </summary>
+        public const float StretchInkRim = 0.0022f;
+
+        /// <summary>The least width of the ink rim in the world, metres, for the weather palms over the island.</summary>
+        public const float WeatherInkRim = 0.0018f;
+
+        /// <summary>
+        /// Degrees the flat weather palms are tipped toward the viewer from level: enough that a low camera sees the back
+        /// of the rain hand and the face of the sun hand, not their edges, and little enough that each still reads as a
+        /// hand held palm down or palm up.
+        /// </summary>
+        public const float PalmDownTilt = 30f, PalmUpTilt = 26f;
+
+        /// <summary>
+        /// The camera that sees the hand, when it is not Camera.main (a film camera that renders by hand): what covers a
+        /// word, which corner of a card to take, and which way is up on screen are judged from it.
+        /// </summary>
+        public static Camera ViewCamera;
 
         /// <summary>Thickness of the paper cut-out, metres (the palm's; a slim card, not a padded glove).</summary>
         public const float Thickness = 0.0039f;
@@ -210,6 +244,7 @@ namespace Worldsmith.Book
         public void Show(GhostGesture gesture, Vector3 at)
         {
             Begin(gesture);
+            _heldCard = null;
             _follow = null;
             _onVillager = false;
             _at = at;
@@ -221,10 +256,27 @@ namespace Worldsmith.Book
         {
             if (follow == null) { Hide(); return; }
             Begin(gesture);
+            _heldCard = null;
             _follow = follow;
             _onVillager = follow.GetComponentInParent<VillagerView>() != null;
             _offset = offset;
             _at = follow.position + offset;
+        }
+
+        /// <summary>
+        /// Pinch a card, following it as it lifts and presses: the hand takes it by the outer corner whose hand would lie
+        /// over nothing else that reads (another card's face, a speech slip), coming in from outside the card, so its
+        /// words stay in sight while it is chosen (round 8 laid the hand across the middle of the card it picked).
+        /// </summary>
+        public void ShowPinch(CardView card)
+        {
+            if (card == null) { Hide(); return; }
+            Begin(GhostGesture.Pinch);
+            _heldCard = card;
+            _follow = card.transform;
+            _onVillager = false;
+            _offset = Vector3.zero;
+            _at = card.transform.position;
         }
 
         /// <summary>Fade out.</summary>
@@ -264,8 +316,70 @@ namespace Worldsmith.Book
             _eyeLid = Part(_eye, "Lid", Lens, new Vector3(0f, 0f, -0.0025f), Quaternion.identity, new Vector3(0.037f, 0f, 0.002f),
                            paper, FolioPalette.PaperShade, list);
 
+            // The sun the palm-up hand lifts: a warm disc in a soft halo, lit from within (by day and night alike), no ink.
+            _glow = new GameObject("Sun glow").transform;
+            _glow.SetParent(transform, false);
+            var halo = Part(_glow, "Halo", PaperMeshes.Blot, Vector3.zero, Quaternion.Euler(-90f, 0f, 0f), new Vector3(0.05f, 0.0008f, 0.05f),
+                            paper, Color.Lerp(FolioPalette.Glow, FolioPalette.Paper, 0.35f), list);
+            Emit(halo, 0.55f);
+            var sun = Part(_glow, "Sun", PaperMeshes.Blot, new Vector3(0f, 0f, -0.0012f), Quaternion.Euler(-90f, 0f, 0f), new Vector3(0.03f, 0.0008f, 0.03f),
+                           paper, FolioPalette.Glow, list);
+            Emit(sun, 1.3f);
+            _glow.gameObject.SetActive(false);
+
+            // The hands' ink rims, to widen for a small hand seen from afar (RimFor); the eye keeps its own.
+            foreach (var mf in GetComponentsInChildren<MeshFilter>(true))
+                if (mf != null && mf.name == "Ink rim" && mf.sharedMesh != null && !mf.transform.IsChildOf(_eye))
+                    _rims.Add((mf.transform, mf.sharedMesh.bounds.size));
+
             _renderers = list.ToArray();
             SetScale(0f);
+        }
+
+        /// <summary>Light a piece gives off by day and night alike (the paper shader's _Emission), on its own block.</summary>
+        private static void Emit(Transform piece, float amount)
+        {
+            var r = piece != null ? piece.GetComponent<Renderer>() : null;
+            if (r == null || r.sharedMaterial == null || !r.sharedMaterial.HasProperty(EmissionId)) return;
+            Block.Clear();
+            r.GetPropertyBlock(Block);
+            Block.SetFloat(EmissionId, amount);
+            r.SetPropertyBlock(Block);
+        }
+
+        /// <summary>
+        /// The ink rim's width in the world for a gesture, metres: the stretch's and the weather palms' small hands keep a
+        /// rim that reads from where they are filmed (StretchInkRim, WeatherInkRim); every other hand keeps InkRim at its size.
+        /// </summary>
+        public static float RimFor(GhostGesture gesture, float scale)
+        {
+            switch (gesture)
+            {
+                case GhostGesture.Stretch: return Mathf.Max(StretchInkRim, InkRim * scale);
+                case GhostGesture.PalmDown:
+                case GhostGesture.PalmUp: return Mathf.Max(WeatherInkRim, InkRim * scale);
+                default: return InkRim * scale;
+            }
+        }
+
+        /// <summary>
+        /// Widens every hand piece's ink rim so it is <paramref name="world"/> metres wide at the hand's full size
+        /// (_scale); never narrower than it was built (InkRim). The thickness grows by half as much, so a hand seen edge-on
+        /// keeps a slim edge. Only when the gesture or its size changes, never per frame.
+        /// </summary>
+        private void ApplyRim(float world)
+        {
+            _rimApplied = world;
+            _rimScale = _scale;
+            var extra = Mathf.Max(0f, world / Mathf.Max(0.05f, _scale) - InkRim);
+            for (var i = 0; i < _rims.Count; i++)
+            {
+                var (rim, size) = _rims[i];
+                if (rim == null) continue;
+                rim.localScale = new Vector3(1f + 2f * extra / Mathf.Max(1e-5f, size.x),
+                                             1f + extra / Mathf.Max(1e-5f, size.y),
+                                             1f + 2f * extra / Mathf.Max(1e-5f, size.z));
+            }
         }
 
         private void OnDestroy()
@@ -291,7 +405,7 @@ namespace Worldsmith.Book
 
         private void Pose(float p)
         {
-            var cam = Camera.main;
+            var cam = ViewCamera != null ? ViewCamera : Camera.main;
             var viewer = cam != null ? cam.transform.position : _at - Vector3.forward * 0.5f;
             var up = Vector3.up;
             var toward = Vector3.ProjectOnPlane(_at - viewer, up);
@@ -308,16 +422,25 @@ namespace Worldsmith.Book
             var full = Mathf.SmoothStep(0f, 1f, _shown) * loop;
             var k = full * (1f - Mathf.SmoothStep(0f, 1f, _hush));
             _scale = ScaleFor(_gesture, _onVillager);
+            // A card smaller than a seed card (a whisper card) is taken by a smaller hand, so the hand isn't the size of the card.
+            var card = _gesture == GhostGesture.Pinch && !_onVillager ? CardToPinch() : null;
+            if (card != null) _scale *= Mathf.Clamp(CardWidth(card) / CardView.Size.x, 0.55f, 1f);
+            var rimWidth = RimFor(_gesture, _scale);
+            if (Mathf.Abs(rimWidth - _rimApplied) > 1e-6f || Mathf.Abs(_scale - _rimScale) > 1e-4f) ApplyRim(rimWidth);
             // A hand's reaches and lifts shrink with it, so a small hand doesn't come in from a giant's distance.
             var reachScale = _scale / HandScale;
-            // The side a pinch comes in from is picked while the hand is folded (each loop's start), so it never swaps mid-reach.
+            // Up as the viewer sees it, for a card's corners.
+            var screenUp = cam != null ? cam.transform.up : up;
+            // The side a pinch comes in from (and on a card, its corner) is picked while the hand is folded (each loop's
+            // start), so it never swaps mid-reach.
             if (_gesture != GhostGesture.Pinch) _pinchSide = 1f;
-            else if (p < 0.06f || k < 0.02f) _pinchSide = PinchSide(right);
+            else if (p < 0.06f || k < 0.02f) _pinchSide = card != null ? CardCorner(card, cam, right, screenUp, reachScale) : PinchSide(right);
             var fromLeft = _gesture == GhostGesture.Pinch && _pinchSide < 0f;
 
             SetActive(_right.Root, !fromLeft);
             SetActive(_left.Root, _gesture == GhostGesture.Stretch || fromLeft);
             SetActive(_eye, _gesture == GhostGesture.Look);
+            SetActive(_glow, _gesture == GhostGesture.PalmUp);
 
             switch (_gesture)
             {
@@ -330,37 +453,39 @@ namespace Worldsmith.Book
                     // villager whose slip hangs on that side it comes in from the left instead, with the left hand.
                     var reach = CubicBezier.EaseOut.Evaluate(Mathf.Clamp01(p / 0.35f));
                     var pinch = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.5f, p)) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.75f, 0.9f, p)));
-                    var target = PinchPoint(right, up);
+                    var target = PinchPoint(right, up, screenUp);
                     var side = fromLeft ? -1f : 1f;
                     var hand = fromLeft ? _left : _right;
-                    // A card is taken from the side, the hand lying nearly level beside it, so the hand stays beside the
-                    // column of seed cards instead of over the card behind it; anything else from above and the side.
+                    // A card is taken by its outer corner, the hand lying nearly level outside it and coming in from below
+                    // it (or from above, for the upper corner), as the viewer sees it, so the hand never lies over the card's
+                    // words; anything else from above and the side.
                     var rise = _pinchCard != null ? CardPinchRise : 0.7f;
-                    var rot = Broadside(target, viewer, -right * side - up * rise, true, 0.25f);
-                    var meet = target + up * 0.003f + (right * (0.75f * side) + up * (rise * 0.93f)) * Mathf.Lerp(0.06f * reachScale, 0f, reach);
+                    var lift = _pinchCard != null ? (_cornerUp ? screenUp : -screenUp) : up;
+                    var rot = Broadside(target, viewer, -right * side - lift * rise, true, 0.25f);
+                    var meet = target + up * 0.003f + (right * (0.75f * side) + lift * (rise * 0.93f)) * Mathf.Lerp(0.06f * reachScale, 0f, reach);
                     hand.Pose(pinch, 0f, 0.35f, 1f);
                     Place(hand.Root, meet, rot, hand.PinchTip, k * _scale, viewer);
                     break;
                 }
                 case GhostGesture.PalmDown:
                 {
-                    // An open hand, fingers spread, settles over the spot and holds there, palm down to it but stood up to
-                    // the viewer (the back of the hand to them, fingers up and away), high over the roofs.
+                    // Rain: a flat open hand, palm down, fingers spread and pointing away, settles over the spot high over
+                    // the roofs and holds there, pressing down a little: the back of the hand to the viewer (PalmDownTilt).
                     var settle = CubicBezier.EaseOut.Evaluate(Mathf.Clamp01(p / 0.45f));
                     var height = Mathf.Lerp(0.14f, 0.09f, settle) + 0.004f * Mathf.Sin(_clock * 4f);
                     var at = _at + up * height - toward * 0.03f;
                     _right.Pose(0f, 0f, 0.05f, 1f);
-                    Place(_right.Root, at, Broadside(at, viewer, toward + up * 0.2f, true, 0.3f), Vector3.zero, k * _scale, viewer);
+                    Place(_right.Root, at, Flat(toward, up, PalmDownTilt, false), Vector3.zero, k * _scale, viewer);
                     break;
                 }
                 case GhostGesture.PalmUp:
                 {
-                    // Palm up and open to the viewer, fingers a little cupped and reaching up and away, rising, as if
-                    // lifting the sky.
+                    // Sun: a flat hand palm up, fingers cupped and pointing away, rising as if lifting the sky, the palm's
+                    // face to the viewer (PalmUpTilt), a small sun glowing up off it (placed below, once the hand has moved).
                     var rise = CubicBezier.EaseOut.Evaluate(Mathf.Clamp01(p / 0.6f));
                     var at = _at + up * Mathf.Lerp(0.07f, 0.11f, rise) - toward * 0.03f;
-                    _right.Pose(0f, 0f, 0.3f, 0.8f);
-                    Place(_right.Root, at, Broadside(at, viewer, toward + up * 0.6f, false, 0.45f), Vector3.zero, k * _scale, viewer);
+                    _right.Pose(0f, 0f, 0.45f, 0.75f);
+                    Place(_right.Root, at, Flat(toward, up, PalmUpTilt, true), Vector3.zero, k * _scale, viewer);
                     break;
                 }
                 case GhostGesture.Stretch:
@@ -402,7 +527,11 @@ namespace Worldsmith.Book
                     // A little to the left, as the player sees it, so the hand coming in from the right never covers it.
                     var eyeAt = _at + up * (Mathf.Max(0.035f, roofs + 0.014f) + bob) - right * 0.012f;
                     var away = eyeAt - viewer;
-                    Place(_eye, eyeAt, away.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(away, up) : facing, Vector3.zero, k, viewer);
+                    // Turned to the viewer upright on their screen (the camera's up, not the world's), so a steep camera
+                    // doesn't see it rolled.
+                    var eyeUp = Vector3.ProjectOnPlane(screenUp, away);
+                    if (eyeUp.sqrMagnitude < 1e-8f) eyeUp = up;
+                    Place(_eye, eyeAt, away.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(away, eyeUp) : facing, Vector3.zero, k, viewer);
                     var blink = Mathf.Clamp01(1f - Mathf.Abs(p - 0.6f) / 0.05f);
                     _eyeLid.localScale = new Vector3(0.037f, 0.021f * blink, 0.002f);
                     // The pointing hand is house-sized (LookScale), held up from the player's side and a little to the right: the
@@ -421,7 +550,148 @@ namespace Worldsmith.Book
                 }
             }
             KeepOffWords(cam, dt, full);
+            if (_gesture == GhostGesture.PalmUp) PlaceGlow(p, k, viewer, screenUp);
             SetScale(k);
+        }
+
+        /// <summary>
+        /// The sun-palm's small sun: a warm disc that rises off the palm as the hand lifts and breathes a little, turned to
+        /// the viewer, as big as the hand is (made at the weather palm's size).
+        /// </summary>
+        private void PlaceGlow(float p, float k, Vector3 viewer, Vector3 screenUp)
+        {
+            var palm = _right.Root;
+            var size = _scale / WeatherScale;
+            var lift = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.15f, 0.6f, p));
+            var at = palm.position + Vector3.up * ((0.018f + 0.022f * lift) * size);
+            var away = at - viewer;
+            var face = Vector3.ProjectOnPlane(screenUp, away);
+            if (face.sqrMagnitude < 1e-8f) face = Vector3.up;
+            var rot = away.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(away, face) : _glow.rotation;
+            var breathe = 1f + 0.06f * Mathf.Sin(_clock * 3.2f);
+            var s = Mathf.Max(0.0001f, k * size * (0.4f + 0.6f * lift) * breathe);
+            _glow.SetPositionAndRotation(at, rot);
+            _glow.localScale = new Vector3(s, s, s);
+        }
+
+        /// <summary>
+        /// A flat hand held level in the air, fingers pointing along <paramref name="toward"/> (away from the viewer),
+        /// tipped up by <paramref name="tilt"/> degrees so the face of it turns toward the viewer: palm down (the back up and
+        /// to the viewer) for rain, or palm up (the palm up and to the viewer) for sun.
+        /// </summary>
+        public static Quaternion Flat(Vector3 toward, Vector3 up, float tilt, bool palmUp)
+        {
+            var a = tilt * Mathf.Deg2Rad;
+            var fingers = toward * Mathf.Cos(a) + up * Mathf.Sin(a);
+            var back = up * Mathf.Cos(a) - toward * Mathf.Sin(a); // the back of the hand (+y): up, tipped to the viewer
+            if (fingers.sqrMagnitude < 1e-8f) fingers = Vector3.forward;
+            return Quaternion.LookRotation(fingers.normalized, palmUp ? -back : back);
+        }
+
+        /// <summary>The card a pinch acts on: the one ShowPinch named, else the card at the spot (as PinchPoint finds it), or null.</summary>
+        private CardView CardToPinch()
+        {
+            if (_heldCard != null && _heldCard.isActiveAndEnabled && !_heldCard.Flying) return _heldCard;
+            if (_heldCard != null) return null; // the named card is flying off: the hand just lets go where it is
+            CardView found = null;
+            var best = float.MaxValue;
+            var cards = CardView.Live;
+            for (var i = 0; i < cards.Count; i++)
+            {
+                var c = cards[i];
+                if (c == null || c.Flying) continue;
+                var half = Mathf.Max(c.FaceSize.x, c.FaceSize.y) * 0.5f + 0.01f;
+                var d = (c.transform.position - _at).sqrMagnitude;
+                if (d < half * half && d < best) { best = d; found = c; }
+            }
+            return found;
+        }
+
+        /// <summary>A card's width in the world, as it is drawn now.</summary>
+        private float CardWidth(CardView card)
+        {
+            card.FaceCorners(_corners);
+            return Vector3.Distance(_corners[0], _corners[1]);
+        }
+
+        private readonly Vector3[] _otherCorners = new Vector3[4];
+
+        /// <summary>
+        /// Picks the corner of a card a pinch takes (_cornerUp) and returns the side the hand comes in from (+1 the viewer's
+        /// right): of the card's four corners, the one whose hand, lying outside it, covers the least of anything else that
+        /// reads (another card's face, a speech slip) as the viewer sees it; a lower corner before an upper and the right
+        /// before the left among equals, and never one whose hand would dip under a card lying flat (a seed card on the page).
+        /// </summary>
+        private float CardCorner(CardView card, Camera cam, Vector3 right, Vector3 screenUp, float reachScale)
+        {
+            _cornerUp = false;
+            if (cam == null) return 1f;
+            card.FaceCorners(_corners);
+            var centre = (_corners[0] + _corners[1] + _corners[2] + _corners[3]) * 0.25f;
+            var lowest = float.MaxValue;
+            for (var i = 0; i < 4; i++) lowest = Mathf.Min(lowest, _corners[i].y);
+            var lying = Mathf.Abs(Vector3.Dot(card.transform.forward, Vector3.up)) > 0.6f;
+            var bestCost = float.MaxValue;
+            var bestSide = 1f;
+            var length = 0.09f * reachScale * HandScale;
+            for (var i = 0; i < 4; i++)
+            {
+                var d = _corners[i] - centre;
+                var side = Vector3.Dot(d, right) >= 0f ? 1f : -1f;
+                var upper = Vector3.Dot(d, screenUp) > 0f;
+                // Where the hand lies: out to the side of the corner and a little past it, below or above as the corner is.
+                var hand = _corners[i] + right * (side * 0.75f * length) + (upper ? screenUp : -screenUp) * (CardPinchRise * 0.93f * length);
+                var cost = (upper ? 0.15f : 0f) + (side < 0f ? 0.1f : 0f);
+                if (lying && hand.y < lowest - 0.004f) cost += 10f;
+                var c = cam.WorldToViewportPoint(hand);
+                if (c.z <= 0.01f) { cost += 10f; }
+                else
+                {
+                    var edge = cam.WorldToViewportPoint(hand + cam.transform.right * (0.5f * length));
+                    var r = Mathf.Abs(edge.x - c.x);
+                    var mine = Rect.MinMaxRect(c.x - r, c.y - r, c.x + r, c.y + r);
+                    cost += 20f * Covered(cam, mine, card);
+                }
+                if (cost < bestCost) { bestCost = cost; bestSide = side; _cornerUp = upper; }
+            }
+            return bestSide;
+        }
+
+        /// <summary>The viewport area of <paramref name="rect"/> over other cards' faces and speech slips, as the camera sees them.</summary>
+        private float Covered(Camera cam, Rect rect, CardView except)
+        {
+            var area = 0f;
+            var cards = CardView.Live;
+            for (var i = 0; i < cards.Count; i++)
+            {
+                var other = cards[i];
+                if (other == null || other == except || other.Flying || !other.isActiveAndEnabled) continue;
+                other.FaceCorners(_otherCorners);
+                area += OverlapOnScreen(cam, rect, _otherCorners);
+            }
+            var live = VillagerView.Live;
+            for (var i = 0; i < live.Count; i++)
+            {
+                var v = live[i];
+                if (v == null || !v.TrySlipCorners(_otherCorners)) continue;
+                area += OverlapOnScreen(cam, rect, _otherCorners);
+            }
+            return area;
+        }
+
+        private static float OverlapOnScreen(Camera cam, Rect rect, Vector3[] corners)
+        {
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            for (var i = 0; i < 4; i++)
+            {
+                var c = cam.WorldToViewportPoint(corners[i]);
+                if (c.z <= 0.01f) return 0f;
+                x0 = Mathf.Min(x0, c.x); x1 = Mathf.Max(x1, c.x);
+                y0 = Mathf.Min(y0, c.y); y1 = Mathf.Max(y1, c.y);
+            }
+            var dx = Mathf.Min(rect.xMax, x1) - Mathf.Max(rect.xMin, x0);
+            var dy = Mathf.Min(rect.yMax, y1) - Mathf.Max(rect.yMin, y0);
+            return dx > 0f && dy > 0f ? dx * dy : 0f;
         }
 
         /// <summary>
@@ -653,36 +923,28 @@ namespace Worldsmith.Book
         }
 
         /// <summary>
-        /// Where a pinch takes hold. A seed card (or any card) it takes by the middle of the edge on the viewer's right,
-        /// the side the hand comes from, so the hand stays off the card's words; anything else, where it is.
+        /// Where a pinch takes hold. A card (the one ShowPinch named, or the one at the spot) it takes by the outer corner
+        /// CardCorner chose (on the side the hand comes from, lower or upper as the viewer sees it), a hair in from it, so
+        /// the hand stays outside the card and off its words; anything else, where it is.
         /// </summary>
-        private Vector3 PinchPoint(Vector3 right, Vector3 up)
+        private Vector3 PinchPoint(Vector3 right, Vector3 up, Vector3 screenUp)
         {
-            _pinchCard = null;
-            var cards = CardView.Live;
-            var best = float.MaxValue;
-            for (var i = 0; i < cards.Count; i++)
-            {
-                var card = cards[i];
-                if (card == null || card.Flying) continue;
-                var half = Mathf.Max(card.FaceSize.x, card.FaceSize.y) * 0.5f + 0.01f;
-                var d = (card.transform.position - _at).sqrMagnitude;
-                if (d < half * half && d < best) { best = d; _pinchCard = card; }
-            }
+            _pinchCard = CardToPinch();
             if (_pinchCard == null) return _at;
             _pinchCard.FaceCorners(_corners);
             var centre = (_corners[0] + _corners[1] + _corners[2] + _corners[3]) * 0.25f;
-            var edge = _at;
+            var corner = _at;
             var most = float.MinValue;
+            var vertical = _cornerUp ? 1f : -1f;
             for (var i = 0; i < 4; i++)
             {
-                var mid = (_corners[i] + _corners[(i + 1) % 4]) * 0.5f;
-                // The edge furthest to the right, and a little up, as the viewer sees it.
-                var score = Vector3.Dot(mid - centre, right) + 0.3f * Vector3.Dot(mid - centre, up);
-                if (score > most) { most = score; edge = mid; }
+                var d = _corners[i] - centre;
+                // The corner furthest out on the hand's side and toward the chosen edge, as the viewer sees it.
+                var score = Vector3.Dot(d, right) * _pinchSide + Vector3.Dot(d, screenUp) * vertical;
+                if (score > most) { most = score; corner = _corners[i]; }
             }
-            // A hair in from the edge, so the fingers close on the card, not on the air beside it.
-            return Vector3.MoveTowards(edge, centre, 0.003f);
+            // A hair in from the corner, so the fingers close on the card, not on the air beside it.
+            return Vector3.MoveTowards(corner, centre, 0.003f);
         }
 
         /// <summary>
