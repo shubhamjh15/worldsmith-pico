@@ -386,6 +386,9 @@ namespace Worldsmith.Tests
                 yield return Shot(WhisperShotSeconds, fanCamera, at: 2f, still: "06-whisper-cards", mark: "whisper", continues: true, afterFrame: i =>
                 {
                     var sec = i / (float)Fps;
+                    // Once the picked card takes off the hand lets go of it at once: round 9 kept it on the card in flight, where
+                    // it lost the card's size and corner and jumped up over the card's face as a fist.
+                    if (cardPressed && card != null && card.Flying && _ghostOn) HideGhost();
                     if (sec < WhisperHandAt || cardPressed) return;
                     if (card == null)
                     {
@@ -411,13 +414,14 @@ namespace Worldsmith.Tests
                 }
                 if (card == null) Debug.LogWarning("[DemoCapture] No whisper cards appeared; filming on without a whisper.");
                 else Debug.Log($"[DemoCapture] Whisper: the ghost hand pinched \"{card.Text}\"{(pressedAt >= 0 ? $" at {pressedAt / (float)Fps:F2} s into the whisper shot" : " (no hand: picked at the shot's end)")}.");
-                // Hold on the fan while it folds: the hand lets go and leaves, the picked card flies into the villager.
+                // Hold on the fan while it folds: the hand lets go and leaves, the picked card flies into the villager. The hand
+                // goes on the first fold frame (round 9 kept it to the fourth, and it jumped over the card as the card flew).
                 var folded = 0;
                 var foldMin = Mathf.RoundToInt(WhisperFoldMinSeconds * Fps);
                 var foldMax = Mathf.RoundToInt(WhisperFoldMaxSeconds * Fps);
                 while (card != null && folded < foldMax && (folded < foldMin || WhisperCardsShowing(island.transform)))
                 {
-                    if (folded == 4) HideGhost();
+                    if (folded == 0) HideGhost();
                     yield return Shot(1f / Fps, _ => fanCamera(1f), continues: true);
                     folded++;
                 }
