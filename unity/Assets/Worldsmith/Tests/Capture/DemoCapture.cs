@@ -105,6 +105,10 @@ namespace Worldsmith.Tests
             // The headset camera would render passthrough; switch it off and film with our own.
             foreach (var c in UnityEngine.Object.FindObjectsByType<Camera>()) c.enabled = false;
             BuildSet();
+            // The viewer stands at the film camera but looks up into empty air (Follow), so gaze rests on no one by
+            // accident; the speech slips are placed for the frame the film shows instead. Round 11 placed them for the
+            // viewer's empty sky, so the rainbow's arc was never in their view and a slip hung across it for 123 frames.
+            VillagerView.SlipCamera = _cam;
             HideComfortTag();
             LogSet("set built");
             // The ear: one AudioListener that rides with the film camera; every frame written keeps its frame of sound.
@@ -167,8 +171,12 @@ namespace Worldsmith.Tests
             yield return Shot(7f, t => OrbitAt(OnBook(-0.03f, 0.03f, -0.01f), -20f + 14f * t, 0.9f - 0.08f * t, 0.5f), at: 4.5f, still: "02-island-unfolding", mark: "creation", fit: true);
             Still("03-island-risen");
 
-            // 4. Living: a slow half orbit while the villagers go about their day.
-            yield return Shot(7f, t => Orbit(-6f + 56f * Ease(t), 0.68f, 0.34f + 0.04f * Mathf.Sin(t * Mathf.PI), 0.05f), at: 4f, still: "04-village-living", mark: "living", fit: true);
+            // 4. Living: a slow orbit while the villagers go about their day, from off the island's near corner round toward
+            //    the reader's seat, the village large on the right and the seed sentence and the world's name whole on the left.
+            //    Round 11 orbited round the far side of the island instead: its path cut the left page, and the plan kept the
+            //    seed sentence and the name down for the whole shot.
+            yield return Shot(7f, t => OrbitAt(OnBook(0.02f, 0.03f, 0f), -50f + 30f * Ease(t), 0.72f, 0.36f + 0.03f * Mathf.Sin(t * Mathf.PI)),
+                              at: 4f, still: "04-village-living", mark: "living", fit: true);
             LogSet("village living");
             Assert.AreEqual(ExperienceState.Living, app.Flow.State, "The world closed before the village could be filmed.");
 
@@ -550,29 +558,22 @@ namespace Worldsmith.Tests
             // 9. Time runs forward to night: lanterns and windows light up from inside the paper.
             //    Two ghost hands, the size of the rain palm, meet all but touching low over the open paper beside the island,
             //    pinch, and pull 12 cm apart over 1.2 s to the tick of a clock, in a 3 s shot held still for them: the gesture
-            //    that moves time. Where they do it is chosen on screen (StretchSpot): over the pages (never past their edge
-            //    into the room: round 6 filmed two specks floating beyond the far edge), on no words at all, and as little as
-            //    it can over the island or a rainbow, nearest the island among equals. If the framing has no such spot, it
-            //    stands a little further back. Night then eases out from the same framing, so the two are one camera move,
-            //    and their labels are planned as one. The coach's own stretch hands are kept out of the sun and rainbow shots.
-            var nightAim = OnBook(-0.02f, 0.03f, -0.01f); // both pages and the island, the left page's words inside the frame
-            var stretchAim = OnBook(StretchAimAcross, 0.03f, StretchAimAway);
-            Action<float> stretchFrame = wider => OrbitAt(stretchAim, StretchYaw, StretchDistance * (1f + wider), StretchHeight * (1f + wider));
-            var stretchAt = StretchSpot(stretchFrame, out var stretchWider);
-            Action<float> stretchHold = t => stretchFrame(stretchWider);
-            Action<float> nightCamera = t =>
-            {
-                var back = Ease(Mathf.Clamp01(t * 2f)); // out of the stretch's framing over the first half
-                var aim = Vector3.Lerp(stretchAim, nightAim, back);
-                var distance = Mathf.Lerp(StretchDistance * (1f + stretchWider), 0.84f, back);
-                var height = Mathf.Lerp(StretchHeight * (1f + stretchWider), 0.46f + 0.04f * t, back);
-                OrbitAt(aim, StretchYaw - 26f * Ease(t), distance, height);
-            };
+            //    that moves time. Where they do it, and the framing they are filmed in, are chosen on screen (StretchSpot):
+            //    over the pages (never past their edge into the room: round 6 filmed two specks floating beyond the far edge),
+            //    on no words at all (the footer's day included, as wide as "Night N" will be), and as little as it can over the
+            //    island or a rainbow, nearest the island among equals. Round 11's low framing had no such spot at all (the
+            //    hands stood across "Day 1"), so the framings tried first look down on the open left page from high over
+            //    the reader's side, where the hands fit between the seed sentence and the footer. Night then eases out from
+            //    the same framing, so the two are one camera move, and their labels are planned as one. The coach's own
+            //    stretch hands are kept out of the sun and rainbow shots. Held still: no turn toward a speech slip here.
+            var stretchAt = StretchSpot(out var stretchFraming);
+            var stretchHold = StretchHold(stretchFraming);
+            var nightCamera = NightFrom(stretchFraming);
             ShowGhost(GhostGesture.Stretch, stretchAt);
             var ticks = 0;
             var pullFrom = GhostHand.StretchPullFrom * GhostHand.StretchLoopSeconds;
-            yield return Shot(GhostHand.StretchLoopSeconds, stretchHold, mark: "stretch",
-                              plan: new ShotPath().Then(GhostHand.StretchLoopSeconds, stretchHold).Then(5f, nightCamera, fit: true),
+            _steady = true;
+            yield return Shot(GhostHand.StretchLoopSeconds, stretchHold, mark: "stretch", plan: StretchPlan(stretchFraming),
                               afterFrame: i =>
                               {
                                   // A clock ticks four times, quickening a little in loudness, while the hands pull apart.
@@ -584,6 +585,7 @@ namespace Worldsmith.Tests
                                   }
                                   NoteHandOverPaper();
                               });
+            _steady = false;
             HideGhost();
             Debug.Log($"[DemoCapture] Stretch: {ticks} clock ticks; the hands' least share over the paper while shown {(_handOverPaper <= 1f ? _handOverPaper.ToString("P0") : "n/a")}.");
             // Round 6's stretch hands floated in the dark past the page's far edge: a hand mostly off the paper fails the film.
@@ -593,7 +595,7 @@ namespace Worldsmith.Tests
             // night over the first half of the shot, then follows the village clock.
             if (director.Simulation != null)
                 director.FastForward(Mathf.Repeat(NightHour - director.Simulation.Hour, 24f));
-            yield return Shot(5f, t =>
+            yield return Shot(NightSeconds, t =>
             {
                 if (_day != null) _day.HourOverride = t < 0.5f ? Mathf.Lerp(16.5f, NightHour, Ease(t / 0.5f)) : (float?)null;
                 nightCamera(t);
@@ -650,6 +652,7 @@ namespace Worldsmith.Tests
 
             LogTextCheck();
             LogSubjects();
+            VillagerView.SlipCamera = null;
             Time.captureFramerate = 0;
             // The soundtrack is written even when it is flawed (to listen to); then a flawed one fails the test here.
             var wav = _sound.Finish(Path.Combine(root, "audio.wav"), _frame);
@@ -778,9 +781,15 @@ namespace Worldsmith.Tests
                 // demonstrations can't land on a seed card, lie across the village or crown the rainbow.
                 if (!_ghostOn && GhostHand.Current != null) GhostHand.Current.Hide();
                 if (!_steady) KeepSlipsInFrame(snap: i == 0);
-                // A wide shot keeps the book's tabs and page words inside the frame (FitBook).
-                if (fit) FitBook(snap: i == 0);
+                // A wide shot keeps the book's tabs and page words inside the frame (FitBook). It settles at once on a
+                // cut, but a shot that carries on the one before it eases in from where that one left the camera (round 11
+                // jumped from the stretch's framing to night's on the first night frame), and a shot without it lets go.
+                if (fit) FitBook(snap: i == 0 && !continues);
+                else LetGoOfFit();
                 Follow();
+                // On a cut the slips on show pick their spots afresh for the new frame, rather than keep the spot they had
+                // for the last shot's view until their next check (the rainbow gate allows a slip two frames on the arc).
+                if (i == 0 && !continues) VillagerView.PlaceSlipsAgain();
                 if (_sound != null) _sound.Follow(_cam.transform, Subject());
                 // Let the app run its frame first (WaitForEndOfFrame never fires in a batch-mode editor).
                 yield return null;
@@ -1086,12 +1095,17 @@ namespace Worldsmith.Tests
         // round 5 showed "pes" and "ber Cove" at the left edge and a hint across the bottom edge of a close shot.
 
         private const float FitSafe = 0.05f;       // what FitBook keeps clear of the frame's edges, a fraction of the frame
+        // What it keeps clear around the book's words and tabs: more than PlanSafe, or a label FitBook had just framed would
+        // still count as crowded and be kept down for the whole shot (round 11 framed the seed sentence 5% in and then hid
+        // it for all of the living orbit, because the plan wants 6%).
+        private const float FitLabelSafe = 0.075f;
         private const float FitMaxPull = 0.35f;    // metres a wide shot may be drawn back
         private const float FitMaxTurn = 4f;       // degrees a wide shot may be turned
         // The shot's subjects on the page, the seed sentence and the world's name (FitSubject), may draw it back and turn
         // it further: round 7's wide shots hid both for most of the film rather than frame them.
         private const float FitSubjectPull = 0.6f, FitSubjectTurn = 8f;
         private readonly List<bool> _fitSubjects = new List<bool>();
+        private readonly List<float> _fitSafes = new List<float>(); // each item's margin: FitLabelSafe for words and tabs, FitSafe for the island
         private float _fitPull;
         private Vector2 _fitTurn;
         private readonly List<List<Vector3>> _fitItems = new List<List<Vector3>>();
@@ -1099,22 +1113,23 @@ namespace Worldsmith.Tests
 
         /// <summary>
         /// Draws a wide shot back along its line of sight (and turns it at most FitMaxTurn degrees toward what it misses)
-        /// until the book's tabs, its words and the island are inside the frame with FitSafe to spare. Something a pull
+        /// until the book's tabs and words are inside the frame with FitLabelSafe to spare and the island with FitSafe. Something a pull
         /// of FitMaxPull can't bring in (a tab far round the back of an orbit) is left to PlanLabels. Eased: it moves
         /// out quickly when something is about to be cut and back in slowly, so the shot's own move still reads.
         /// </summary>
         private void FitBook(bool snap)
         {
             var t = _cam.transform;
-            FitItems(_fitItems, _fitSubjects);
+            FitItems(_fitItems, _fitSubjects, _fitSafes);
             // Only what a pull within reach can bring in counts (further for a subject).
             var subject = false;
             for (var k = _fitItems.Count - 1; k >= 0; k--)
             {
-                if (PullNeeded(_fitItems[k]) > (_fitSubjects[k] ? FitSubjectPull : FitMaxPull))
+                if (PullNeeded(_fitItems[k], _fitSafes[k]) > (_fitSubjects[k] ? FitSubjectPull : FitMaxPull))
                 {
                     _fitItems.RemoveAt(k);
                     _fitSubjects.RemoveAt(k);
+                    _fitSafes.RemoveAt(k);
                 }
                 else if (_fitSubjects[k]) subject = true;
             }
@@ -1122,7 +1137,7 @@ namespace Worldsmith.Tests
             // Turn toward the middle of what has to be in frame, but only when something is cut.
             var goal = Vector2.zero;
             var cut = false;
-            foreach (var item in _fitItems) if (PullNeeded(item) > 0f) { cut = true; break; }
+            for (var k = 0; k < _fitItems.Count; k++) if (PullNeeded(_fitItems[k], _fitSafes[k]) > 0f) { cut = true; break; }
             if (cut)
             {
                 float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
@@ -1146,10 +1161,17 @@ namespace Worldsmith.Tests
                 t.rotation = Quaternion.AngleAxis(_fitTurn.x, _anchor.up) * Quaternion.AngleAxis(_fitTurn.y, t.right) * t.rotation;
 
             var pull = 0f;
-            foreach (var item in _fitItems) pull = Mathf.Max(pull, PullNeeded(item));
+            for (var k = 0; k < _fitItems.Count; k++) pull = Mathf.Max(pull, PullNeeded(_fitItems[k], _fitSafes[k]));
             pull = Mathf.Min(pull, subject ? FitSubjectPull : FitMaxPull);
             _fitPull = snap ? pull : Mathf.Lerp(_fitPull, pull, pull > _fitPull ? 0.35f : 0.08f);
             if (_fitPull > 1e-4f) t.position -= t.forward * _fitPull;
+        }
+
+        /// <summary>A frame without FitBook: what it had pulled and turned goes, so the next fit frame eases from the shot's own camera.</summary>
+        private void LetGoOfFit()
+        {
+            _fitPull = 0f;
+            _fitTurn = Vector2.zero;
         }
 
         /// <summary>
@@ -1177,12 +1199,13 @@ namespace Worldsmith.Tests
         /// <summary>
         /// What a wide shot keeps whole: each tab, each of the book's words on show (the seed cards on the page included),
         /// and the island's footprint; <paramref name="subjects"/> says, item by item, which are the shot's subjects
-        /// (FitSubject: the seed sentence and the world's name).
+        /// (FitSubject: the seed sentence and the world's name), and <paramref name="safes"/> the margin each keeps.
         /// </summary>
-        private void FitItems(List<List<Vector3>> items, List<bool> subjects)
+        private void FitItems(List<List<Vector3>> items, List<bool> subjects, List<float> safes)
         {
             items.Clear();
             subjects.Clear();
+            safes.Clear();
             foreach (var id in new[] { BookView.NewPageId, BookView.ChronicleId })
             {
                 var tab = Ribbon(id);
@@ -1190,7 +1213,7 @@ namespace Worldsmith.Tests
                 var points = new List<Vector3>();
                 foreach (var r in tab.GetComponentsInChildren<Renderer>())
                     if (r.enabled && (r.name == "Tag" || r.GetComponent<TMP_Text>() != null)) AddCorners(r.bounds, points);
-                if (points.Count > 0) { items.Add(points); subjects.Add(false); }
+                if (points.Count > 0) { items.Add(points); subjects.Add(false); safes.Add(FitLabelSafe); }
             }
             var island = _app.director != null ? _app.director.island : null;
             var texts = new List<TMP_Text>(BookTexts());
@@ -1204,7 +1227,7 @@ namespace Worldsmith.Tests
                 var r = t.GetComponent<Renderer>();
                 if (r == null || !r.enabled || !Showing(t)) continue;
                 var points = new List<Vector3>();
-                if (TextCorners(t, points)) { items.Add(points); subjects.Add(FitSubject(t)); }
+                if (TextCorners(t, points)) { items.Add(points); subjects.Add(FitSubject(t)); safes.Add(FitLabelSafe); }
             }
             if (island != null && island.gameObject.activeInHierarchy)
             {
@@ -1214,6 +1237,7 @@ namespace Worldsmith.Tests
                     points.Add(island.transform.TransformPoint(new Vector3(k % 2 == 0 ? -half : half, (k / 4) == 0 ? 0f : island.TopY, (k / 2) % 2 == 0 ? -half : half)));
                 items.Add(points);
                 subjects.Add(false);
+                safes.Add(FitSafe);
             }
         }
 
@@ -1302,6 +1326,20 @@ namespace Worldsmith.Tests
             BringBackLabels();
             _plan = plan;
             _planAt = 0;
+            KeepDownFor(plan, null);
+            // What is up as the shot starts, so a label that appears later is told from one that was up all along.
+            _labelsUp.Clear();
+            foreach (var t in BookTexts()) if (LabelUp(t, out _)) _labelsUp[t] = t.text;
+        }
+
+        /// <summary>
+        /// The planning itself: plays the path and takes down every label it would cut or crowd, up to three times (each
+        /// time without what the last took down, since FitBook frames what is left). <paramref name="tried"/>, when given,
+        /// makes it a trial for StretchSpot: nothing is logged or counted, and what it took down is listed there (the
+        /// caller brings the labels back).
+        /// </summary>
+        private void KeepDownFor(ShotPath plan, List<TMP_Text> tried)
+        {
             var down = new List<TMP_Text>();
             for (var pass = 0; pass < 3; pass++)
             {
@@ -1323,13 +1361,11 @@ namespace Worldsmith.Tests
                 });
                 foreach (var pair in _crowded)
                     if (!down.Contains(pair.Key) && pair.Value > PlanCrowdShare * frames) down.Add(pair.Key);
-                foreach (var t in down) TakeDown(t, "is kept off for the whole shot: its camera would cut it");
-                _labelsPlanned += down.Count;
+                foreach (var t in down) TakeDown(t, "is kept off for the whole shot: its camera would cut it", quiet: tried != null);
+                if (tried != null) tried.AddRange(down);
+                else _labelsPlanned += down.Count;
                 if (down.Count == 0) break;
             }
-            // What is up as the shot starts, so a label that appears later is told from one that was up all along.
-            _labelsUp.Clear();
-            foreach (var t in BookTexts()) if (LabelUp(t, out _)) _labelsUp[t] = t.text;
         }
 
         /// <summary>
@@ -1368,7 +1404,9 @@ namespace Worldsmith.Tests
                     {
                         if (index < from) continue;
                         move(frames > 1 ? i / (float)(frames - 1) : 1f);
-                        if (fit) FitBook(snap: i == 0);
+                        // As Shot films it: settled on the path's first frame, eased after it, let go without it.
+                        if (fit) FitBook(snap: index == 0);
+                        else LetGoOfFit();
                         if (!visit(index)) return;
                     }
                 }
@@ -1401,6 +1439,12 @@ namespace Worldsmith.Tests
                 if (!LabelUp(t, out var rect)) continue;
                 // Up last frame, whatever its words now (a line that grows as it is written is still the same label).
                 var wasUp = _labelsUp.ContainsKey(t);
+                if (!wasUp && UnderGhostHand(rect))
+                {
+                    TakeDown(t, "appeared under the ghost hand; kept down until the next shot");
+                    _labelsKeptDown++;
+                    continue;
+                }
                 if (!wasUp && (!Inside(rect, TextSafe) || !SurvivesRestOfShot(t)))
                 {
                     TakeDown(t, "appeared where the rest of the shot would cut it; kept down until the next shot");
@@ -1419,6 +1463,20 @@ namespace Worldsmith.Tests
             _labelsUp.Clear();
             foreach (var t in _labelsNow) _labelsUp[t] = t.text;
         }
+
+        /// <summary>
+        /// Whether the ghost hand, as the text check sees it (HandRects), lies over more than a sliver of a label's rectangle:
+        /// a label that appears there (a hint, the footer's day) stays down rather than show under the hand.
+        /// </summary>
+        private bool UnderGhostHand(Rect rect)
+        {
+            HandRects(_labelHands);
+            var covered = 0f;
+            foreach (var hand in _labelHands) covered += OverlapArea(rect, hand);
+            return covered > 0.03f * rect.width * rect.height;
+        }
+
+        private readonly List<Rect> _labelHands = new List<Rect>();
 
         /// <summary>Whether a label that has just appeared stays clear of the frame's edges for the rest of the shot's path (PlanSafe's share rule).</summary>
         private bool SurvivesRestOfShot(TMP_Text label)
@@ -1463,7 +1521,7 @@ namespace Worldsmith.Tests
         /// Takes a label down with all that goes with it: a hint its whole slip, a tab label its whole bookmark (ribbon, tag
         /// and label: round 8 left a blank paper tag on the table where "New page" had been), a page line itself alone.
         /// </summary>
-        private void TakeDown(TMP_Text t, string why)
+        private void TakeDown(TMP_Text t, string why, bool quiet = false)
         {
             var coach = t.GetComponentInParent<CoachView>();
             var tab = coach == null ? Bookmark(t) : null;
@@ -1474,6 +1532,7 @@ namespace Worldsmith.Tests
                 r.enabled = false;
                 _hiddenText.Add(r);
             }
+            if (quiet) return;
             Debug.Log($"[DemoCapture] Labels: {_shotName}: {(coach != null ? "hint slip" : tab != null ? "tab" : "page text")} \"{Snippet(t)}\" {why} (frame {_frame}).");
         }
 
@@ -1869,13 +1928,34 @@ namespace Worldsmith.Tests
 
         // ---- the stretch: where the ghost hands pull apart ------------------------------------------------------
 
-        // The stretch's own framing: aimed at the open paper between the seed sentence and the island, from the night shot's
-        // side, about as far from the hands as the rain shot is from the rain palm, so the two hands read as the palm did.
+        /// <summary>A framing for the stretch: where it aims, from which side (yaw, as OrbitAt), how far out and how high.</summary>
+        private struct StretchFraming
+        {
+            public Vector3 Aim;
+            public float Yaw, Distance, Height;
+        }
+
+        // The stretch's framings, tried in turn; the first with a spot clear of every word is taken. First, high over the
+        // reader's side of the open left page (aim across and away on the atlas, degrees above the paper, metres from the
+        // aim): seen from there, the hands' whole reach fits on the paper between the seed sentence and the footer, with
+        // the island whole on the right. Round 11's framing (low, from the night shot's side) is kept after them: from
+        // there the hands' standing reach is taller on screen than the paper between the seed sentence and the footer.
+        private static readonly (float across, float away, float elevation, float range)[] StretchHigh =
+        {
+            (-0.14f, -0.02f, 74f, 1.05f),
+            (-0.16f, -0.02f, 74f, 1f),
+            (-0.18f, -0.04f, 74f, 1f),
+            (-0.16f, -0.02f, 68f, 0.9f),
+            (-0.16f, -0.02f, 64f, 0.82f),
+        };
         private const float StretchAimAcross = -0.05f, StretchAimAway = 0.01f;
         private const float StretchYaw = 24f, StretchDistance = 0.6f, StretchHeight = 0.38f;
-        // How much further back (a share of the shot's distance and height) the stretch may stand to find a spot clear of
-        // every word, tried in turn; the first that has one is taken.
+        // How much further back (a share of the shot's distance and height) round 11's framing may stand, tried in turn.
         private static readonly float[] StretchWiders = { 0f, 0.12f, 0.24f, 0.36f };
+        // Night: where its camera ends up, easing out of the stretch's framing (both pages and the island, the left page's
+        // words inside the frame).
+        private const float NightSeconds = 5f, NightYaw = -2f, NightDistance = 0.84f;
+        private Vector3 NightAim => OnBook(-0.02f, 0.03f, -0.01f);
         // Heights above the paper the stretch may be held at (the hands' pinch is GhostHand.StretchLift above it): low, so
         // the hands are seen against the page under them.
         private static readonly float[] StretchHeights = { 0f, 0.015f, 0.03f };
@@ -1888,18 +1968,20 @@ namespace Worldsmith.Tests
         private const float StretchNearIsland = 0.03f;
 
         /// <summary>
-        /// Where the ghost hands' stretch goes for a shot framed by <paramref name="frame"/> (given how much wider to stand,
-        /// see StretchWiders, which comes back in <paramref name="wider"/>): the point over the open pages, at one of
-        /// StretchHeights, from which both hands' whole reach (pinched together, then pulled GhostHand.StretchHalf apart each
-        /// side, each hand standing up and out from its pinch at GhostHand.StretchScale) stays inside the frame, lies over
-        /// the pages as the camera sees it (StretchOverPaper of its outline: round 6 put the hands in the void past the far
-        /// edge), covers no words at all (every text on show, a margin round each), and as little as it can of a standing
-        /// rainbow and the island, nearest the island among equals. Open paper means paper: the island's footprint, as the
-        /// camera sees it, is not (OverPaper), and no part of the hands' reach may go into the island, a building or below
-        /// the paper (IntoThings): round 7 stood them over the village and into a roof. Round 5 put them on the seed
-        /// sentence; round 8 on its last words (cost 0.207).
+        /// Where the ghost hands' stretch goes, and the framing it is filmed in (<paramref name="framing"/>, from
+        /// StretchFramings in turn): the point over the open pages, at one of StretchHeights, from which both hands' whole
+        /// reach (pinched together, then pulled GhostHand.StretchHalf apart each side, each hand standing up and out from its
+        /// pinch at GhostHand.StretchScale) stays inside the frame, lies over the pages as the camera sees it
+        /// (StretchOverPaper of its outline: round 6 put the hands in the void past the far edge), covers no words at all,
+        /// and as little as it can of a standing rainbow and the island, nearest the island among equals. The words are
+        /// every text on show that the stretch and night shots' own plan keeps up (StretchWords: round 11 counted the hint
+        /// and the name the plan then kept down, found no clear spot and stood the hands over "Day 1"). A framing whose plan
+        /// would keep the seed sentence or the world's name down is passed over. Open paper means paper: the island's
+        /// footprint, as the camera sees it, is not (OverPaper), and no part of the hands' reach may go into the island, a
+        /// building or below the paper (IntoThings): round 7 stood them over the village and into a roof. Round 5 put them
+        /// on the seed sentence; round 8 on its last words (cost 0.207).
         /// </summary>
-        private Vector3 StretchSpot(Action<float> frame, out float wider)
+        private Vector3 StretchSpot(out StretchFraming framing)
         {
             var up = _anchor.up;
             var island = _app.director != null ? _app.director.island : null;
@@ -1910,39 +1992,41 @@ namespace Worldsmith.Tests
             var best = book.TransformPoint(new Vector3(-0.12f, BookPageTop, -0.05f));
             var bestCost = float.MaxValue;
             var bestWords = float.MaxValue;
-            wider = 0f;
+            var bestSubjects = false;
+            var bestIndex = -1;
+            framing = default;
             var tried = 0;
             var words = new List<Rect>();
             var others = new List<(Rect rect, float weight)>();
             var corners = new List<Vector3>();
             var offPaper = 0;
             var intoThings = 0;
+            var subjectsDown = 0;
+            var wordCount = 0;
+            var planned = new List<TMP_Text>();
             // Round 10 put the hands on the seed sentence (cost 0.0161, "no words covered"): the sun and rainbow shots' plans
             // had kept the page text down, and it was still down here, so the hands were placed as if the page had no words,
             // and then the stretch shot's own plan showed it again under them. The words the stretch must keep clear of are
-            // the ones its own shot will show: every label the last plan kept down comes back first (the stretch shot plans
-            // its labels afresh straight after this anyway, and no frame is filmed in between).
+            // the ones its own shot will show: every label the last plan kept down comes back first, and each framing's own
+            // plan is tried (and undone) before its words are taken.
             BringBackLabels();
-            var bookTexts = new HashSet<TMP_Text>(BookTexts());
-            foreach (var w in StretchWiders)
+            var index = 0;
+            foreach (var candidate in StretchFramings())
             {
-                frame(w);
+                index++;
+                // The labels this framing's plan would keep down, as PlanLabels will decide them for the shot.
+                planned.Clear();
+                KeepDownFor(StretchPlan(candidate), planned);
+                BringBackLabels();
+                var subjects = true;
+                foreach (var t in planned) if (FitSubject(t)) subjects = false;
+                if (!subjects) subjectsDown++;
+
+                StretchHold(candidate)(0f);
                 Follow();
                 var cam = _cam.transform.position;
-
-                // What the hands must not cover, as rectangles on screen: every text on show, except a book label this
-                // framing cuts or crowds at the edge (the shot's plan will keep that one off for the whole shot).
-                words.Clear();
+                StretchWords(planned, words);
                 others.Clear();
-                foreach (var t in UnityEngine.Object.FindObjectsByType<TMP_Text>())
-                {
-                    if (!Showing(t)) continue;
-                    var r = t.GetComponent<Renderer>();
-                    if (r == null || !r.enabled || !ScreenRect(t, out var rect)) continue;
-                    if (rect.xMax < 0f || rect.xMin > 1f || rect.yMax < 0f || rect.yMin > 1f) continue; // out of the frame
-                    if (bookTexts.Contains(t) && !Inside(rect, PlanSafe)) continue;
-                    words.Add(Grow(rect, 0.02f));
-                }
                 if (island != null)
                 {
                     corners.Clear();
@@ -1990,17 +2074,113 @@ namespace Worldsmith.Tests
                             var cost = covered > 0f ? 1f + 10f * covered : 0f;
                             foreach (var (rect, weight) in others) cost += weight * OverlapArea(reach, rect);
                             cost += StretchNearIsland * Vector3.Distance(pinch, islandTop);
-                            if (cost < bestCost) { bestCost = cost; bestWords = covered; best = at; wider = w; }
+                            // A framing that keeps the subjects up beats any that doesn't; then the cheaper spot.
+                            if ((subjects && !bestSubjects) || (subjects == bestSubjects && cost < bestCost))
+                            {
+                                bestCost = cost; bestWords = covered; bestSubjects = subjects; best = at;
+                                framing = candidate; bestIndex = index; wordCount = words.Count;
+                            }
                         }
-                if (bestWords <= 0f) break; // this framing has a spot clear of every word: no need to stand further back
+                if (bestSubjects && bestWords <= 0f) break; // a spot clear of every word, the subjects up: no need to look further
             }
+            if (bestIndex < 0) framing = StretchFallback();
             // The shot is framed afresh by its own first frame; leave the camera where the chosen framing put it meanwhile.
-            frame(wider);
+            StretchHold(framing)(0f);
+            var aim = _anchor.InverseTransformPoint(framing.Aim);
             Debug.Log($"[DemoCapture] Stretch hands at {(_anchor.InverseTransformPoint(best)).ToString("F2")} in the atlas's frame, " +
-                      $"the shot {wider * 100f:F0}% wider, clear of {words.Count} texts ({tried} spots over the paper and clear of the edge tried, {offPaper} off the paper or over the island, {intoThings} into the island, a building or the paper, cost {bestCost:F4}, " +
+                      $"framing {bestIndex} (aim {aim.ToString("F2")}, yaw {framing.Yaw:F0}, {framing.Distance:F2} m out, {framing.Height:F2} m up), " +
+                      $"clear of {wordCount} texts ({tried} spots over the paper and clear of the edge tried, {offPaper} off the paper or over the island, " +
+                      $"{intoThings} into the island, a building or the paper, {subjectsDown} framings that would keep the seed sentence or the name down, cost {bestCost:F4}, " +
                       $"{(bestWords > 0f ? $"covering {bestWords:F4} of the frame's words" : "no words covered")}).");
             return best;
         }
+
+        /// <summary>The stretch's framings in the order StretchSpot tries them: StretchHigh, then round 11's, further back in turn.</summary>
+        private IEnumerable<StretchFraming> StretchFramings()
+        {
+            foreach (var (across, away, elevation, range) in StretchHigh)
+                yield return new StretchFraming
+                {
+                    Aim = OnBook(across, 0.03f, away),
+                    Yaw = 0f,
+                    Distance = range * Mathf.Cos(elevation * Mathf.Deg2Rad),
+                    Height = range * Mathf.Sin(elevation * Mathf.Deg2Rad),
+                };
+            foreach (var wider in StretchWiders)
+                yield return new StretchFraming
+                {
+                    Aim = OnBook(StretchAimAcross, 0.03f, StretchAimAway),
+                    Yaw = StretchYaw,
+                    Distance = StretchDistance * (1f + wider),
+                    Height = StretchHeight * (1f + wider),
+                };
+        }
+
+        private StretchFraming StretchFallback()
+        {
+            foreach (var f in StretchFramings()) return f;
+            return default;
+        }
+
+        /// <summary>The stretch shot's camera: held still in its framing.</summary>
+        private Action<float> StretchHold(StretchFraming f) => t => OrbitAt(f.Aim, f.Yaw, f.Distance, f.Height);
+
+        /// <summary>
+        /// The night shot's camera: out of the stretch's framing over its first half (aim, distance and height), turning
+        /// round to NightYaw over the whole shot, so the stretch and night are one camera move.
+        /// </summary>
+        private Action<float> NightFrom(StretchFraming f)
+        {
+            var nightAim = NightAim;
+            return t =>
+            {
+                var back = Ease(Mathf.Clamp01(t * 2f));
+                var aim = Vector3.Lerp(f.Aim, nightAim, back);
+                var distance = Mathf.Lerp(f.Distance, NightDistance, back);
+                var height = Mathf.Lerp(f.Height, 0.46f + 0.04f * t, back);
+                OrbitAt(aim, Mathf.Lerp(f.Yaw, NightYaw, Ease(t)), distance, height);
+            };
+        }
+
+        /// <summary>The stretch and night shots' path, planned as one (the night shot carries the stretch's plan on).</summary>
+        private ShotPath StretchPlan(StretchFraming f) =>
+            new ShotPath().Then(GhostHand.StretchLoopSeconds, StretchHold(f)).Then(NightSeconds, NightFrom(f), fit: true);
+
+        /// <summary>
+        /// What the stretching hands must not cover, as rectangles on screen from where the camera stands now (a margin
+        /// round each): every text on show except a book label the shot's plan keeps down (<paramref name="planned"/>).
+        /// The footer's day counts as wide as its whole box, since Daylight.Footer may turn "Day 1" into "Night 1".
+        /// </summary>
+        private void StretchWords(List<TMP_Text> planned, List<Rect> into)
+        {
+            into.Clear();
+            var bookTexts = new HashSet<TMP_Text>(BookTexts());
+            foreach (var t in UnityEngine.Object.FindObjectsByType<TMP_Text>())
+            {
+                if (!Showing(t) || planned.Contains(t)) continue;
+                var r = t.GetComponent<Renderer>();
+                if (r == null || !r.enabled || !ScreenRect(t, out var rect)) continue;
+                if (rect.xMax < 0f || rect.xMin > 1f || rect.yMax < 0f || rect.yMin > 1f) continue; // out of the frame
+                if (bookTexts.Contains(t) && t.name == "Day" && FooterRect(t, out var box)) rect = Union(rect, box);
+                into.Add(Grow(rect, 0.02f));
+            }
+        }
+
+        /// <summary>A text's whole box (its RectTransform) on screen, at the height of its words.</summary>
+        private bool FooterRect(TMP_Text t, out Rect rect)
+        {
+            rect = default;
+            var box = t.rectTransform.rect;
+            var b = t.textBounds;
+            if (b.size.y <= 0f) return false;
+            var points = new List<Vector3>();
+            for (var k = 0; k < 4; k++)
+                points.Add(t.transform.TransformPoint(new Vector3(k % 2 == 0 ? box.xMin : box.xMax, k < 2 ? b.min.y : b.max.y, 0f)));
+            return ViewRect(points, out rect);
+        }
+
+        private static Rect Union(Rect a, Rect b) =>
+            Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin), Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
 
         /// <summary>
         /// Points around everything the two stretching hands sweep through, for a stretch at <paramref name="at"/>, as GhostHand
