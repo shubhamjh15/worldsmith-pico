@@ -26,6 +26,9 @@ namespace Worldsmith.World
     /// own whose length changes every breath (PaperSynth.BedSwell), so no bed pulses on a fixed period.
     /// A crossing has its own sounds (ExpansionView's PlankLaid and FlagRaised): a wooden knock for each plank of a
     /// bridge as it goes down, a cloth snap as the settlers' flag goes up, and a moment later their small cheer.
+    /// Each world's rise is tuned to its land, and every world after the first in a sitting rises 4 dB quieter (RiseTone),
+    /// so the more worlds never repeat the first one's cue. Deep in the night, now and then, a soft owl calls from the
+    /// island's edge (NightCall, which the film can also call itself, under a line it wants to land).
     /// </summary>
     public sealed class FolioAudio : MonoBehaviour
     {
@@ -59,6 +62,22 @@ namespace Worldsmith.World
         public const float CheerGain = 0.27f;
         /// <summary>Beds lose everything under this (Hz): brown noise's sub-bass is rumble on headphones, not air.</summary>
         public const float BedHighPass = FolioSynth.BedHighPass;
+        /// <summary>
+        /// A ribbon's tick (arming the New page ribbon, the comfort ribbon): 6 dB under the card's tick. Round 11's film
+        /// had it as the brightest moment of the film, on a page that swaps.
+        /// </summary>
+        public const float RibbonTickGain = 0.175f;
+        /// <summary>
+        /// The owl: soft and low, about 6 dB under the notice chime as heard (its hoot is low, where the ear and the
+        /// loudness meter weigh it less, so its gain sits a little closer to the chime's).
+        /// </summary>
+        public const float OwlGain = 0.14f;
+        /// <summary>How dark it must be (the night grade, 0 to 1) for the owl to call.</summary>
+        public const float OwlNight = 0.6f;
+        /// <summary>Seconds between the owl's calls, and before its first once night has come.</summary>
+        public const float OwlLeast = 12f, OwlMost = 24f, OwlFirstLeast = 2.5f, OwlFirstMost = 5f;
+        /// <summary>Two calls never start closer together than this (seconds): a call on cue doesn't double one just made.</summary>
+        public const float OwlGap = 3f;
 
         /// <summary>A one-shot as it was played: its samples, where, how loud and how fast, and how it rolls off.</summary>
         public struct Heard
@@ -126,6 +145,11 @@ namespace Worldsmith.World
         private AudioClip[] _whisper;
         private AudioClip[] _bird;
         private AudioClip[] _shimmer;
+        private AudioClip[] _owl;
+        private float _nextOwl = -1f;
+        private float _lastOwl = -100f;
+        private int _risen;              // worlds that began to rise before the one rising now
+        private float _riseGain = 1f, _risePitch = 1f;
         private float _rainUntil;
         private bool _rainCleared; // the weather cleared the shower at once: the rain fades out over PaperSynth.RainCut
         private float _nextBird = -1f;
@@ -164,6 +188,7 @@ namespace Worldsmith.World
             _whisper = Takes(FolioSound.Whisper, "Whisper");
             _bird = Takes(FolioSound.Bird, "Bird");
             _shimmer = new[] { Clip("Rainbow", FolioSynth.Shimmer()) };
+            _owl = Takes(FolioSound.Owl, "Owl");
             // Around the book, but never a point you can walk away from.
             // Each bed twice, from other noise, hard left and hard right: wide, not a point between the ears.
             _ambienceBed = NewBedPair("Ambience", Clip("Ambience L", FolioSynth.Ambience(0)), Clip("Ambience R", FolioSynth.Ambience(1)), BedTrim, 1);
@@ -214,7 +239,19 @@ namespace Worldsmith.World
 
         private void OnCreation(CreationSequence seq, float t)
         {
-            if (!ReferenceEquals(seq, _seq)) { _seq = seq; _lastT = -1f; }
+            if (!ReferenceEquals(seq, _seq))
+            {
+                _seq = seq;
+                _lastT = -1f;
+                // A new world rising: tuned to its land, and quieter after the first (RiseTone).
+                var world = director != null ? director.CurrentWorld : null;
+                _riseGain = RiseTone.Gain(_risen);
+                _risePitch = RiseTone.Pitch(world != null ? world.biome : null);
+                if (_risen > 0 || _risePitch != 1f)
+                    Debug.Log($"[FolioAudio] {(world != null ? world.title : "A world")} rises {20f * Mathf.Log10(_riseGain):0} dB, " +
+                              $"{RiseTone.Semitones(world != null ? world.biome : null):+0;-0;0} semitones ({(world != null ? world.biome : "no biome")}).");
+                _risen++;
+            }
             foreach (var cue in seq.CuesBetween(_lastT, t)) Play(cue);
             _lastT = t;
         }
@@ -223,16 +260,18 @@ namespace Worldsmith.World
         {
             var island = director != null ? director.island : null;
             var centre = island != null ? island.transform.position : transform.position;
+            // The whole rise at this world's level and pitch (RiseTone).
+            float g = _riseGain, p = _risePitch;
             switch (cue.Kind)
             {
-                case CueKind.Write: PlayAt(PaperSound.Scratch, centre, 0.5f, 1.1f); break;
-                case CueKind.Bleed: PlayAt(PaperSound.Scratch, centre, 0.35f, 0.7f); break;
-                case CueKind.Fold: PlayAt(PaperSound.Fold, centre, 0.8f, 0.9f + 0.1f * cue.Index); break;
+                case CueKind.Write: PlayAt(PaperSound.Scratch, centre, 0.5f * g, 1.1f * p); break;
+                case CueKind.Bleed: PlayAt(PaperSound.Scratch, centre, 0.35f * g, 0.7f * p); break;
+                case CueKind.Fold: PlayAt(PaperSound.Fold, centre, 0.8f * g, (0.9f + 0.1f * cue.Index) * p); break;
                 case CueKind.Pop:
                 {
                     if (Comfort.Enabled) break; // a second of creation would be a burst of pops
                     var at = island != null ? island.FindStructure(cue.StructureId) : null;
-                    PlayAt(PaperSound.Pop, at != null ? at.position : centre, 0.9f, 0.9f + 0.04f * (cue.Index % 6));
+                    PlayAt(PaperSound.Pop, at != null ? at.position : centre, 0.9f * g, (0.9f + 0.04f * (cue.Index % 6)) * p);
                     break;
                 }
                 case CueKind.Stand:
@@ -240,10 +279,10 @@ namespace Worldsmith.World
                     if (Comfort.Enabled) break;
                     var views = director != null ? director.Villagers : null;
                     var view = views != null && cue.Index < views.Count ? views[cue.Index] : null;
-                    PlayAt(PaperSound.Pop, view != null ? view.transform.position : centre, 0.45f, 1.6f + 0.05f * (cue.Index % 4));
+                    PlayAt(PaperSound.Pop, view != null ? view.transform.position : centre, 0.45f * g, (1.6f + 0.05f * (cue.Index % 4)) * p);
                     break;
                 }
-                case CueKind.Wave: PlayAt(PaperSound.Chime, centre, 0.6f, 1f); break;
+                case CueKind.Wave: PlayAt(PaperSound.Chime, centre, 0.6f * g, p); break;
             }
         }
 
@@ -276,18 +315,44 @@ namespace Worldsmith.World
         /// <summary>A soft wooden tick, for a hover arriving on something (quiet) or a pinch landing (gain about 0.6).</summary>
         public void Tick(Vector3 at, float gain = 0.35f) => PlayClip(_tick, at, gain, Random.Range(0.96f, 1.08f));
 
-        /// <summary>A villager noticed the giant: a small, high, soft chime from where they stand.</summary>
-        public void Notice(Vector3 at) => PlayAt(PaperSound.Chime, at, 0.28f, Random.Range(1.85f, 2f));
+        /// <summary>The tick for a pinch on one of the book's ribbons: 6 dB under a card's (RibbonTickGain).</summary>
+        public void RibbonTick(Vector3 at) => Tick(at, RibbonTickGain);
 
         /// <summary>
-        /// A long look became a stare the village will remember: the chime, a little lower and fuller. At gain 0.2: round 9's
-        /// film had it at 0.4, and in the close shot on the stared-at villager it was the loudest moment of the whole film,
-        /// 12 dB over the median, louder than the island rising.
+        /// A villager noticed the giant: a small, high, soft chime from where they stand. At gain 0.16 (NoticeGain): at
+        /// 0.28 round 11's film had it 10.5 dB over the median, one of the two loudest moments of the film.
+        /// </summary>
+        public void Notice(Vector3 at) => PlayAt(PaperSound.Chime, at, NoticeGain, Random.Range(1.85f, 2f));
+
+        /// <summary>The notice chime's gain.</summary>
+        public const float NoticeGain = 0.16f;
+
+        /// <summary>
+        /// A long look became a stare the village will remember: the chime, a little lower and fuller. At gain 0.12: round
+        /// 9's film had it at 0.4 and round 11's at 0.2, and filmed close on the stared-at villager it was still the
+        /// loudest moment of the film, 10.8 dB over the median.
         /// </summary>
         public void Stare(Vector3 at) => PlayAt(PaperSound.Chime, at, StareGain, 1.5f);
 
-        /// <summary>The stare chime's gain, under the notice chime's 0.28: a stare is filmed close, so it needs less.</summary>
-        public const float StareGain = 0.2f;
+        /// <summary>The stare chime's gain, under the notice chime's: a stare is filmed close, so it needs less.</summary>
+        public const float StareGain = 0.12f;
+
+        /// <summary>
+        /// A soft owl from <paramref name="at"/>, the night's own small event, under the chimes. False (and nothing
+        /// played) if a call started less than OwlGap ago. The village calls it by itself after dark (Update); call it
+        /// to put one under a moment, such as a villager's answer in the night.
+        /// </summary>
+        public bool NightCall(Vector3 at)
+        {
+            if (_owl == null || Time.time - _lastOwl < OwlGap) return false;
+            _lastOwl = Time.time;
+            _nextOwl = Time.time + Random.Range(OwlLeast, OwlMost); // the village's own calls wait their turn after it
+            PlayClip(_owl, at, OwlGain, Random.Range(0.97f, 1.03f));
+            return true;
+        }
+
+        /// <summary>A soft owl from the edge of the island (NightCall), or false if there is no island or one just called.</summary>
+        public bool NightCall() => OwlPerch(out var at) && NightCall(at);
 
         /// <summary>A breathy whisper, for a pinch on a villager as the whisper cards open.</summary>
         public void Whisper(Vector3 at) => PlayClip(_whisper, at, 0.55f, Random.Range(0.95f, 1.08f));
@@ -345,6 +410,7 @@ namespace Worldsmith.World
             MixBed(_windBed, sea ? 0f : shore * 0.8f, dt, volume * BedMix.ShoreLevel);
             MixBed(_cricketBed, crickets, dt, volume * BedMix.CricketLevel);
             Birds(alive && !raining && night < 0.25f);
+            Owls(alive && !raining && night >= OwlNight);
 
             if (_rainBed == null) return;
             // Swells in with the shower; fades with its cloud when it ends, and quickly (never a click) when cleared.
@@ -377,6 +443,27 @@ namespace Worldsmith.World
                 at = island.transform.TransformPoint(new Vector3(r.x, island.TopY + 0.06f, r.y));
             }
             PlayClip(_bird, at, 0.16f, Random.Range(0.92f, 1.1f));
+        }
+
+        /// <summary>Deep in the night, every OwlLeast to OwlMost seconds, the owl calls from the island's edge.</summary>
+        private void Owls(bool on)
+        {
+            if (!on) { _nextOwl = -1f; return; }
+            if (_nextOwl < 0f) { _nextOwl = Time.time + Random.Range(OwlFirstLeast, OwlFirstMost); return; }
+            if (Time.time < _nextOwl) return;
+            if (!NightCall()) _nextOwl = Time.time + Random.Range(OwlLeast, OwlMost);
+        }
+
+        /// <summary>Somewhere round the island's edge, a little over the ground: where an owl would sit in the trees.</summary>
+        private bool OwlPerch(out Vector3 at)
+        {
+            at = default;
+            var island = director != null ? director.island : null;
+            if (island == null) return false;
+            var angle = Random.Range(0f, 2f * Mathf.PI);
+            var r = island.islandSize * 0.42f;
+            at = island.transform.TransformPoint(new Vector3(Mathf.Cos(angle) * r, island.TopY + 0.08f, Mathf.Sin(angle) * r));
+            return true;
         }
 
         private static void Place(Bed[] pair, Vector3 at)

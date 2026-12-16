@@ -118,6 +118,22 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheOwlIsLowAndSwellsIn()
+        {
+            // The night close's event (round 11, A5): soft and low, under the chimes, never a struck onset.
+            for (var seed = 1; seed <= FolioSynth.Takes(FolioSound.Owl); seed++)
+            {
+                var s = FolioSynth.Owl(seed);
+                Assert.Less(Above(s, 1500f), 0.05, $"take {seed}: share of its energy above 1.5 kHz");
+                var peak = s.Max(Math.Abs);
+                var head = s.Take(FolioSynth.SampleRate / 50).Max(Math.Abs);
+                Assert.Less(head, 0.3f * peak, $"take {seed}: its first 20 ms swell in");
+                Assert.That(s.Length / (double)FolioSynth.SampleRate, Is.InRange(1.2, 2.2), $"take {seed}: a short call");
+            }
+            CollectionAssert.AreNotEqual(FolioSynth.Owl(1), FolioSynth.Owl(2));
+        }
+
+        [Test]
         public void TheTickIsRolledOffAboveSixKilohertz()
         {
             // Round 12's film: the card press snapped (its click was bare noise, bright to 20 kHz). Now hardly anything is
