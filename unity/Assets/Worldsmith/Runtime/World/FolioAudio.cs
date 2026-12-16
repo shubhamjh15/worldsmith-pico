@@ -345,7 +345,7 @@ namespace Worldsmith.World
             {
                 if (bed == null || bed.Source == null) continue;
                 bed.Base = PaperSynth.RainLevel(bed.Base, raining, _rainCleared, dt, rainFull);
-                Heard(bed);
+                SetHeardLevel(bed);
                 if (bed.Source.volume > 0f && !bed.Source.isPlaying) bed.Source.Play();
                 else if (bed.Base <= 0f && !raining && bed.Source.isPlaying) bed.Source.Stop();
             }
@@ -405,7 +405,7 @@ namespace Worldsmith.World
 
         private static void Sound(Bed bed, float target)
         {
-            Heard(bed);
+            SetHeardLevel(bed);
             if (bed.Source.volume > 0f && !bed.Source.isPlaying) bed.Source.Play();
             else if (bed.Base <= 0f && target <= 0f && bed.Source.isPlaying) bed.Source.Stop();
         }
@@ -414,7 +414,7 @@ namespace Worldsmith.World
         /// Sets the bed's source to the level it is heard at, and its Level to its side's share of that (√½ for a side
         /// of a pair, which a mix at the centre adds back up to the whole).
         /// </summary>
-        private static void Heard(Bed bed)
+        private static void SetHeardLevel(Bed bed)
         {
             var heard = HeardLevel(bed);
             bed.Source.volume = heard;
