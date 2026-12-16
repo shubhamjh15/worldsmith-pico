@@ -41,21 +41,22 @@
 // the page doesn't: words stay on plain paper at every hour.
 // Dusk (_WorldsmithDusk, the sun's warmth) is kept off the page the same way the night is: the island glows gold at
 // sunset while the atlas and its cards stay near-neutral paper instead of washing peach.
-// _Hatch (per instance, 0 = none): hachures, the ink strokes an old map draws down a hillside. They run straight down the
+// _InkMarks (per instance, one half4 so the instancing buffer grows by one slot, not three) carries three marks of ink:
+// _InkMarks.x (0 = none): hachures, the ink strokes an old map draws down a hillside. They run straight down the
 // slope round the piece's own vertical axis (a landmark's tiers are built round theirs, so on a cone they fan out like a
 // map's), one every _HatchSpacing to twice that, thicker on the side away from the light and in shadow, all but gone on
 // the lit side and on level ground. They darken the paper itself (toward ink, never lighter), so the night grade dims
 // them with it. Where strokes would crowd closer than about a pixel they melt into their average tone instead of
 // shimmering. Pieces that leave it at 0 skip the branch.
-// _Crease (per instance, 0 = none): the folds of a folded-paper piece drawn as thin ink lines, _CreaseWidth wide in the
+// _InkMarks.y (0 = none): the folds of a folded-paper piece drawn as thin ink lines, _CreaseWidth wide in the
 // world, along every edge where two of its faces meet (a house's wall corners and ground line, a roof's ridge, eaves and
 // gable edges), so a building reads as folded card and not as a lit block. The value names the piece's shape, whose
 // faces the shader knows in object space: 1 PaperMeshes.Box, 2 PaperMeshes.GableRoof, 3 PaperMeshes.PyramidRoof. A fold
 // is found as the nearest of the piece's other face planes, measured in metres with the piece's scale (so the line keeps
 // its width as the piece stretches and unfolds). A line thinner than a pixel fades rather than breaking up. Like the
 // hachures it is ink in the paper, so it shades, and dims at night, with the piece (and lanterns don't light it).
-// _Trace (per instance, 1 = whole) draws a stroke along its length like a pen: a mesh that carries the share of its
-// length as uv.y (IslandBuilder's coastline stroke) shows only up to _Trace of it, the last few millimetres wet and dark
+// _InkMarks.z (1 = whole) draws a stroke along its length like a pen: a mesh that carries the share of its
+// length as uv.y (IslandBuilder's coastline stroke) shows only up to that share of it, the last few millimetres wet and dark
 // at the pen's tip. It clips, so a traced piece must use the see-through material (the depth prepass, which can't clip,
 // skips the Transparent queue). Everything else leaves it at 1 and skips the branch.
 Shader "Worldsmith/Paper"
@@ -78,11 +79,9 @@ Shader "Worldsmith/Paper"
         _Emission ("Self light (day and night)", Range(0, 3)) = 0
         _BackColor ("Paper back", Color) = (0.965, 0.945, 0.902, 1)
         _RoomLight ("Lit as the room (no island night or dusk)", Range(0, 1)) = 0
-        _Hatch ("Hachures down the slopes (landmarks)", Range(0, 1)) = 0
+        _InkMarks ("Ink marks: hachures, fold lines (1 box, 2 gable, 3 pyramid), drawn length", Vector) = (0, 0, 1, 0)
         _HatchSpacing ("Hachure spacing (metres)", Float) = 0.0026
-        _Crease ("Fold lines (1 box, 2 gable roof, 3 pyramid roof)", Range(0, 3)) = 0
         _CreaseWidth ("Fold line width (metres)", Float) = 0.0005
-        _Trace ("Stroke drawn along its length (uv.y; 1 = whole)", Range(0, 1)) = 1
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
         [HideInInspector] _SrcBlendAlpha ("Source blend (alpha)", Float) = 1
@@ -128,9 +127,7 @@ Shader "Worldsmith/Paper"
                 UNITY_DEFINE_INSTANCED_PROP(half, _Backing)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Emission)
                 UNITY_DEFINE_INSTANCED_PROP(half, _RoomLight)
-                UNITY_DEFINE_INSTANCED_PROP(half, _Hatch)
-                UNITY_DEFINE_INSTANCED_PROP(half, _Crease)
-                UNITY_DEFINE_INSTANCED_PROP(half, _Trace)
+                UNITY_DEFINE_INSTANCED_PROP(half4, _InkMarks)
             UNITY_INSTANCING_BUFFER_END(PaperPerInstance)
 
             CBUFFER_START(UnityPerMaterial)
@@ -176,7 +173,7 @@ Shader "Worldsmith/Paper"
                 float4 shadowCoord : TEXCOORD4;
             #endif
                 float4 reveal : TEXCOORD5;   // object-space x, z and the cap's radius (uv.x), for _Reveal; w: how much this face is a sheet's back
-                float3 hatch : TEXCOORD6;    // xy: object-space x, z in metres (the object's scale applied), for _Hatch; z: uv.y, for _Trace
+                float3 hatch : TEXCOORD6;    // xy: object-space x, z in metres (the object's scale applied), for hachures; z: uv.y, for a traced stroke
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -274,7 +271,7 @@ Shader "Worldsmith/Paper"
                 d = min(d, (c - dot(pn, pOS)) / length(pn * invScale));
             }
 
-            // Distance in metres from a point on a creased piece (kind as _Crease) to its nearest fold; smallest is the
+            // Distance in metres from a point on a creased piece (kind as _InkMarks.y) to its nearest fold; smallest is the
             // piece's least scale, metres (a unit mesh's extent), so a piece squashed flat mid-fold isn't all fold line.
             float FoldDistance(half kind, float3 positionWS, half3 n, out float smallest)
             {
@@ -366,7 +363,8 @@ Shader "Worldsmith/Paper"
                 }
 
                 // A stroke drawn along its length: nothing past the pen, and wet, dark ink just behind its tip (gone as it closes).
-                half traced = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Trace);
+                half4 marks = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _InkMarks);
+                half traced = marks.z;
                 UNITY_BRANCH
                 if (traced < 0.999h)
                 {
@@ -396,7 +394,7 @@ Shader "Worldsmith/Paper"
                 // Hachures and fold lines: ink in the paper itself (toward ink, never lighter), so it shades and dims at
                 // night with it; inked keeps lantern light off it.
                 half inked = 0.0h;
-                half hatch = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Hatch);
+                half hatch = marks.x;
                 UNITY_BRANCH
                 if (hatch > 0.001h)
                 {
@@ -404,7 +402,7 @@ Shader "Worldsmith/Paper"
                     baseColor = lerp(baseColor, min(baseColor, _InkColor.rgb), hachure);
                     inked = hachure;
                 }
-                half creaseKind = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Crease);
+                half creaseKind = marks.y;
                 UNITY_BRANCH
                 if (creaseKind > 0.5h)
                 {

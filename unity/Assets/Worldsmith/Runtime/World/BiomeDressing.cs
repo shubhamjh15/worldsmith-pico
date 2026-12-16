@@ -12,7 +12,7 @@ namespace Worldsmith.World
     /// crystal spires; layered dunes; a green hill; islets), the sheet around the island (a paper sea with ripple
     /// rings and bobbing paper boats, a sand sea with wind lines, an ice sea with floes), warm pools of lantern light
     /// on the ground at night and a few fireflies. Same paper as everything else, built from the world's own seed.
-    /// The landmark is drawn as well as cut: its slopes carry ink hachures (Paper.shader's _Hatch), strokes running down
+    /// The landmark is drawn as well as cut: its slopes carry ink hachures (Paper.shader's _InkMarks.x), strokes running down
     /// each tier like the hill shading on an old map, darker on the side away from the light.
     /// Mobile-minded: shared meshes where it can (puffs, boats, floes), one material for the paper, a handful of
     /// MaterialPropertyBlock writes a frame, small particle systems, no allocation once built.
@@ -29,7 +29,7 @@ namespace Worldsmith.World
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int GlowId = Shader.PropertyToID("_Glow");
         private static readonly int NightId = Shader.PropertyToID("_WorldsmithNight");
-        private static readonly int HatchId = Shader.PropertyToID("_Hatch");
+        private static readonly int InkMarksId = Shader.PropertyToID("_InkMarks");
 
         // How strongly the hachures ink each kind of landmark: the cones and the crater most, the soft hills and dunes and
         // the crystals' facets lightly, so they shade rather than stripe.
@@ -867,13 +867,13 @@ namespace Worldsmith.World
             r.SetPropertyBlock(_block);
         }
 
-        /// <summary>Ink hachures down a landmark piece's slopes (Paper.shader's _Hatch), round its own vertical axis.</summary>
+        /// <summary>Ink hachures down a landmark piece's slopes (Paper.shader's _InkMarks.x), round its own vertical axis.</summary>
         private static void SetHatch(Renderer r, float hatch)
         {
             if (r == null) return;
             if (_block == null) _block = new MaterialPropertyBlock();
             r.GetPropertyBlock(_block);
-            _block.SetFloat(HatchId, hatch);
+            _block.SetVector(InkMarksId, new Vector4(hatch, 0f, 1f, 0f)); // hachures only: no folds, drawn whole
             r.SetPropertyBlock(_block);
         }
 

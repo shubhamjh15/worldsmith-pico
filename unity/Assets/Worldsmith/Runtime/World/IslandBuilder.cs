@@ -117,8 +117,8 @@ namespace Worldsmith.World
         private static readonly int GlowId = Shader.PropertyToID("_Glow");
         private static readonly int BackingId = Shader.PropertyToID("_Backing");
         private static readonly int EmissionId = Shader.PropertyToID("_Emission");
-        private static readonly int CreaseId = Shader.PropertyToID("_Crease");
-        private static readonly int TraceId = Shader.PropertyToID("_Trace");
+        // Paper.shader's ink marks: x hachures, y fold lines (the piece's shape), z how much of a stroke is drawn.
+        private static readonly int InkMarksId = Shader.PropertyToID("_InkMarks");
 
         // The coastline stroke (CoastTrace): one mesh, rebuilt in place for each world, on the sea sheet.
         private Mesh _traceMesh;
@@ -446,7 +446,7 @@ namespace Worldsmith.World
         }
 
         /// <summary>
-        /// Inks a folded piece's folds (Paper.shader's _Crease): thin ink lines along every edge where two of its faces
+        /// Inks a folded piece's folds (Paper.shader's _InkMarks.y): thin ink lines along every edge where two of its faces
         /// meet, for the shared meshes whose faces the shader knows (a box, a gable roof, a pyramid roof); any other
         /// piece is left alone.
         /// </summary>
@@ -460,7 +460,7 @@ namespace Worldsmith.World
             if (kind <= 0f) return;
             if (_block == null) _block = new MaterialPropertyBlock();
             r.GetPropertyBlock(_block);
-            _block.SetFloat(CreaseId, kind);
+            _block.SetVector(InkMarksId, new Vector4(0f, kind, 1f, 0f)); // folds only: no hachures, drawn whole
             r.SetPropertyBlock(_block);
         }
 
@@ -885,7 +885,7 @@ namespace Worldsmith.World
         /// <summary>
         /// The ink stroke round the coast (CoastTrace): a flat band of ink lying on the sea sheet just off the rock's coast,
         /// a child of the sheet in its unit space (so it follows the sheet as it folds up and spreads), carrying the share
-        /// of its length as uv.y for Paper.shader's _Trace. See-through paper (the shader clips the undrawn part, which the
+        /// of its length as uv.y for Paper.shader's _InkMarks.z. See-through paper (the shader clips the undrawn part, which the
         /// depth prepass can't), no shadows. Hidden until the rise starts.
         /// </summary>
         private void BuildCoastTrace(IslandShape shape, Transform sea)
@@ -962,7 +962,7 @@ namespace Worldsmith.World
             if (_block == null) _block = new MaterialPropertyBlock();
             _trace.GetPropertyBlock(_block);
             _block.SetColor(BaseColorId, Color.Lerp(FolioPalette.Ink, QuietInk, quiet));
-            _block.SetFloat(TraceId, drawn >= 0.999f ? 1f : drawn);
+            _block.SetVector(InkMarksId, new Vector4(0f, 0f, drawn >= 0.999f ? 1f : drawn, 0f));
             _trace.SetPropertyBlock(_block);
         }
 
