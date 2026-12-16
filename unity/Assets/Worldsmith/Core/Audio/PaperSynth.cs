@@ -1,11 +1,13 @@
 // Every sound in Worldsmith is made from numbers at start-up, so the app ships no audio files and
 // every sound fits the paper world: a quill scratch, paper folding up, a soft pop as a building
-// unfolds, rain pattering on paper, and a small chime when the villagers wave. Same seed, same sound.
+// unfolds, rain pattering on paper, and a small chime when the villagers wave; for a crossing, a wooden knock as each
+// plank of a bridge goes down, a cloth snap as the settlers' flag goes up, and a small two-voice cheer. Every one-shot
+// swells in and fades out on raised-cosine edges, so none starts or ends on a step. Same seed, same sound.
 using System;
 
 namespace Worldsmith.Core.Audio
 {
-    public enum PaperSound { Scratch, Fold, Pop, Chime, Rain }
+    public enum PaperSound { Scratch, Fold, Pop, Chime, Rain, Plank, Flag, Cheer }
 
     public static class PaperSynth
     {
@@ -48,6 +50,9 @@ namespace Worldsmith.Core.Audio
             return Math.Max(0f, Math.Min(top, next));
         }
 
+        /// <summary>The paper sounds that go with a crossing, for FolioAudio to make takes of.</summary>
+        public static bool ForCrossing(PaperSound sound) => sound == PaperSound.Plank || sound == PaperSound.Flag || sound == PaperSound.Cheer;
+
         public static float Seconds(PaperSound sound)
         {
             switch (sound)
@@ -57,6 +62,9 @@ namespace Worldsmith.Core.Audio
                 case PaperSound.Pop: return 0.18f;
                 case PaperSound.Chime: return 1.4f;
                 case PaperSound.Rain: return RainSeconds;
+                case PaperSound.Plank: return 0.3f;
+                case PaperSound.Flag: return 0.5f;
+                case PaperSound.Cheer: return 1.05f;
                 default: throw new ArgumentOutOfRangeException(nameof(sound));
             }
         }
@@ -73,6 +81,9 @@ namespace Worldsmith.Core.Audio
                 case PaperSound.Fold: s = Fold(n, sampleRate, rng); break;
                 case PaperSound.Pop: s = Pop(n, sampleRate, rng); break;
                 case PaperSound.Chime: s = Chime(n, sampleRate); break;
+                case PaperSound.Plank: s = Plank(n, sampleRate, rng); break;
+                case PaperSound.Flag: s = Flag(n, sampleRate, rng); break;
+                case PaperSound.Cheer: s = Cheer(n, sampleRate, rng); break;
                 default: s = Rain(n, sampleRate, rng); break;
             }
             Normalize(s);
@@ -176,6 +187,126 @@ namespace Worldsmith.Core.Audio
                 s[i] = v * Attack(i, rate, 0.003f) * (1f - t * t);
             }
             return s;
+        }
+
+        // A plank laid on the bridge: a soft wooden knock, a few damped modes of a board (their pitches a little
+        // different every take) over a short low thump, swelling in over 4 ms and rolled off above PlankTop, so it
+        // knocks rather than clicks.
+        private static float[] Plank(int n, int rate, Random rng)
+        {
+            var s = new float[n];
+            var tune = 0.9f + 0.2f * (float)rng.NextDouble();
+            double[] freqs = { 185 * tune, 452 * tune, 815 * tune, 1290 * tune };
+            float[] amps = { 1f, 0.55f, 0.3f, 0.14f };
+            float[] decays = { 0.07f, 0.045f, 0.028f, 0.018f };
+            var thump = new LowPass(260f, rate);
+            for (var i = 0; i < n; i++)
+            {
+                var time = (double)i / rate;
+                var v = 0f;
+                for (var k = 0; k < freqs.Length; k++)
+                    v += amps[k] * (float)(Math.Sin(2 * Math.PI * freqs[k] * time) * Math.Exp(-time / decays[k]));
+                if (time < 0.012) v += thump.Next(Noise(rng)) * 2.2f * (float)(1.0 - time / 0.012);
+                s[i] = v;
+            }
+            Soften(s, rate, PlankTop);
+            Edges(s, rate, 0.004f, 0.04f);
+            return s;
+        }
+
+        /// <summary>The plank's top, Hz (two one-pole low-passes): wood, not a snap.</summary>
+        private const float PlankTop = 3200f;
+
+        // The settlers' flag going up: a cloth snap that flutters out, band-passed noise (about 0.9 kHz) shaken at 11 to
+        // 16 Hz, swelling in over 6 ms and fading over the last 0.1 s, rolled off above OneShotTop.
+        private static float[] Flag(int n, int rate, Random rng)
+        {
+            var s = new float[n];
+            var bp = new BandPass(900f + 300f * (float)rng.NextDouble(), 0.9f, rate);
+            var air = new BandPass(2400f, 1.2f, rate);
+            var flutter = 11f + 5f * (float)rng.NextDouble();
+            double phase = rng.NextDouble() * Math.PI;
+            for (var i = 0; i < n; i++)
+            {
+                var t = (float)i / n;
+                phase += 2 * Math.PI * flutter * (1f - 0.35f * t) / rate;
+                var shake = 0.55f + 0.45f * (float)Math.Sin(phase);
+                var env = (float)Math.Exp(-t * 4.5f) * (0.35f + 0.65f * shake * shake);
+                var noise = Noise(rng);
+                s[i] = (bp.Next(noise) + 0.35f * air.Next(noise)) * env;
+            }
+            Soften(s, rate, OneShotTop);
+            Edges(s, rate, 0.006f, 0.1f);
+            return s;
+        }
+
+        // A small cheer from the two settlers: two voices, one a little higher and a beat behind, each a short "hey!"
+        // whose pitch lifts and falls, made of its harmonics (none above VoiceTop, so it never buzzes) weighted by two
+        // vowel formants gliding from "eh" to "ay", with a touch of breath. Each voice swells in over 30 ms and fades
+        // over its last 0.18 s.
+        private static float[] Cheer(int n, int rate, Random rng)
+        {
+            var s = new float[n];
+            AddVoice(s, rate, rng, 0, 255f + 25f * (float)rng.NextDouble(), 0.62f, 1f);
+            AddVoice(s, rate, rng, (int)((0.09f + 0.05f * rng.NextDouble()) * rate), 330f + 30f * (float)rng.NextDouble(), 0.58f, 0.8f);
+            Soften(s, rate, 5000f);
+            Edges(s, rate, 0.004f, 0.06f);
+            return s;
+        }
+
+        /// <summary>Harmonics of a cheering voice stop under this, Hz.</summary>
+        private const float VoiceTop = 4200f;
+
+        private static void AddVoice(float[] s, int rate, Random rng, int start, float pitch, float seconds, float level)
+        {
+            var length = Math.Min(s.Length - start, (int)(seconds * rate));
+            if (length <= 0) return;
+            double phase = 0;
+            var breath = new BandPass(1800f, 0.7f, rate);
+            var vibrato = 5.5f + (float)rng.NextDouble();
+            var attack = 0.03f * rate;
+            var release = 0.18f * rate;
+            for (var i = 0; i < length; i++)
+            {
+                var u = (float)i / length;
+                // Up a third and back down a little, with a small vibrato.
+                var f0 = pitch * (1f + 0.22f * (float)Math.Sin(Math.PI * Math.Min(1f, u * 1.6f)) - 0.08f * u)
+                         * (1f + 0.012f * (float)Math.Sin(2 * Math.PI * vibrato * i / rate));
+                phase += 2 * Math.PI * f0 / rate;
+                var f1 = 560f + 80f * u;
+                var f2 = 1750f + 450f * u;
+                var v = 0f;
+                for (var k = 1; k * f0 < VoiceTop; k++)
+                {
+                    var fk = k * f0;
+                    var weight = Formant(fk, f1, 130f) + 0.55f * Formant(fk, f2, 220f) + 0.03f;
+                    v += weight / k * (float)Math.Sin(k * phase);
+                }
+                v += 0.12f * breath.Next(Noise(rng));
+                var env = i < attack ? 0.5f - 0.5f * (float)Math.Cos(Math.PI * i / attack)
+                        : i > length - release ? 0.5f + 0.5f * (float)Math.Cos(Math.PI * (i - (length - release)) / release) : 1f;
+                s[start + i] += v * env * level;
+            }
+        }
+
+        private static float Formant(float f, float centre, float width)
+        {
+            var d = (f - centre) / width;
+            return (float)Math.Exp(-0.5 * d * d);
+        }
+
+        /// <summary>
+        /// A one-shot's edges: a raised-cosine swell from silence over <paramref name="attack"/> seconds and a
+        /// raised-cosine fade to silence over the last <paramref name="release"/> seconds, so it never starts or ends on
+        /// a step (the film is click-gated).
+        /// </summary>
+        private static void Edges(float[] s, int rate, float attack, float release)
+        {
+            if (s == null || s.Length == 0) return;
+            var a = Math.Max(1, (int)(attack * rate));
+            var r = Math.Max(1, Math.Min(s.Length / 2, (int)(release * rate)));
+            for (var i = 0; i < s.Length && i < a; i++) s[i] *= 0.5f - 0.5f * (float)Math.Cos(Math.PI * i / a);
+            for (var i = 0; i < r; i++) s[s.Length - 1 - i] *= 0.5f - 0.5f * (float)Math.Cos(Math.PI * i / r);
         }
 
         // Rain on paper: hundreds of separate drops, each a short burst of noise (decaying over 2 to 5 ms) rung
@@ -386,6 +517,58 @@ namespace Worldsmith.Core.Audio
                 float y = _b0 * x + _b2 * _x2 - _a1 * _y1 - _a2 * _y2;
                 _x2 = _x1; _x1 = x; _y2 = _y1; _y1 = y; return y;
             }
+        }
+    }
+
+    /// <summary>
+    /// A bed's slow swell, as a gain to multiply its level by: a raised-cosine breath down and back up whose length is
+    /// drawn afresh, between <see cref="Shortest"/> and <see cref="Longest"/> seconds, for every breath, and whose depth
+    /// is too, so a looping bed never pulses on a fixed period (round 7's film breathed every 8.0 s). Every breath starts
+    /// and ends at full level with no slope, so a new length or depth never makes a step. Always finite, between
+    /// 1 - <see cref="DeepestDip"/> and 1. Each bed gets its own seed, so two beds never breathe together.
+    /// </summary>
+    public sealed class BedSwell
+    {
+        public const float Shortest = 6f, Longest = 11f;
+        public const float ShallowestDip = 0.08f, DeepestDip = 0.22f;
+
+        private readonly Random _rng;
+        private double _phase;
+        private float _period, _dip;
+
+        public BedSwell(int seed)
+        {
+            _rng = new Random(seed * 3571 + 17);
+            NextBreath();
+            _phase = _rng.NextDouble(); // the beds start part-way through a breath, not in step
+        }
+
+        /// <summary>The length of the breath under way, seconds.</summary>
+        public float Period => _period;
+
+        /// <summary>The gain now: 1 at the top of a breath, down to 1 - its dip half-way through.</summary>
+        public float Gain => 1f - _dip * (0.5f - 0.5f * (float)Math.Cos(2.0 * Math.PI * _phase));
+
+        /// <summary>Moves the swell on by <paramref name="dt"/> seconds and returns the gain. Anything that isn't a positive number holds it.</summary>
+        public float Step(float dt)
+        {
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || !(dt > 0f)) return Gain;
+            dt = Math.Min(dt, Longest * 4f); // a long stall moves it on a few breaths at most
+            _phase += dt / _period;
+            while (_phase >= 1.0)
+            {
+                _phase -= 1.0;
+                var left = _phase * _period;   // seconds already into the next breath
+                NextBreath();
+                _phase = Math.Min(0.999, left / _period);
+            }
+            return Gain;
+        }
+
+        private void NextBreath()
+        {
+            _period = Shortest + (Longest - Shortest) * (float)_rng.NextDouble();
+            _dip = ShallowestDip + (DeepestDip - ShallowestDip) * (float)_rng.NextDouble();
         }
     }
 }

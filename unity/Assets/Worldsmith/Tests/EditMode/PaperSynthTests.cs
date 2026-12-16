@@ -33,12 +33,70 @@ namespace Worldsmith.Tests
         [TestCase(PaperSound.Fold)]
         [TestCase(PaperSound.Pop)]
         [TestCase(PaperSound.Chime)]
+        [TestCase(PaperSound.Plank)]
+        [TestCase(PaperSound.Flag)]
+        [TestCase(PaperSound.Cheer)]
         public void OneShotsFadeToSilence(PaperSound sound)
         {
             var s = PaperSynth.Make(sound);
             var tail = s.Skip(s.Length - s.Length / 50).Max(Math.Abs);
             Assert.Less(tail, 0.08f, "ends without a click");
             Assert.Less(Math.Abs(s[0]), 0.05f, "starts without a click");
+        }
+
+        [Test]
+        public void TheCrossingsSoundsSwellInAndOutWithoutAnEdge()
+        {
+            foreach (var sound in new[] { PaperSound.Plank, PaperSound.Flag, PaperSound.Cheer })
+            {
+                Assert.IsTrue(PaperSynth.ForCrossing(sound));
+                for (var seed = 1; seed <= 3; seed++)
+                {
+                    var s = PaperSynth.Make(sound, seed);
+                    var name = $"{sound} {seed}";
+                    Assert.IsTrue(s.All(x => !float.IsNaN(x) && !float.IsInfinity(x) && Math.Abs(x) <= PaperSynth.Peak + 1e-6f), name);
+                    Assert.AreEqual(0f, s[0], 1e-6f, name);
+                    Assert.AreEqual(0f, s[s.Length - 1], 1e-3f, name);
+                    // The first 2 ms rise gently: nothing there jumps by more than a tenth of the peak in one sample.
+                    var peak = s.Max(Math.Abs);
+                    for (var i = 1; i < PaperSynth.SampleRate / 500; i++)
+                        Assert.Less(Math.Abs(s[i] - s[i - 1]), 0.1f * peak, $"{name} at {i}");
+                }
+                CollectionAssert.AreNotEqual(PaperSynth.Make(sound, 1), PaperSynth.Make(sound, 2), sound.ToString());
+            }
+            Assert.IsFalse(PaperSynth.ForCrossing(PaperSound.Pop));
+        }
+
+        [Test]
+        public void ABedSwellsOnNoFixedPeriod()
+        {
+            var swell = new BedSwell(1);
+            var other = new BedSwell(2);
+            var periods = new System.Collections.Generic.HashSet<float>();
+            var lowest = 1f;
+            var apart = 0f;
+            const float dt = 1f / 60f;
+            float last = swell.Gain;
+            for (var i = 0; i < 60 * 120; i++)
+            {
+                var g = swell.Step(dt);
+                Assert.IsFalse(float.IsNaN(g) || float.IsInfinity(g));
+                Assert.That(g, Is.InRange(1f - BedSwell.DeepestDip - 1e-5f, 1f + 1e-5f));
+                Assert.Less(Math.Abs(g - last), 0.01f, "no step, even where a new breath starts");
+                last = g;
+                lowest = Math.Min(lowest, g);
+                periods.Add(swell.Period);
+                Assert.That(swell.Period, Is.InRange(BedSwell.Shortest, BedSwell.Longest));
+                apart = Math.Max(apart, Math.Abs(g - other.Step(dt)));
+            }
+            Assert.GreaterOrEqual(periods.Count, 8, "every breath has its own length");
+            Assert.Less(lowest, 1f - BedSwell.ShallowestDip * 0.9f, "it does breathe");
+            Assert.Greater(apart, 0.03f, "two beds don't breathe together");
+            // Nothing that isn't a time moves it; a long stall moves it on without a fault.
+            var held = swell.Gain;
+            Assert.AreEqual(held, swell.Step(float.NaN));
+            Assert.AreEqual(held, swell.Step(-1f));
+            Assert.That(swell.Step(1e9f), Is.InRange(1f - BedSwell.DeepestDip - 1e-5f, 1f + 1e-5f));
         }
 
         [Test]

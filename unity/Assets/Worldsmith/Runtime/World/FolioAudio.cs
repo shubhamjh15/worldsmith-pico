@@ -21,6 +21,11 @@ namespace Worldsmith.World
     /// over sand and ice), a few small birds by day, crickets once it is dark, and a rising shimmer when a rainbow
     /// inks in. Every sound is also announced (Played, Beds) with its samples, so the filmed demo can mix its
     /// soundtrack frame by frame without the audio device.
+    /// The beds are not placed: they play unpanned (no spatial blend), each trimmed to where its distance used to put it,
+    /// so a cut or a turn of the head never swings them from one ear to the other; and each breathes on a swell of its
+    /// own whose length changes every breath (PaperSynth.BedSwell), so no bed pulses on a fixed period.
+    /// A crossing has its own sounds (ExpansionView's PlankLaid and FlagRaised): a wooden knock for each plank of a
+    /// bridge as it goes down, a cloth snap as the settlers' flag goes up, and a moment later their small cheer.
     /// </summary>
     public sealed class FolioAudio : MonoBehaviour
     {
@@ -39,6 +44,15 @@ namespace Worldsmith.World
         /// </summary>
         public const float OneShotTrim = 0.5f;   // -6 dB
         public const float BedLift = 1.26f;      // +2 dB
+        /// <summary>
+        /// The beds play unpanned and without distance roll-off, so each is trimmed to about the level its distance gave
+        /// it before (the island's beds were half spatial at about 0.6 m; the rain fully spatial).
+        /// </summary>
+        public const float BedTrim = 0.62f, RainTrim = 0.35f;
+        /// <summary>The settlers cheer this long after their flag snaps up, seconds.</summary>
+        public const float CheerAfterFlag = 0.35f;
+        /// <summary>Plank knocks closer together than this are let go (a laid-out bridge would otherwise rattle).</summary>
+        public const float PlankGap = 0.07f;
         /// <summary>Beds lose everything under this (Hz): brown noise's sub-bass is rumble on headphones, not air.</summary>
         public const float BedHighPass = FolioSynth.BedHighPass;
 
@@ -65,6 +79,12 @@ namespace Worldsmith.World
             public float[] Samples;
             public AudioSource Source;
             public float Level;
+            /// <summary>The level before the bed's swell (Level is this times Swell's gain).</summary>
+            public float Base;
+            /// <summary>The bed's own slow breath.</summary>
+            public BedSwell Swell;
+            /// <summary>What the bed's level is multiplied by, for being unpanned and as near as the listener (see BedTrim).</summary>
+            public float Trim = 1f;
             public Vector3 At => Source != null ? Source.transform.position : Vector3.zero;
             public float SpatialBlend => Source != null ? Source.spatialBlend : 0f;
             public float MinDistance => Source != null ? Source.minDistance : 1f;
@@ -97,6 +117,9 @@ namespace Worldsmith.World
         private float _rainUntil;
         private bool _rainCleared; // the weather cleared the shower at once: the rain fades out over PaperSynth.RainCut
         private float _nextBird = -1f;
+        private float _lastPlank = -1f;
+        private float _cheerAt = -1f;
+        private Vector3 _cheerFrom;
         private static readonly int NightId = Shader.PropertyToID("_WorldsmithNight");
         private CreationSequence _seq;
         private float _lastT = -1f;
@@ -110,6 +133,9 @@ namespace Worldsmith.World
             Make(PaperSound.Pop, 3);
             Make(PaperSound.Chime, 1);
             Make(PaperSound.Rain, 1);
+            Make(PaperSound.Plank, 3);
+            Make(PaperSound.Flag, 2);
+            Make(PaperSound.Cheer, 2);
             // The rain is a bed: no rumble under it either.
             var rainClip = _clips[PaperSound.Rain][0];
             if (_samples.TryGetValue(rainClip, out var rainSamples))
@@ -119,7 +145,7 @@ namespace Worldsmith.World
             }
 
             for (int i = 0; i < voices; i++) _pool.Add(NewSource($"Voice {i}"));
-            _rainBed = NewBed("Rain", _clips[PaperSound.Rain][0], 1f);
+            _rainBed = NewBed("Rain", _clips[PaperSound.Rain][0], RainTrim, 11);
             _rain = _rainBed.Source;
 
             _pageTurn = Takes(FolioSound.PageTurn, "Page turn");
@@ -128,22 +154,42 @@ namespace Worldsmith.World
             _bird = Takes(FolioSound.Bird, "Bird");
             _shimmer = new[] { Clip("Rainbow", FolioSynth.Shimmer()) };
             // Around the book, but never a point you can walk away from.
-            _ambienceBed = NewBed("Ambience", Clip("Ambience", FolioSynth.Ambience()), 0.5f);
-            _seaBed = NewBed("Sea", Clip("Sea", FolioSynth.Shore(sea: true)), 0.6f);
-            _windBed = NewBed("Wind", Clip("Wind", FolioSynth.Shore(sea: false)), 0.5f);
-            _cricketBed = NewBed("Crickets", Clip("Crickets", FolioSynth.Crickets()), 0.7f);
+            _ambienceBed = NewBed("Ambience", Clip("Ambience", FolioSynth.Ambience()), BedTrim, 1);
+            _seaBed = NewBed("Sea", Clip("Sea", FolioSynth.Shore(sea: true)), BedTrim, 2);
+            _windBed = NewBed("Wind", Clip("Wind", FolioSynth.Shore(sea: false)), BedTrim, 3);
+            _cricketBed = NewBed("Crickets", Clip("Crickets", FolioSynth.Crickets()), BedTrim, 4);
         }
 
         private void OnEnable()
         {
             if (director != null) director.CreationProgress += OnCreation;
             WeatherView.RainCleared += StopRain;
+            ExpansionView.PlankLaid += Plank;
+            ExpansionView.FlagRaised += Flag;
         }
 
         private void OnDisable()
         {
             if (director != null) director.CreationProgress -= OnCreation;
             WeatherView.RainCleared -= StopRain;
+            ExpansionView.PlankLaid -= Plank;
+            ExpansionView.FlagRaised -= Flag;
+        }
+
+        /// <summary>A plank of the bridge going down: a soft wooden knock from where it lands.</summary>
+        public void Plank(Vector3 at)
+        {
+            if (_lastPlank >= 0f && Time.time - _lastPlank < PlankGap) return;
+            _lastPlank = Time.time;
+            PlayAt(PaperSound.Plank, at, 0.5f, Random.Range(0.92f, 1.08f));
+        }
+
+        /// <summary>The settlers' flag going up: a cloth snap, and a moment later their small cheer.</summary>
+        public void Flag(Vector3 at)
+        {
+            PlayAt(PaperSound.Flag, at, 0.45f, Random.Range(0.96f, 1.04f));
+            _cheerAt = Time.time + CheerAfterFlag;
+            _cheerFrom = at;
         }
 
         /// <summary>The shower was cleared: the rain fades out over PaperSynth.RainCut rather than ringing on.</summary>
@@ -237,6 +283,12 @@ namespace Worldsmith.World
         private void Update()
         {
             var dt = Time.deltaTime;
+            if (_cheerAt >= 0f && Time.time >= _cheerAt)
+            {
+                _cheerAt = -1f;
+                PlayAt(PaperSound.Cheer, _cheerFrom, 0.42f, Random.Range(0.97f, 1.03f));
+            }
+            foreach (var bed in _beds) bed.Swell?.Step(dt);
             var alive = director != null && director.Simulation != null;
             var raining = Time.time < _rainUntil;
             var night = Mathf.Clamp01(Shader.GetGlobalFloat(NightId));
@@ -266,10 +318,11 @@ namespace Worldsmith.World
             if (_rainBed == null || _rainBed.Source == null) return;
             // Swells in with the shower; fades with its cloud when it ends, and quickly (never a click) when cleared.
             var full = volume * 0.6f * BedLift;
-            _rainBed.Level = PaperSynth.RainLevel(_rainBed.Level, raining, _rainCleared, dt, full);
+            _rainBed.Base = PaperSynth.RainLevel(_rainBed.Base, raining, _rainCleared, dt, full);
+            _rainBed.Level = HeardLevel(_rainBed);
             _rainBed.Source.volume = _rainBed.Level;
             if (_rainBed.Level > 0f && !_rainBed.Source.isPlaying) _rainBed.Source.Play();
-            else if (_rainBed.Level <= 0f && !raining && _rainBed.Source.isPlaying) _rainBed.Source.Stop();
+            else if (_rainBed.Base <= 0f && !raining && _rainBed.Source.isPlaying) _rainBed.Source.Stop();
         }
 
         /// <summary>Now and then, while it is light and dry, a small bird calls from somewhere on the island.</summary>
@@ -303,10 +356,19 @@ namespace Worldsmith.World
         {
             if (bed == null || bed.Source == null) return;
             target *= BedLift;
-            bed.Level = Mathf.MoveTowards(bed.Level, target, step * BedLift);
+            bed.Base = Mathf.MoveTowards(bed.Base, target, step * BedLift);
+            bed.Level = HeardLevel(bed);
             bed.Source.volume = bed.Level;
             if (bed.Level > 0f && !bed.Source.isPlaying) bed.Source.Play();
-            else if (bed.Level <= 0f && target <= 0f && bed.Source.isPlaying) bed.Source.Stop();
+            else if (bed.Base <= 0f && target <= 0f && bed.Source.isPlaying) bed.Source.Stop();
+        }
+
+        /// <summary>A bed's level as heard: its base level, trimmed, on its swell; always a finite number, 0 or more.</summary>
+        private static float HeardLevel(Bed bed)
+        {
+            var gain = bed.Swell != null ? bed.Swell.Gain : 1f;
+            var level = bed.Base * bed.Trim * gain;
+            return float.IsNaN(level) || float.IsInfinity(level) ? 0f : Mathf.Max(0f, level);
         }
 
         private void PlayAt(PaperSound sound, Vector3 at, float gain, float pitch)
@@ -365,14 +427,19 @@ namespace Worldsmith.World
             return clip;
         }
 
-        private Bed NewBed(string name, AudioClip clip, float spatialBlend)
+        /// <summary>A looping bed: unpanned (no spatial blend), at <paramref name="trim"/> of its level, on a swell of its own.</summary>
+        private Bed NewBed(string name, AudioClip clip, float trim, int swellSeed)
         {
             var source = NewSource(name);
             source.clip = clip;
             source.loop = true;
             source.volume = 0f;
-            source.spatialBlend = spatialBlend;
-            var bed = new Bed { Name = name, Source = source, Samples = clip != null && _samples.TryGetValue(clip, out var s) ? s : null };
+            source.spatialBlend = 0f;
+            var bed = new Bed
+            {
+                Name = name, Source = source, Samples = clip != null && _samples.TryGetValue(clip, out var s) ? s : null,
+                Trim = trim, Swell = new BedSwell(swellSeed),
+            };
             _beds.Add(bed);
             return bed;
         }

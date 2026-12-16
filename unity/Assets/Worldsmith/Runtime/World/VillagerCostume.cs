@@ -112,7 +112,9 @@ namespace Worldsmith.World
                     break;
                 default: // Scarf
                     Piece(body, PaperMeshes.Box, new Vector3(0f, 0.27f, 0f), Vector3.zero, new Vector3(0.62f, 0.12f, 2f * Front(0.27f, 0.04f)), Color.Lerp(FolioPalette.Mischief, FolioPalette.Paper, 0.2f), material);
-                    Piece(body, PaperMeshes.Box, new Vector3(-0.55f, 0.2f, 0f), new Vector3(0f, 0f, -70f), new Vector3(0.12f, 0.6f, 0.06f), Color.Lerp(FolioPalette.Mischief, FolioPalette.Paper, 0.2f), material);
+                    // Its tail hangs down the front from the knot, a little to one side (out sideways it read as a plank
+                    // carried across the chest).
+                    Piece(body, PaperMeshes.Box, new Vector3(-0.16f, 0.03f, Front(0.03f, 0.02f)), new Vector3(0f, 0f, -8f), new Vector3(0.14f, 0.48f, 0.03f), Color.Lerp(FolioPalette.Mischief, FolioPalette.Paper, 0.2f), material);
                     break;
             }
             return top;

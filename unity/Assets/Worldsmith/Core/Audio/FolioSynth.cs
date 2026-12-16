@@ -143,14 +143,19 @@ namespace Worldsmith.Core.Audio
         }
 
         /// <summary>
-        /// Eight seconds of quiet room air with a paper hush: brown noise kept between 80 and 900 Hz (no sub-bass
-        /// rumble) under a slow swell. The end is crossfaded into the start, and the swell has whole cycles, so the
-        /// loop has no seam.
+        /// About eleven seconds (AmbienceSeconds, not a round number) of quiet room air with a paper hush: brown noise
+        /// kept between 80 and 900 Hz (no sub-bass rumble), steady. It breathes when it plays (FolioAudio swells it with
+        /// a PaperSynth.BedSwell whose period changes every breath): a swell baked into the loop came round on the
+        /// loop's own period (round 7's film pulsed every 8.0 s). The end is crossfaded into the start, so the loop has no
+        /// seam.
         /// </summary>
+        /// <summary>The ambience loop's length, seconds.</summary>
+        public const float AmbienceSeconds = 11.3f;
+
         public static float[] Ambience()
         {
             var rate = SampleRate;
-            var n = 8 * rate;
+            var n = (int)(AmbienceSeconds * rate);
             var overlap = rate / 2;
             var raw = new float[n + overlap];
             var rng = new Random(4241);
@@ -175,9 +180,7 @@ namespace Worldsmith.Core.Audio
                     var k = (float)i / overlap;
                     v = v * k + raw[n + i] * (1f - k);
                 }
-                var phase = 2f * Pi * i / n;
-                var swell = 0.8f + 0.12f * Sin(phase * 2f) + 0.08f * Sin(phase * 3f + 1.3f);
-                s[i] = v * swell;
+                s[i] = v;
             }
             HighPassLoop(s, rate, BedHighPass);
             Normalize(s, 0.5f);
