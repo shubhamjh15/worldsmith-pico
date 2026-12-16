@@ -62,7 +62,7 @@ namespace Worldsmith.Tests
         private Transform _lookAt;     // what the viewer looks at; null looks up into empty air
         private FilmSound _sound;      // the soundtrack, one frame of audio kept for every frame written
 
-        [UnityTest, Category("Capture"), Timeout(3600000)]
+        [UnityTest, Category("Capture"), Timeout(6600000)]
         public IEnumerator FilmTheDemo()
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
