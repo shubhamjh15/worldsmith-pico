@@ -497,6 +497,12 @@ namespace Worldsmith.Tests
             //    Nearer than the rain shot's camera by as much as the flat palm is shorter on screen than the upright one was,
             //    so the hand stands as tall in the frame as the rain palm (round 12: 8% of the frame). The palm is given once
             //    the weather can change again (GestureRouter.WeatherCooldown after the rain), the shot running on for it.
+            //    The coach's hint slip goes down here, before the sun, and stays down through the rainbow, the shrine, the
+            //    night and days 2 and 3 (it comes back for the chronicle): round 16's rainbow close drew back onto "They wrote
+            //    about you. Pinch the Chronicle ribbon to read it.", which the coach had just put up, and the frame cut it.
+            var coach = _app.coachView != null ? _app.coachView.gameObject : null;
+            var coachWasOn = coach != null && coach.activeSelf;
+            if (coach != null) coach.SetActive(false);
             var sunPalmAim = palmAt + _anchor.up * 0.1f;
             Action<float> sunPalmCamera = t => OrbitAt(sunPalmAim, 52f - 4f * t, SunPalmDistance, SunPalmHeight);
             ResetRainbowLine(talking);
@@ -704,12 +710,8 @@ namespace Worldsmith.Tests
             //    film's own), the island kept in the frame. Night then eases out from
             //    the same framing, so the two are one camera move, and their labels are planned as one. The coach's own
             //    stretch hands are kept out of the sun and rainbow shots. Held still: no turn toward a speech slip here.
-            //    The coach's hint slip goes on this cut and stays down through the night and day 2 and 3 (it comes back for
-            //    the chronicle): round 15 left "They wrote about you. Pinch the Chronicle ribbon to read it." on the page under
-            //    the faith answer, at twice the answer's size.
-            var coach = _app.coachView != null ? _app.coachView.gameObject : null;
-            var coachWasOn = coach != null && coach.activeSelf;
-            if (coach != null) coach.SetActive(false);
+            //    The coach's hint slip has been down since the sun (round 15 left "They wrote about you. Pinch the Chronicle
+            //    ribbon to read it." on the page under the faith answer, at twice the answer's size), and stays down here.
             var stretchAt = StretchSpot(out var stretchFraming);
             var stretchHold = StretchHold(stretchFraming);
             var nightCamera = NightFrom(stretchFraming);
