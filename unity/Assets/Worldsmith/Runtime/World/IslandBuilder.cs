@@ -49,9 +49,14 @@ namespace Worldsmith.World
         private const float PlinthThickness = 0.002f;
         // Rock, grass and paths stack on the plinth, each one sheet thick.
         private const float LayerThickness = 0.004f;
+        /// <summary>
+        /// The ink rim round each sheet of the island's silhouette, metres: the island's own line weight. A hand drawn over
+        /// the island (the ghost hand, a shrine's hand) is never rimmed finer than this (GhostHand.LeastInkRim).
+        /// </summary>
+        public const float InkRim = 0.0006f;
         // Ink on the island: the stroke round the top of each paper sheet's coast (a contour on a map) and how high it
         // stands, the rim round each sheet's silhouette, and the rim round a building's walls and roof (metres).
-        private const float CoastStroke = 0.0007f, CoastStrokeHeight = 0.0003f, CoastRim = 0.0006f, BuildingLine = 0.00045f;
+        private const float CoastStroke = 0.0007f, CoastStrokeHeight = 0.0003f, CoastRim = InkRim, BuildingLine = 0.00045f;
         private const float LayerBase = PlinthBottom + PlinthThickness; // bottom of the rock sheet
         // Lanterns: the walls only warm a little at night, the windows carry the light.
         private const float WindowGlow = 2f;
@@ -457,13 +462,16 @@ namespace Worldsmith.World
             InkBox(layer, CoastRim);
         }
 
-        /// <summary>A rounded paper piece of the shrine's hand with a thin ink rim behind it (a back-face copy grown all round).</summary>
+        /// <summary>
+        /// A rounded paper piece of the shrine's hand with a thin ink rim behind it (a back-face copy grown all round), never
+        /// finer than the ghost hand's least rim, so the two hands are drawn in the same line.
+        /// </summary>
         private Transform HandPiece(Transform parent, string name, float width, float length, float thickness, float radius, Vector3 at, Color colour, float u)
         {
             var piece = Part(name, parent, Worldsmith.Book.GhostHand.RoundedSlab(width, length, thickness, radius), Vector3.one, at, colour, castShadows: true);
             var ink = FolioMaterials.BackFaces;
             if (ink == null) return piece;
-            var e = Mathf.Max(0.0003f, 0.04f * u);
+            var e = Mathf.Max(Worldsmith.Book.GhostHand.LeastInkRim, 0.04f * u);
             var rim = Part("Ink rim", piece, Worldsmith.Book.GhostHand.RoundedSlab(width + 2f * e, length + 2f * e, thickness + 2f * e, radius + e),
                            Vector3.one, Vector3.zero, FolioPalette.Ink, castShadows: false);
             var r = rim.GetComponent<Renderer>();

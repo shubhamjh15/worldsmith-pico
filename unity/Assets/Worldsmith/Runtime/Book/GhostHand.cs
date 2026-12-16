@@ -34,7 +34,10 @@ namespace Worldsmith.Book
     /// shell, as OutlineShell draws), so it sorts like any other paper piece: it never turns text or the land
     /// behind it see-through. It pops in and out by scale, not by alpha, so there is nothing to sort. The rim keeps a
     /// least width in the world for the small hands seen from afar (the stretch and the weather palms, see
-    /// <see cref="RimFor"/>): round 8 filmed the stretch's hands as cream outlines on cream paper.
+    /// <see cref="RimFor"/>): round 8 filmed the stretch's hands as cream outlines on cream paper. Every hand, whatever its
+    /// gesture and size, is rimmed at least as boldly as the island's own sheets (<see cref="LeastInkRim"/>), in the same
+    /// ink, so a hand over the village belongs to the same drawing as the coast and the houses (a house-sized hand on a
+    /// villager used to get a rim finer than any line on the island).
     /// It keeps off words: every frame it is moved aside (sideways or down) until it no longer covers a villager's
     /// speech slip or a card's face as the viewer sees them (a card it pinches, it takes by an outer corner, coming in
     /// from outside the card, and keeps its palm off its face), and aside or up off the words printed on the book's pages and tabs (the seed
@@ -123,6 +126,12 @@ namespace Worldsmith.Book
 
         /// <summary>The least width of the ink rim in the world, metres, for the weather palms over the island.</summary>
         public const float WeatherInkRim = 0.0018f;
+
+        /// <summary>
+        /// The least width of the ink rim in the world, metres, for every hand drawn anywhere (the ghost hand in each
+        /// gesture, a shrine's paper hand): the island's own rim, so no hand is drawn in a finer line than the island.
+        /// </summary>
+        public const float LeastInkRim = IslandBuilder.InkRim;
 
         /// <summary>
         /// Degrees the flat weather palms are tipped toward the viewer from level: enough that a low camera sees the back
@@ -349,16 +358,18 @@ namespace Worldsmith.Book
 
         /// <summary>
         /// The ink rim's width in the world for a gesture, metres: the stretch's and the weather palms' small hands keep a
-        /// rim that reads from where they are filmed (StretchInkRim, WeatherInkRim); every other hand keeps InkRim at its size.
+        /// rim that reads from where they are filmed (StretchInkRim, WeatherInkRim); every other hand keeps InkRim at its
+        /// size. None is ever finer than the island's own rim (LeastInkRim).
         /// </summary>
         public static float RimFor(GhostGesture gesture, float scale)
         {
+            var own = Mathf.Max(LeastInkRim, InkRim * scale);
             switch (gesture)
             {
-                case GhostGesture.Stretch: return Mathf.Max(StretchInkRim, InkRim * scale);
+                case GhostGesture.Stretch: return Mathf.Max(StretchInkRim, own);
                 case GhostGesture.PalmDown:
-                case GhostGesture.PalmUp: return Mathf.Max(WeatherInkRim, InkRim * scale);
-                default: return InkRim * scale;
+                case GhostGesture.PalmUp: return Mathf.Max(WeatherInkRim, own);
+                default: return own;
             }
         }
 
