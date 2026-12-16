@@ -314,6 +314,23 @@ namespace Worldsmith.Tests
                     yield return Shot(1f / Fps, _ => gazeMove(1f), continues: true, afterFrame: _ => watchAndLine(index));
                     gazeMore++;
                 }
+                //    The whisper's reach is a cut to the reader's side: round 9 cut to it with the hero's line still up and
+                //    now tiny. The gaze holds (its own last frame, the line kept) until the line has closed by itself, at most
+                //    GazeLineEndSeconds; a line still up then is taken down before the cut.
+                var lineEnd = 0;
+                while (hero.Speaking && lineEnd < Mathf.RoundToInt(GazeLineEndSeconds * Fps))
+                {
+                    var index = Mathf.RoundToInt(6.5f * Fps) + gazeMore;
+                    yield return Shot(1f / Fps, _ => gazeMove(1f), continues: true, afterFrame: _ => watchAndLine(index));
+                    gazeMore++;
+                    lineEnd++;
+                }
+                if (hero.Speaking)
+                {
+                    Debug.LogWarning($"[DemoCapture] Gaze: {hero.name}'s line was still up {GazeLineEndSeconds:F1} s on; taken down before the cut.");
+                    WorldsmithApp.HushVillager(hero);
+                }
+                else if (lineEnd > 0) Debug.Log($"[DemoCapture] Gaze: held {lineEnd / (float)Fps:F1} s more for {hero.name}'s line to close before the cut.");
                 _keepSlip = null;
                 _eachFrame = null;
                 if (_gazeWords != null && !_gazeLineOut)
@@ -364,7 +381,7 @@ namespace Worldsmith.Tests
                     _cam.transform.position = readerEnd + fanLine.normalized * 0.16f * Ease(Mathf.Clamp01(t * (WhisperShotSeconds + WhisperFoldMaxSeconds)));
                     _cam.transform.LookAt(fanHead, _anchor.up);
                 });
-                yield return Shot(0.9f, reach, plan: whisperPlan);
+                yield return Shot(0.9f, reach, mark: "reach", plan: whisperPlan);
                 HideGhost();
                 Tap(hero.transform);
                 // The cards float between the reader and the villager, so once they show the camera stays where
@@ -1197,7 +1214,10 @@ namespace Worldsmith.Tests
         private int _gazeHeldFrames;
         // How long the gaze's draw-back takes to ease out for the line and back in after it (SmoothDamp's smooth times),
         // and the longest the line is held for it.
-        private const float GazePullOutSeconds = 0.35f, GazePullInSeconds = 1.1f, GazeHoldMostSeconds = 1.2f;
+        // Round 9's 0.35 s draw-back was nearly a snap (a whip on film): 0.7 s, and the line held a little longer for it.
+        private const float GazePullOutSeconds = 0.7f, GazePullInSeconds = 1.1f, GazeHoldMostSeconds = 1.5f;
+        // How long the gaze may hold, past its line's GazeLineSeconds, for the line to close before the cut to the reach.
+        private const float GazeLineEndSeconds = 3.2f;
         private VillagerView _keepSlip;
         private int _keepSlipCut;
         private const int KeepSlipCutFrames = 6;
@@ -1206,7 +1226,8 @@ namespace Worldsmith.Tests
         /// Eases the gaze shot's draw-back (_gazePull) toward what the hero's slip needs to sit inside the frame with 5% to
         /// spare, measured from the shot's own place (the camera as it is now, not drawn back); back in slowly when it is
         /// down. A spring (SmoothDamp), never a jump: round 12 drew back by a third of the way each frame, a snap in four
-        /// frames. While the line is held (HoldGazeLine), the slip it will show is where it stood when it was first said.
+        /// frames. While the line is held (HoldGazeLine), the slip it will show is where it stood when it was first said; once
+        /// it is out, the draw-back only grows until the slip closes.
         /// </summary>
         private void GazePull(VillagerView hero)
         {
@@ -1221,6 +1242,9 @@ namespace Worldsmith.Tests
                 _pullPoints.Add(hero.HeadTop);
                 goal = Mathf.Min(GazePullMax, PullNeeded(_pullPoints, 0.05f) * 1.15f);
             }
+            // Once the line is out, never back in while it is up: round 9 pushed back in the moment it showed (the live slip
+            // asks less room than the held one), shrinking the very space drawn back for it.
+            if (_gazeLineOut && hero.Speaking) goal = Mathf.Max(goal, _gazePull);
             _gazePullGoal = goal;
             _gazePull = Mathf.SmoothDamp(_gazePull, goal, ref _gazePullVel, goal > _gazePull ? GazePullOutSeconds : GazePullInSeconds,
                                          Mathf.Infinity, 1f / Fps);
