@@ -272,7 +272,7 @@ namespace Worldsmith.Core
             var friend = w.Friend;
             if (friend != null && w.Rng.Next(5) < 3)
             {
-                var say = w.Chance(2) ? TalkSay(w, friend.name) : null;
+                var say = w.Chance(2) ? TalkSay(w, friend) : null;
                 return Intent(w, V.Talk, friend.id, w.Pick(V.Calm, V.Joyful), Choose(w, TalkLines(w, friend)), say);
             }
             var gather = w.World.FindStructure(VillagePlaces.Gathering(w.World));
