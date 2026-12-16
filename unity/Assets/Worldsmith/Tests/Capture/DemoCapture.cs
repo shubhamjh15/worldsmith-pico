@@ -4926,6 +4926,7 @@ namespace Worldsmith.Tests
         // whose pitch is held to LandmarkLeastPitch to LandmarkMostPitch.
         private float _deskTiltCap = DeskMostTilt, _deskInCap = DeskMostIn;
         private const float DeskYawMostTurn = 12f;     // degrees a more world's arc may be turned to keep on the desk
+        private const float DeskYawFarTurn = 30f;      // degrees it may be turned when a tilt, not drawing in, then keeps it there
         private const float DeskVoidMost = 0.015f;     // share of the frame a corner's void may take
         private const float DeskVoidReach = 0.4f;      // a corner: where x and y from it, as shares of the frame, add up to less
         private const int DeskVoidStep = 16;           // pixels between samples
@@ -4959,9 +4960,12 @@ namespace Worldsmith.Tests
         }
 
         /// <summary>
-        /// A more world's wide arc, turned as little as it takes (at most DeskYawMostTurn degrees either way) so that no pose of
-        /// its drift sees past the desk. The arc as given when it already keeps on the desk, when the room isn't open, or when
-        /// no turn does (KeepOnDesk then draws the camera in).
+        /// A more world's wide arc, turned as little as it takes so that no pose of its drift, nor of the turn shot's lead in
+        /// before it (MoreWorldTurnLead), sees past the desk. First the plain arc, turned at most DeskYawMostTurn degrees
+        /// either way; failing that, an arc turned at most DeskYawFarTurn degrees that KeepOnDesk can keep on the desk by
+        /// tilting alone (at most DeskMostTilt), since only drawing the camera in cuts what FitBook fitted (round 20's first
+        /// film drew the dune town's turn and wide shot in: its tabs were taken down and its name half off the frame). The arc
+        /// as given when the room isn't open, or when no turn does either (KeepOnDesk then draws the camera in).
         /// </summary>
         private (float start, float end) YawsOnDesk(string mark, float start, float end, Action<float, float> pose)
         {
@@ -4970,26 +4974,47 @@ namespace Worldsmith.Tests
             var keepPos = t.position;
             var keepRot = t.rotation;
             var chosen = float.NaN;
-            for (var step = 0f; step <= DeskYawMostTurn && float.IsNaN(chosen); step += 2f)
-                foreach (var turn in step == 0f ? new[] { 0f } : new[] { step, -step })
-                {
-                    var clear = true;
-                    for (var k = 0; k <= 8 && clear; k++)
+            var tilted = false;
+            for (var pass = 0; pass < 2 && float.IsNaN(chosen); pass++)
+            {
+                var most = pass == 0 ? DeskYawMostTurn : DeskYawFarTurn;
+                for (var step = 0f; step <= most && float.IsNaN(chosen); step += 2f)
+                    foreach (var turn in step == 0f ? new[] { 0f } : new[] { step, -step })
                     {
-                        var u = k / 8f;
-                        pose(Mathf.Lerp(start + turn, end + turn, Ease(u)), u);
-                        clear = !CornersPastDesk();
+                        var clear = true;
+                        for (var k = -4; k <= 8 && clear; k++)
+                        {
+                            // k < 0: the turn shot's lead in, before the arc's start (FilmMoreWorlds' turnCamera).
+                            var u = k / 8f;
+                            var yaw = k < 0 ? start + turn + u * MoreWorldTurnLead / 0.5f * (end - start) : Mathf.Lerp(start + turn, end + turn, Ease(u));
+                            pose(yaw, Mathf.Max(0f, u));
+                            clear = pass == 0 ? !CornersPastDesk() : ClearByTilt();
+                        }
+                        if (clear) { chosen = turn; tilted = pass == 1; break; }
                     }
-                    if (clear) { chosen = turn; break; }
-                }
+            }
             t.SetPositionAndRotation(keepPos, keepRot);
             if (float.IsNaN(chosen))
             {
-                Debug.LogWarning($"[DemoCapture] {mark}: no turn of the wide arc within {DeskYawMostTurn:F0} degrees keeps every corner on the desk; the camera is drawn in instead.");
+                Debug.LogWarning($"[DemoCapture] {mark}: no turn of the wide arc within {DeskYawFarTurn:F0} degrees keeps every corner on the desk; the camera is drawn in instead.");
                 return (start, end);
             }
-            if (chosen != 0f) Debug.Log($"[DemoCapture] {mark}: the wide arc turned {chosen:F0} degrees, so the frame keeps on the desk.");
+            if (chosen != 0f || tilted)
+                Debug.Log($"[DemoCapture] {mark}: the wide arc turned {chosen:F0} degrees, so the frame keeps on the desk{(tilted ? " with a tilt and no drawing in" : "")}.");
             return (start + chosen, end + chosen);
+        }
+
+        /// <summary>Whether the camera's pose now keeps on the desk, as it is or tilted over its aim at most DeskMostTilt.</summary>
+        private bool ClearByTilt()
+        {
+            if (!CornersPastDesk()) return true;
+            var t = _cam.transform;
+            var pos = t.position;
+            var rot = t.rotation;
+            TiltOver(DeskPivot(pos, rot), pos, rot, DeskMostTilt);
+            var clear = !CornersPastDesk();
+            t.SetPositionAndRotation(pos, rot);
+            return clear;
         }
 
         /// <summary>
