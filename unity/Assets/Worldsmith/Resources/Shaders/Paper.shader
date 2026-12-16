@@ -47,6 +47,13 @@
 // the lit side and on level ground. They darken the paper itself (toward ink, never lighter), so the night grade dims
 // them with it. Where strokes would crowd closer than about a pixel they melt into their average tone instead of
 // shimmering. Pieces that leave it at 0 skip the branch.
+// _Crease (per instance, 0 = none): the folds of a folded-paper piece drawn as thin ink lines, _CreaseWidth wide in the
+// world, along every edge where two of its faces meet (a house's wall corners and ground line, a roof's ridge, eaves and
+// gable edges), so a building reads as folded card and not as a lit block. The value names the piece's shape, whose
+// faces the shader knows in object space: 1 PaperMeshes.Box, 2 PaperMeshes.GableRoof, 3 PaperMeshes.PyramidRoof. A fold
+// is found as the nearest of the piece's other face planes, measured in metres with the piece's scale (so the line keeps
+// its width as the piece stretches and unfolds). A line thinner than a pixel fades rather than breaking up. Like the
+// hachures it is ink in the paper, so it shades, and dims at night, with the piece (and lanterns don't light it).
 Shader "Worldsmith/Paper"
 {
     Properties
@@ -69,6 +76,8 @@ Shader "Worldsmith/Paper"
         _RoomLight ("Lit as the room (no island night or dusk)", Range(0, 1)) = 0
         _Hatch ("Hachures down the slopes (landmarks)", Range(0, 1)) = 0
         _HatchSpacing ("Hachure spacing (metres)", Float) = 0.0026
+        _Crease ("Fold lines (1 box, 2 gable roof, 3 pyramid roof)", Range(0, 3)) = 0
+        _CreaseWidth ("Fold line width (metres)", Float) = 0.0005
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
         [HideInInspector] _SrcBlendAlpha ("Source blend (alpha)", Float) = 1
@@ -115,6 +124,7 @@ Shader "Worldsmith/Paper"
                 UNITY_DEFINE_INSTANCED_PROP(half, _Emission)
                 UNITY_DEFINE_INSTANCED_PROP(half, _RoomLight)
                 UNITY_DEFINE_INSTANCED_PROP(half, _Hatch)
+                UNITY_DEFINE_INSTANCED_PROP(half, _Crease)
             UNITY_INSTANCING_BUFFER_END(PaperPerInstance)
 
             CBUFFER_START(UnityPerMaterial)
@@ -128,6 +138,7 @@ Shader "Worldsmith/Paper"
                 half4 _GlowColor;
                 half4 _BackColor;
                 float _HatchSpacing;
+                float _CreaseWidth;
             CBUFFER_END
 
             // Set once per frame by DayCycleView: 0 by day, 1 at night. Only lanterns (_Glow > 0) light up.
@@ -248,6 +259,59 @@ Shader "Worldsmith/Paper"
                 return ink * strokeWeight * weight;
             }
 
+            // One face plane of a creased piece, dot(pn, p) = c in object space with pn pointing out: lowers d, the distance in
+            // metres to the nearest fold, unless it is the face the point lies on (its normal nOS).
+            void FoldPlane(float3 pn, float c, float3 pOS, float3 nOS, float3 invScale, inout float d)
+            {
+                if (dot(normalize(pn), nOS) > 0.9) return;
+                d = min(d, (c - dot(pn, pOS)) / length(pn * invScale));
+            }
+
+            // Distance in metres from a point on a creased piece (kind as _Crease) to its nearest fold; smallest is the
+            // piece's least scale, metres (a unit mesh's extent), so a piece squashed flat mid-fold isn't all fold line.
+            float FoldDistance(half kind, float3 positionWS, half3 n, out float smallest)
+            {
+                float4x4 m = GetObjectToWorldMatrix();
+                float3 scaleOS = float3(length(float3(m[0].x, m[1].x, m[2].x)),
+                                        length(float3(m[0].y, m[1].y, m[2].y)),
+                                        length(float3(m[0].z, m[1].z, m[2].z)));
+                float3 invScale = 1.0 / max(scaleOS, 1e-6);
+                smallest = min(scaleOS.x, min(scaleOS.y, scaleOS.z));
+                float3 p = TransformWorldToObject(positionWS);
+                // A world normal back in object space: the transpose of the object-to-world matrix undoes its inverse transpose.
+                float3 no = normalize(mul((float3)n, (float3x3)m));
+                float d = 1e5;
+                if (kind < 1.5h)
+                {
+                    // PaperMeshes.Box: the unit cube.
+                    FoldPlane(float3(1, 0, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(-1, 0, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 1, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, -1, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 0, 1), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 0, -1), 0.5, p, no, invScale, d);
+                }
+                else if (kind < 2.5h)
+                {
+                    // PaperMeshes.GableRoof: the triangle (-0.5, 0), (0.5, 0), (0, 0.6) in x, y, from z -0.5 to 0.5.
+                    FoldPlane(float3(-0.6, 0.5, 0), 0.3, p, no, invScale, d);
+                    FoldPlane(float3(0.6, 0.5, 0), 0.3, p, no, invScale, d);
+                    FoldPlane(float3(0, -1, 0), 0.0, p, no, invScale, d);
+                    FoldPlane(float3(0, 0, 1), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 0, -1), 0.5, p, no, invScale, d);
+                }
+                else
+                {
+                    // PaperMeshes.PyramidRoof: a square base from -0.5 to 0.5 rising to a point at y = 1.
+                    FoldPlane(float3(1, 0.5, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(-1, 0.5, 0), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 0.5, 1), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, 0.5, -1), 0.5, p, no, invScale, d);
+                    FoldPlane(float3(0, -1, 0), 0.0, p, no, invScale, d);
+                }
+                return d;
+            }
+
             half4 Frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
@@ -293,6 +357,7 @@ Shader "Worldsmith/Paper"
 
                 half3 n = normalize(i.normalWS);
                 float2 hatchFw = fwidth(i.hatch); // out here: no derivatives inside the branches below
+                float pixelWS = length(fwidth(i.positionWS)) * 0.6; // about a pixel's footprint, metres
                 half3 viewDir = (half3)GetWorldSpaceNormalizeViewDir(i.positionWS);
 
                 #if defined(PAPER_VERTEX_SHADOW_COORD)
@@ -309,13 +374,32 @@ Shader "Worldsmith/Paper"
                 half lit = smoothstep(-_BandSoftness, _BandSoftness, ndl) * (half)light.shadowAttenuation;
                 // The back of a sheet faces the page or the reader, away from the sun: keep it in soft, even light.
                 lit = lerp(lit, max(lit, 0.75h), under);
-                // Hachures: ink in the paper itself (toward ink, never lighter), so it shades and dims at night with it.
+                // Hachures and fold lines: ink in the paper itself (toward ink, never lighter), so it shades and dims at
+                // night with it; inked keeps lantern light off it.
+                half inked = 0.0h;
                 half hatch = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Hatch);
                 UNITY_BRANCH
                 if (hatch > 0.001h)
                 {
                     half hachure = Hachure(i.hatch, hatchFw, n, ndl, (half)light.shadowAttenuation) * saturate(hatch);
                     baseColor = lerp(baseColor, min(baseColor, _InkColor.rgb), hachure);
+                    inked = hachure;
+                }
+                half creaseKind = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Crease);
+                UNITY_BRANCH
+                if (creaseKind > 0.5h)
+                {
+                    float smallest;
+                    float d = FoldDistance(creaseKind, i.positionWS, n, smallest);
+                    // Half the line lies on each of the two faces. Never drawn thinner than about a pixel: a line that would
+                    // be fades instead, so it neither breaks up nor crawls as the head moves.
+                    float px = max(pixelWS, 1e-6);
+                    float cw = max(_CreaseWidth, 1e-5);
+                    float w = max(0.5 * cw, 0.5 * px);
+                    half cover = (half)(saturate(cw / px) * saturate(smallest / (2.0 * cw) - 1.0));
+                    half fold = (half)(1.0 - smoothstep(w - 0.5 * px, w + 0.5 * px, d)) * cover;
+                    baseColor = lerp(baseColor, min(baseColor, _InkColor.rgb), fold);
+                    inked = max(inked, fold);
                 }
                 half3 paper = baseColor * lerp(_ShadeRatio.rgb, half3(1.0h, 1.0h, 1.0h), lit);
 
@@ -379,7 +463,7 @@ Shader "Worldsmith/Paper"
                 half emission = UNITY_ACCESS_INSTANCED_PROP(PaperPerInstance, _Emission);
                 // Lanterns: lit paper takes on the glow's own warm colour (it saturates toward it rather than adding past
                 // white, which read pale), with a little extra brightness past full, so windows are plainly warm at night.
-                half lantern = glow * nightAll * flicker;
+                half lantern = glow * nightAll * flicker * (1.0h - inked);
                 paper += baseColor * lightColor * back * 0.5h;
                 paper = lerp(paper, _GlowColor.rgb, saturate(lantern * 0.85h)) + _GlowColor.rgb * (0.25h * saturate(lantern - 0.6h));
                 // Self light (lava): its own colour, brighter than any lit paper, day or night.

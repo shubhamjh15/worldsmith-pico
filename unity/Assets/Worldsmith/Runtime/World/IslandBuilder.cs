@@ -110,6 +110,7 @@ namespace Worldsmith.World
         private static readonly int GlowId = Shader.PropertyToID("_Glow");
         private static readonly int BackingId = Shader.PropertyToID("_Backing");
         private static readonly int EmissionId = Shader.PropertyToID("_Emission");
+        private static readonly int CreaseId = Shader.PropertyToID("_Crease");
 
         public float CellSize => islandSize / WorldLimits.Grid;
 
@@ -395,9 +396,12 @@ namespace Worldsmith.World
         /// <summary>
         /// An ink line round a box piece of the shrine (in metres, this builder's space): a back-face copy of the box,
         /// <paramref name="line"/> larger on every side, in ink. Named like a hover shell, so the hover outline skips it.
+        /// A folded piece (a wall box, a gable or pyramid roof) also has its folds inked (Fold), so its corners, ridge
+        /// and eaves read as creases in card inside the outline, not only round it.
         /// </summary>
         private void InkBox(Transform piece, float line)
         {
+            Fold(piece);
             var material = FolioMaterials.BackFaces;
             var mf = piece != null ? piece.GetComponent<MeshFilter>() : null;
             if (material == null || mf == null || mf.sharedMesh == null) return;
@@ -415,6 +419,25 @@ namespace Worldsmith.World
             r.receiveShadows = false;
             Tint(shell, FolioPalette.Ink); // the ink colour (Tint also sets the paper material) ...
             r.sharedMaterial = material;   // ... drawn by the back faces only
+        }
+
+        /// <summary>
+        /// Inks a folded piece's folds (Paper.shader's _Crease): thin ink lines along every edge where two of its faces
+        /// meet, for the shared meshes whose faces the shader knows (a box, a gable roof, a pyramid roof); any other
+        /// piece is left alone.
+        /// </summary>
+        private static void Fold(Transform piece)
+        {
+            var mf = piece != null ? piece.GetComponent<MeshFilter>() : null;
+            var r = piece != null ? piece.GetComponent<Renderer>() : null;
+            if (mf == null || r == null || mf.sharedMesh == null) return;
+            var mesh = mf.sharedMesh;
+            var kind = mesh == PaperMeshes.Box ? 1f : mesh == PaperMeshes.GableRoof ? 2f : mesh == PaperMeshes.PyramidRoof ? 3f : 0f;
+            if (kind <= 0f) return;
+            if (_block == null) _block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(_block);
+            _block.SetFloat(CreaseId, kind);
+            r.SetPropertyBlock(_block);
         }
 
         /// <summary>
