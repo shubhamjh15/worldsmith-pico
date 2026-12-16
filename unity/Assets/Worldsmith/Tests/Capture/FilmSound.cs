@@ -18,7 +18,8 @@ namespace Worldsmith.Tests
     ///   with no sound card);
     /// - its own mix of every sound FolioAudio plays (FolioAudio.Played and its beds), placed by distance and side
     ///   relative to this listener the way the engine's roll-off and panning place them (FilmMix), which needs no
-    ///   audio device at all.
+    ///   audio device at all. It holds every one-shot to FilmMix's ceiling over the beds, and on the first kept frame
+    ///   after unkept ones (a moment cut into past its lead-in) ramps whatever is already sounding back in (FilmMix.Cut).
     /// At the end the engine's recording is used if it came out whole, not silent and free of flaws (a clip, a stuck
     /// value, a dropout or an offset: FilmMaster.Flaw), otherwise the mix; either way DC is taken out, it is faded in and
     /// out over 30 ms, brought to about -16 LUFS with a gentle true-peak limiter at -3 dBTP (FilmMaster), faded out over
@@ -42,6 +43,8 @@ namespace Worldsmith.Tests
         private readonly List<float> _mixed = new List<float>();
         private int _kept;
         private int _played;
+        private bool _gap;   // frames went unkept since the last kept one: the next kept frame is a cut into sound already playing
+        private int _cuts;
 
         /// <summary>
         /// Puts a listener here (switching every other one off, so this is what the scene sounds like) and starts
@@ -100,6 +103,15 @@ namespace Worldsmith.Tests
             if (_mix == null) return;
             var keep = Keep;
             Keep = false;
+            // The first frame kept after unkept ones (a moment cut into, its lead-in run unfilmed): what is already
+            // sounding ramps in over FilmMix.CutFadeSeconds rather than starting mid-sound.
+            if (keep && _gap)
+            {
+                _mix.Cut();
+                _cuts++;
+            }
+            if (keep) _gap = false;
+            else if (_kept > 0) _gap = true;
 
             // The engine's own recording: whatever it has rendered since the last call (a capture frame's worth).
             if (_rendering)
@@ -165,7 +177,8 @@ namespace Worldsmith.Tests
                 : FilmMaster.Flaw(heard, 2, _rate);
             var useEngine = engineFlaw == null;
             var mixFlaw = FilmMaster.Flaw(mixed, 2, _rate);
-            Debug.Log($"[DemoCapture] Sound: {_kept} frames kept, {_played} one-shots mixed. Engine recording {heard.Length / 2} samples " +
+            Debug.Log($"[DemoCapture] Sound: {_kept} frames kept, {_played} one-shots mixed ({_mix.Held} held to the ceiling of " +
+                      $"{FilmMix.CeilingDb:0} dB over the beds), {_cuts} cuts past unheard frames faded in. Engine recording {heard.Length / 2} samples " +
                       $"(peak {heardPeak:F4}, true peak {FilmMaster.TruePeak(heard, 2):F4}), frame-locked mix {mixed.Length / 2} samples " +
                       $"(peak {Loudness.Peak(mixed):F4}), expected {expected / 2}.");
             if (engine && !useEngine) Debug.LogWarning($"[DemoCapture] Sound: the engine's recording is refused ({engineFlaw}); using the frame-locked mix.");
