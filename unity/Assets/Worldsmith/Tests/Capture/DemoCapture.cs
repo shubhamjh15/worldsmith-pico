@@ -912,9 +912,12 @@ namespace Worldsmith.Tests
                     Title = others[k].title.Trim(), Seed = others[k].seed, Spec = others[k],
                 };
                 _moreWorlds.Add(world);
-                var yawFrom = MoreWorldYaws[k].start;
-                var yawTo = MoreWorldYaws[k].end;
-                Action<float> worldCamera = t => OrbitAt(OnBook(-0.03f, 0.03f, -0.01f), Mathf.Lerp(yawFrom, yawTo, Ease(t)), 0.88f - 0.05f * t, 0.5f);
+                // Round 10 filmed a black wedge of the room's floor past the desk's far right corner through both worlds (up to
+                // 3.3% of the frame): the arc is turned, as little as it takes, until its whole drift keeps the frame on the desk.
+                var worldAim = OnBook(-0.03f, 0.03f, -0.01f);
+                Action<float, float> worldPose = (yaw, t) => OrbitAt(worldAim, yaw, 0.88f - 0.05f * t, 0.5f);
+                var (yawFrom, yawTo) = YawsOnDesk(world.Mark, MoreWorldYaws[k].start, MoreWorldYaws[k].end, worldPose);
+                Action<float> worldCamera = t => worldPose(Mathf.Lerp(yawFrom, yawTo, Ease(t)), t);
                 yield return FilmAnotherWorld(world, submit, newPage, _ => chronicleCamera(1f), k == 0, worldCamera);
                 if (world.Filmed && world.Closing != null) { closing = world.Closing; closingFit = world.ClosingFit; }
             }
@@ -930,6 +933,9 @@ namespace Worldsmith.Tests
             _moreNow = null;
             JudgeCut();
             Debug.Log($"[DemoCapture] Cuts: {_cutsJudged} measured against the frames after them; {_cutVoids} opened nearly empty.");
+            Debug.Log($"[DemoCapture] Desk: the more worlds' camera drawn in to stay on the desk on {_deskInFrames} frames (at most {_deskInMost:F2} m); " +
+                      $"{_deskVoidFrames} frames checked for floor past the desk's edge in a corner, at worst {_deskVoidWorst:P1} of the frame" +
+                      $"{(_deskVoidWorstShot != null ? $" ({_deskVoidWorstShot})" : "")}.");
 
             LogTextCheck();
             LogSubjects();
@@ -1071,6 +1077,7 @@ namespace Worldsmith.Tests
                 // jumped from the stretch's framing to night's on the first night frame), and a shot without it lets go.
                 if (fit) FitBook(snap: i == 0 && !continues);
                 else LetGoOfFit();
+                KeepOnDesk(snap: i == 0 && !continues);
                 Follow();
                 // On a cut the slips on show pick their spots afresh for the new frame, rather than keep the spot they had
                 // for the last shot's view until their next check (the rainbow gate allows a slip two frames on the arc).
@@ -1089,6 +1096,7 @@ namespace Worldsmith.Tests
                 afterFrame?.Invoke(i);
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
                 NoteCutLight();
+                NoteDeskVoid();
                 if (_sound != null) _sound.Keep = true; // this frame's sound goes with this frame
                 if (i == stillFrame && still != null) Still(still);
                 _planAt++;
@@ -4181,6 +4189,156 @@ namespace Worldsmith.Tests
             for (var i = 0; i < data.Length; i++) data[i] = (byte)(data[i] * k + 0.5f);
         }
 
+        // ---- the desk's edge: the more worlds keep the frame on the desk ----------------------------------------------
+        // Once the room is open (OpenTheRoom) the capture table is a desk with an edge, over a floor near black. Round 10
+        // filmed a black wedge of that floor in the top right corner through both more worlds (1:23.8 to 1:30.5, up to 3.3% of
+        // the frame), which the cut gate, looking at a cut's first frames only, let through. So for the more worlds the four
+        // corners of the frame are cast onto the desk's top: their wide arcs are turned until no pose of the drift sees past
+        // its edge (YawsOnDesk), and any frame whose fit still does is drawn in along its line of sight, as little as it takes
+        // (KeepOnDesk). Then every frame of their shots is measured (NoteDeskVoid): near-black pixels in a corner of the frame
+        // whose ray misses the desk are floor past its edge, and more than DeskVoidMost of the frame fails the film.
+        private const float DeskMostIn = 0.25f;        // metres the camera may be drawn in to keep the frame on the desk
+        private const float DeskYawMostTurn = 12f;     // degrees a more world's arc may be turned to keep on the desk
+        private const float DeskVoidMost = 0.015f;     // share of the frame a corner's void may take
+        private const float DeskVoidReach = 0.4f;      // a corner: where x and y from it, as shares of the frame, add up to less
+        private const int DeskVoidStep = 16;           // pixels between samples
+        private bool _roomOpen;
+        private float _deskIn, _deskInMost, _deskVoidWorst;
+        private int _deskInFrames, _deskVoidFrames;
+        private string _deskVoidWorstShot;
+        private readonly HashSet<string> _deskVoidFailed = new HashSet<string>();
+        private static readonly Vector2[] FrameCorners = { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f) };
+
+        /// <summary>Whether the ray through a viewport point misses the desk's top (it goes past its edge, or never comes down to it).</summary>
+        private bool PastDesk(Vector2 viewport)
+        {
+            if (_table == null) return false;
+            var ray = _cam.ViewportPointToRay(new Vector3(viewport.x, viewport.y, 0f));
+            // In the desk's own frame the cube is a unit box: its top is y = 0.5, its edges x and z = +-0.5.
+            var o = _table.InverseTransformPoint(ray.origin);
+            var v = _table.InverseTransformVector(ray.direction);
+            if (v.y > -1e-6f) return true;
+            var t = (0.5f - o.y) / v.y;
+            if (t <= 0f) return true;
+            var hit = o + v * t;
+            return Mathf.Abs(hit.x) > 0.5f || Mathf.Abs(hit.z) > 0.5f;
+        }
+
+        /// <summary>Whether any corner of the frame, from where the camera is now, sees past the desk.</summary>
+        private bool CornersPastDesk()
+        {
+            foreach (var c in FrameCorners) if (PastDesk(c)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// A more world's wide arc, turned as little as it takes (at most DeskYawMostTurn degrees either way) so that no pose of
+        /// its drift sees past the desk. The arc as given when it already keeps on the desk, when the room isn't open, or when
+        /// no turn does (KeepOnDesk then draws the camera in).
+        /// </summary>
+        private (float start, float end) YawsOnDesk(string mark, float start, float end, Action<float, float> pose)
+        {
+            if (!_roomOpen || _table == null) return (start, end);
+            var t = _cam.transform;
+            var keepPos = t.position;
+            var keepRot = t.rotation;
+            var chosen = float.NaN;
+            for (var step = 0f; step <= DeskYawMostTurn && float.IsNaN(chosen); step += 2f)
+                foreach (var turn in step == 0f ? new[] { 0f } : new[] { step, -step })
+                {
+                    var clear = true;
+                    for (var k = 0; k <= 8 && clear; k++)
+                    {
+                        var u = k / 8f;
+                        pose(Mathf.Lerp(start + turn, end + turn, Ease(u)), u);
+                        clear = !CornersPastDesk();
+                    }
+                    if (clear) { chosen = turn; break; }
+                }
+            t.SetPositionAndRotation(keepPos, keepRot);
+            if (float.IsNaN(chosen))
+            {
+                Debug.LogWarning($"[DemoCapture] {mark}: no turn of the wide arc within {DeskYawMostTurn:F0} degrees keeps every corner on the desk; the camera is drawn in instead.");
+                return (start, end);
+            }
+            if (chosen != 0f) Debug.Log($"[DemoCapture] {mark}: the wide arc turned {chosen:F0} degrees, so the frame keeps on the desk.");
+            return (start + chosen, end + chosen);
+        }
+
+        /// <summary>
+        /// For the more worlds' shots once the room is open: draws the camera in along its line of sight, as little as it takes
+        /// (at most DeskMostIn), until no corner of the frame sees past the desk. In at once when it must, out slowly.
+        /// </summary>
+        private void KeepOnDesk(bool snap)
+        {
+            if (!_roomOpen || _table == null || _moreNow == null) { _deskIn = 0f; return; }
+            var t = _cam.transform;
+            var from = t.position;
+            var need = 0f;
+            if (CornersPastDesk())
+            {
+                t.position = from + t.forward * DeskMostIn;
+                if (CornersPastDesk()) need = DeskMostIn;
+                else
+                {
+                    float lo = 0f, hi = DeskMostIn;
+                    for (var k = 0; k < 10; k++)
+                    {
+                        var mid = (lo + hi) * 0.5f;
+                        t.position = from + t.forward * mid;
+                        if (CornersPastDesk()) lo = mid;
+                        else hi = mid;
+                    }
+                    need = hi;
+                }
+            }
+            _deskIn = snap ? need : Mathf.Max(need, Mathf.Lerp(_deskIn, need, 0.08f));
+            t.position = from + t.forward * _deskIn;
+            if (_deskIn > 1e-4f)
+            {
+                _deskInFrames++;
+                _deskInMost = Mathf.Max(_deskInMost, _deskIn);
+            }
+        }
+
+        /// <summary>
+        /// Measures the frame just written in the more worlds' shots: the share of the frame that is near black (under
+        /// CutDarkLuma), in a corner (DeskVoidReach), and seen past the desk's edge. Over DeskVoidMost fails the film, once a shot.
+        /// </summary>
+        private void NoteDeskVoid()
+        {
+            if (!_roomOpen || _table == null || _moreNow == null || _fadeLevel < 0.999f) return;
+            var data = _frameTex.GetRawTextureData<byte>();
+            int w = _frameTex.width, h = _frameTex.height;
+            if (data.Length < w * h * 3) return; // RGB24, rows packed, the bottom row first
+            int all = 0, past = 0;
+            for (var y = DeskVoidStep / 2; y < h; y += DeskVoidStep)
+                for (var x = DeskVoidStep / 2; x < w; x += DeskVoidStep)
+                {
+                    all++;
+                    var vx = (x + 0.5f) / w;
+                    var vy = (y + 0.5f) / h;
+                    var near = Mathf.Min(vx, 1f - vx) + Mathf.Min(vy, 1f - vy);
+                    if (near >= DeskVoidReach) continue;
+                    var i = (y * w + x) * 3;
+                    var l = (0.2126f * data[i] + 0.7152f * data[i + 1] + 0.0722f * data[i + 2]) / 255f;
+                    if (l >= CutDarkLuma || !PastDesk(new Vector2(vx, vy))) continue;
+                    past++;
+                }
+            if (all == 0) return;
+            _deskVoidFrames++;
+            var share = past / (float)all;
+            if (share > _deskVoidWorst)
+            {
+                _deskVoidWorst = share;
+                _deskVoidWorstShot = $"{_shotName}, frame {_frame - 1}";
+            }
+            if (share <= DeskVoidMost || !_deskVoidFailed.Add(_shotName)) return;
+            var what = $"desk: {_shotName} showed the floor past the desk's edge in a corner, {share:P1} of the frame at frame {_frame - 1} (over {DeskVoidMost:P1})";
+            Debug.LogWarning($"[DemoCapture] {what}.");
+            _subjectFailures.Add(what);
+        }
+
         // ---- the void gate: no cut opens on an empty frame ------------------------------------------------------
         // Round 9's bridge cut opened on two frames of black void (the room not built yet), which the text check, looking
         // at words only, let through. Each cut's first CutFrames frames are measured (their mean luma and the share of the
@@ -4475,6 +4633,7 @@ namespace Worldsmith.Tests
         private void OpenTheRoom()
         {
             if (_table == null) return;
+            _roomOpen = true;
             var book = _app.book.transform;
             // Book-space: the desk runs from well behind the left page to DeskEdge past the spine, and far back.
             const float deskEdge = 0.46f, deskLeft = -1.6f, deskNear = -0.9f, deskFar = 1.4f, deskThick = 0.04f;
