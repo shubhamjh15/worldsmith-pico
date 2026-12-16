@@ -927,11 +927,21 @@ namespace Worldsmith.Tests
             if (coach != null && coachWasOn) coach.SetActive(true);
 
             // 11. The chronicle: a pinch on the Chronicle ribbon opens the village's history.
+            //     It is day 3, and the village is home: each villager stands at their own house's door, not four brim to
+            //     brim at the well beside the page's words (round 11). The clock stands still while the chronicle is read
+            //     (WorldsmithApp sets the director's Running off), so they stay there for the shot; a few unfilmed frames
+            //     let them settle into their places first. The crowding check (NoteCrowd) holds every wide to it.
+            var wasRunning = director.Running;
+            director.Running = false;
+            var home = ScatterHome(director);
+            for (var i = 0; i < ScatterFrames; i++) yield return null;
             var ribbon = Ribbon(BookView.ChronicleId);
             if (ribbon != null) Tap(ribbon.transform, fromAbove: false);
             // A ribbon hidden from this angle is opened the way the ribbon would open it, page sound and all.
             if (app.Flow.State != ExperienceState.Reading && app.Flow.OpenChronicle() && app.sound != null)
                 app.sound.PageTurn(app.book.transform.position);
+            if (app.Flow.State != ExperienceState.Reading) director.Running = wasRunning;
+            Debug.Log($"[DemoCapture] Chronicle: {home} villagers sent home to their doors over {ScatterFrames} unfilmed frames.");
             //     Long enough that the page is read whole before the film turns to a new page.
             Action<float> chronicleCamera = t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f);
             yield return Shot(ChronicleSeconds, chronicleCamera, at: 3.5f, still: "13-chronicle", mark: "chronicle", fit: true);
@@ -986,6 +996,9 @@ namespace Worldsmith.Tests
             FinishCrop();
             LogTextCheck();
             LogSubjects();
+            Debug.Log($"[DemoCapture] Crowding: heads looked at in {_crowdFrames} wide frames, overlapping in {_crowdSeen}; " +
+                      $"{_crowdLasting.Count} pairs lasted more than {Worldsmith.Core.Design.Crowding.HeadOverlapFrames} frames" +
+                      $"{(_crowdLasting.Count > 0 ? ": " + string.Join("; ", _crowdLasting) : "")}.");
             VillagerView.SlipCamera = null;
             GhostHand.ViewCamera = null;
             Time.captureFramerate = 0;
@@ -1003,6 +1016,9 @@ namespace Worldsmith.Tests
             if (_labelDrops.Count > 0)
                 failures.Add($"Labels: {_labelDrops.Count} taken down mid-shot: {string.Join("; ", _labelDrops)}");
             failures.AddRange(_subjectFailures);
+            if (_crowdLasting.Count > 0)
+                failures.Add($"Crowding: {_crowdLasting.Count} pairs of villagers' heads overlapped by more than {Worldsmith.Core.Design.Crowding.HeadOverlapMost:P0} " +
+                             $"for more than {Worldsmith.Core.Design.Crowding.HeadOverlapFrames} frames in a wide: {string.Join("; ", _crowdLasting)}");
             if (failures.Count > 0) Assert.Fail("[DemoCapture] " + string.Join(" | ", failures));
         }
 
@@ -1147,6 +1163,7 @@ namespace Worldsmith.Tests
                 if (_faithWatching) HoldFaithAnswer();
                 KeepLabelsToPlan();
                 if (fit) NoteSubjects();
+                if (fit) NoteCrowd();
                 CheckText();
                 if (_faithWatching) NoteFaithAnswer();
                 afterFrame?.Invoke(i);
@@ -1302,6 +1319,95 @@ namespace Worldsmith.Tests
             far = near + dir * SeedFarther;
         }
         private string _shotName = "opening";
+
+        // ---- crowding -------------------------------------------------------------------------------------------
+        // In every wide (a shot that keeps the book in frame), each pair of standing villagers on screen is measured: each
+        // head as a box on screen (a ball as wide as the figure's body, just under the head's top), and the share of the
+        // smaller box the other covers. Two heads over Crowding.HeadOverlapMost for more than Crowding.HeadOverlapFrames
+        // frames in a row fail the film (round 11's chronicle shot showed four villagers brim to brim at the well).
+
+        /// <summary>Unfilmed frames for villagers sent home before the chronicle to walk the last of the way into their places.</summary>
+        private const int ScatterFrames = 10;
+        private readonly Dictionary<string, int> _crowdRuns = new Dictionary<string, int>();
+        private readonly HashSet<string> _crowdNow = new HashSet<string>();
+        private readonly List<string> _crowdGone = new List<string>();
+        private readonly List<string> _crowdLasting = new List<string>();
+        private readonly List<(VillagerView view, Rect box)> _heads = new List<(VillagerView, Rect)>();
+        private int _crowdFrames, _crowdSeen;
+
+        /// <summary>
+        /// Sends every villager with a home to its door cell (VillageSimulation.DoorCell), its walk dropped, and puts
+        /// the figure there at once; the view then takes its own place in the cell, clear of walls and of the others.
+        /// Returns how many were sent.
+        /// </summary>
+        private static int ScatterHome(WorldDirector director)
+        {
+            var sim = director != null ? director.Simulation : null;
+            var world = director != null ? director.CurrentWorld : null;
+            var island = director != null ? director.island : null;
+            if (sim == null || world == null || island == null) return 0;
+            var sent = 0;
+            foreach (var v in director.Villagers)
+            {
+                if (v == null || v.State == null || v.State.Plan == null) continue;
+                var house = world.FindStructure(v.State.Plan.home);
+                if (house == null) continue;
+                var cell = sim.DoorCell(house.cell);
+                v.State.Path.Clear();
+                v.State.Cell = cell;
+                if (v.transform.parent == island.transform)
+                    v.transform.localPosition = island.CellToLocal(cell) + Vector3.up * island.TopY;
+                sent++;
+            }
+            return sent;
+        }
+
+        /// <summary>One wide frame's look at the villagers' heads (see the crowding note above).</summary>
+        private void NoteCrowd()
+        {
+            _crowdFrames++;
+            _heads.Clear();
+            foreach (var v in VillagerView.Live)
+            {
+                if (v == null || !v.isActiveAndEnabled) continue;
+                var r = v.FootRadius;
+                var up = v.transform.up;
+                // Standing: the head's top is at least a body's width over the feet (a doll still rising isn't yet a head).
+                if (!(r > 0f) || Vector3.Dot(v.HeadTop - v.transform.position, up) < 2f * r) continue;
+                var centre = v.HeadTop - up * r;
+                var c = _cam.WorldToViewportPoint(centre);
+                if (c.z <= _cam.nearClipPlane || c.x < 0f || c.x > 1f || c.y < 0f || c.y > 1f) continue;
+                var e = _cam.WorldToViewportPoint(centre + _cam.transform.right * r);
+                var f = _cam.WorldToViewportPoint(centre + _cam.transform.up * r);
+                var rx = Mathf.Abs(e.x - c.x);
+                var ry = Mathf.Abs(f.y - c.y);
+                _heads.Add((v, Rect.MinMaxRect(c.x - rx, c.y - ry, c.x + rx, c.y + ry)));
+            }
+            _crowdNow.Clear();
+            for (var a = 0; a < _heads.Count; a++)
+                for (var b = a + 1; b < _heads.Count; b++)
+                {
+                    var p = _heads[a].box;
+                    var q = _heads[b].box;
+                    if (!Worldsmith.Core.Design.Crowding.HeadsCrowd(p.xMin, p.yMin, p.xMax, p.yMax, q.xMin, q.yMin, q.xMax, q.yMax)) continue;
+                    var one = _heads[a].view.name;
+                    var two = _heads[b].view.name;
+                    var key = $"{_shotName}: {(string.CompareOrdinal(one, two) < 0 ? one + " and " + two : two + " and " + one)}";
+                    _crowdNow.Add(key);
+                    _crowdRuns.TryGetValue(key, out var run);
+                    _crowdRuns[key] = ++run;
+                    if (run == 1) _crowdSeen++;
+                    if (run > Worldsmith.Core.Design.Crowding.HeadOverlapFrames && !_crowdLasting.Contains(key))
+                    {
+                        _crowdLasting.Add(key);
+                        var share = Worldsmith.Core.Design.Crowding.OverlapShare(p.xMin, p.yMin, p.xMax, p.yMax, q.xMin, q.yMin, q.xMax, q.yMax);
+                        Debug.LogWarning($"[DemoCapture] Crowding: lasting, fails the film: {key}, heads overlapping {share:P0} (frames {_frame - run + 1} to {_frame}).");
+                    }
+                }
+            _crowdGone.Clear();
+            foreach (var key in _crowdRuns.Keys) if (!_crowdNow.Contains(key)) _crowdGone.Add(key);
+            foreach (var key in _crowdGone) _crowdRuns.Remove(key);
+        }
         private int _shotPart;   // cuts since the last marked shot, for the names of unmarked ones in shots.txt
 
         private void ShowGhost(GhostGesture gesture, Vector3 at)

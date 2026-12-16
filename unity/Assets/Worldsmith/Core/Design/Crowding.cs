@@ -207,5 +207,34 @@ namespace Worldsmith.Core.Design
             stepX = dx / d * push;
             stepZ = dz / d * push;
         }
+
+        /// <summary>
+        /// The most two villagers' heads may overlap as the eye sees them in a wide shot, as a share of the smaller head's
+        /// box. Round 11's chronicle shot filmed four villagers brim to brim at the well, a huddle by the page's words.
+        /// </summary>
+        public const float HeadOverlapMost = 0.15f;
+
+        /// <summary>Frames in a row two heads may overlap by more than <see cref="HeadOverlapMost"/> before the film fails.</summary>
+        public const int HeadOverlapFrames = 10;
+
+        /// <summary>
+        /// The share (0 to 1) of the smaller of two boxes on screen (min and max corners, any one unit) that the other
+        /// covers. 0 for boxes that don't meet, have no size, or aren't numbers.
+        /// </summary>
+        public static float OverlapShare(float ax0, float ay0, float ax1, float ay1, float bx0, float by0, float bx1, float by1)
+        {
+            var w = Math.Min(Math.Max(ax0, ax1), Math.Max(bx0, bx1)) - Math.Max(Math.Min(ax0, ax1), Math.Min(bx0, bx1));
+            var h = Math.Min(Math.Max(ay0, ay1), Math.Max(by0, by1)) - Math.Max(Math.Min(ay0, ay1), Math.Min(by0, by1));
+            if (!(w > 0f) || !(h > 0f)) return 0f;
+            var a = Math.Abs((ax1 - ax0) * (ay1 - ay0));
+            var b = Math.Abs((bx1 - bx0) * (by1 - by0));
+            var least = Math.Min(a, b);
+            if (!(least > 1e-12f) || float.IsInfinity(least)) return 0f;
+            return Math.Max(0f, Math.Min(1f, w * h / least));
+        }
+
+        /// <summary>Whether two heads' boxes on screen overlap by more than <see cref="HeadOverlapMost"/> (see <see cref="OverlapShare"/>).</summary>
+        public static bool HeadsCrowd(float ax0, float ay0, float ax1, float ay1, float bx0, float by0, float bx1, float by1) =>
+            OverlapShare(ax0, ay0, ax1, ay1, bx0, by0, bx1, by1) > HeadOverlapMost;
     }
 }

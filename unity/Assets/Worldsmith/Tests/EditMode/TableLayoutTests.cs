@@ -307,5 +307,20 @@ namespace Worldsmith.Tests
             }
             Assert.AreEqual(0.48f, ViewBand.Distance(0.6f), 1e-4f);
         }
+        [Test]
+        public void HeadsThatShareMoreThanASliverOfTheirBoxesCrowd()
+        {
+            // Two heads 1 unit wide side by side, then closing in: a tenth of the smaller box is fine, a fifth crowds.
+            Assert.AreEqual(0f, Crowding.OverlapShare(0f, 0f, 1f, 1f, 1.5f, 0f, 2.5f, 1f));
+            Assert.AreEqual(0.1f, Crowding.OverlapShare(0f, 0f, 1f, 1f, 0.9f, 0f, 1.9f, 1f), 1e-5f);
+            Assert.IsFalse(Crowding.HeadsCrowd(0f, 0f, 1f, 1f, 0.9f, 0f, 1.9f, 1f));
+            Assert.IsTrue(Crowding.HeadsCrowd(0f, 0f, 1f, 1f, 0.8f, 0f, 1.8f, 1f));
+            // A small far head behind a near one: measured against the small one, so it counts as hidden in the crowd.
+            Assert.AreEqual(1f, Crowding.OverlapShare(0f, 0f, 2f, 2f, 0.5f, 0.5f, 1f, 1f), 1e-6f);
+            // Corners given either way round; nothing that isn't a number, and nothing of no size.
+            Assert.AreEqual(0.1f, Crowding.OverlapShare(1f, 1f, 0f, 0f, 1.9f, 1f, 0.9f, 0f), 1e-5f);
+            Assert.AreEqual(0f, Crowding.OverlapShare(float.NaN, 0f, 1f, 1f, 0f, 0f, 1f, 1f));
+            Assert.AreEqual(0f, Crowding.OverlapShare(0f, 0f, 0f, 1f, 0f, 0f, 1f, 1f));
+        }
     }
 }
