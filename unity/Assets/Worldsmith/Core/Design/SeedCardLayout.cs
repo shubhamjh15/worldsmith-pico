@@ -10,7 +10,9 @@ namespace Worldsmith.Core.Design
     /// player), centred on the origin. Cards fill rows from the back of the page (the first card, read first,
     /// furthest away) toward the front, and each row leaves room for the "shadow" a card casts toward the back
     /// as the player sees it, so a card in front never hides the words on the card behind it. When the cards
-    /// can't fit at full size they are all scaled down by the same amount, never laid past the area.
+    /// can't fit at full size they are all scaled down by the same amount, never laid past the area. When they fit
+    /// with paper to spare, the rows spread out evenly over it (up to <c>spread</c> times their least pitch), so the
+    /// cards stand evenly spaced down the page instead of bunched in its middle. Every card gets the same scale.
     /// </summary>
     public static class SeedCardLayout
     {
@@ -32,6 +34,10 @@ namespace Worldsmith.Core.Design
             public float FootDepth;
             /// <summary>Height one card stands above the paper at full size, before scaling.</summary>
             public float StandHeight;
+            /// <summary>Row to row, centre to centre, as laid (scaled): the same between every two rows.</summary>
+            public float Pitch;
+            /// <summary>The least row pitch at full size that keeps a card clear of the one behind it, before scaling.</summary>
+            public float LeastPitch;
         }
 
         /// <param name="count">Cards to lay out (0 gives no slots).</param>
@@ -42,8 +48,9 @@ namespace Worldsmith.Core.Design
         /// <param name="leanDegrees">How far each card leans back from upright (0 upright, 90 flat on the paper).</param>
         /// <param name="sightDegrees">How far below level the player looks at the page; lower sights need deeper rows.</param>
         /// <param name="gap">Space between neighbouring cards, across and between rows.</param>
+        /// <param name="spread">How far the row pitch may grow (a multiple of the least pitch) to fill spare depth; 1 keeps the rows packed.</param>
         public static Result Arrange(int count, float areaWidth, float areaDepth, float cardWidth, float cardHeight,
-                                     float leanDegrees, float sightDegrees, float gap)
+                                     float leanDegrees, float sightDegrees, float gap, float spread = 1f)
         {
             var result = new Result();
             if (count <= 0 || areaWidth <= 0f || areaDepth <= 0f || cardWidth <= 0f || cardHeight <= 0f) return result;
@@ -55,7 +62,8 @@ namespace Worldsmith.Core.Design
             var hidden = stand / (float)Math.Tan(sight); // ground behind a card's top edge that it hides from the player
             var pitch = foot + hidden + gap;             // row to row, centre to centre
 
-            // The column count that lets the cards be biggest; fewer columns on a tie (one column reads as a list).
+            // The column count that lets the cards be biggest; fewer columns unless one more makes the cards a good deal
+            // bigger (ColumnGain): one column reads as a list, and a lone card centred under a row of two reads as a mistake.
             var bestScale = -1f;
             var bestColumns = 1;
             for (var c = 1; c <= count; c++)
@@ -64,7 +72,7 @@ namespace Worldsmith.Core.Design
                 var width = c * cardWidth + (c - 1) * gap;
                 var depth = foot + (rows - 1) * pitch;
                 var scale = Math.Min(1f, Math.Min(areaWidth / width, areaDepth / depth));
-                if (scale > bestScale + 1e-4f) { bestScale = scale; bestColumns = c; }
+                if (bestScale < 0f || scale > bestScale * ColumnGain) { bestScale = scale; bestColumns = c; }
             }
 
             var columns = bestColumns;
@@ -75,9 +83,16 @@ namespace Worldsmith.Core.Design
             result.Scale = k;
             result.FootDepth = foot;
             result.StandHeight = stand;
+            result.LeastPitch = pitch;
             result.Slots = new Slot[count];
 
-            var totalDepth = (foot + (rowCount - 1) * pitch) * k;
+            // Spare depth at full size spreads the rows evenly, never past the area and never closer than the least pitch.
+            var rowPitch = pitch;
+            if (rowCount > 1 && k >= 1f && spread > 1f)
+                rowPitch = Math.Max(pitch, Math.Min(pitch * spread, (areaDepth - foot) / (rowCount - 1)));
+            result.Pitch = rowPitch * k;
+
+            var totalDepth = (foot + (rowCount - 1) * rowPitch) * k;
             var backRow = totalDepth * 0.5f - foot * k * 0.5f; // the first row's centre, furthest from the player
             var y = stand * k * 0.5f;
             for (var i = 0; i < count; i++)
@@ -86,11 +101,14 @@ namespace Worldsmith.Core.Design
                 var inRow = Math.Min(columns, count - row * columns); // the last row may be short: it is centred
                 var col = i - row * columns;
                 var x = (col - (inRow - 1) * 0.5f) * (cardWidth + gap) * k;
-                var z = backRow - row * pitch * k;
+                var z = backRow - row * rowPitch * k;
                 result.Slots[i] = new Slot(x, y, z, k);
             }
             return result;
         }
+
+        /// <summary>How much bigger (a factor) one more column must make the cards before the layout takes it.</summary>
+        public const float ColumnGain = 1.1f;
 
         private const float Deg = (float)(Math.PI / 180.0);
 

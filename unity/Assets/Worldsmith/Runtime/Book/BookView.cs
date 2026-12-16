@@ -698,19 +698,26 @@ namespace Worldsmith.Book
             }
         }
 
-        // Seed cards stand on the right page only: inside its edges, behind the footer line where a note shows,
-        // propped up and leaning back like place cards, so the left page's words are never covered.
+        // Seed cards stand on the right page only: inside its edges, behind the coach's hint slip and the footer line
+        // where a note shows, propped up and leaning back like place cards, so the left page's words are never covered.
         private const float SeedMargin = 0.02f;      // paper left clear round the cards
-        private const float SeedFooterClear = 0.085f; // from the page's front edge: the right page's note line
-        private const float SeedLean = 60f;          // degrees back from upright
-        private const float SeedSight = 35f;         // how far below level a seated player looks at the page
-        private const float SeedGap = 0.008f;
+        // From the page's front edge: the hint slip (CoachView, 15 degrees off the paper across the front margin) and the
+        // paper its top edge hides from a low look, with a margin, so a card never stands behind the hint's words.
+        private const float SeedFooterClear = 0.12f;
+        private const float SeedLean = 72f;          // degrees back from upright
+        // How far below level the lowest look at the page goes (a seated player looks from higher, 30 to 45 degrees; the
+        // film's wide shot from about 28): rows are spaced for it, so a card never hides the one behind it.
+        private const float SeedSight = 25f;
+        private const float SeedGap = 0.01f;
+        private const float SeedSpread = 1.5f;       // spare paper spreads the rows evenly, up to half again their pitch
 
         /// <summary>
         /// Lays the seed cards out on the right page (<paramref name="anchor"/> is its middle, on the paper) with
         /// SeedCardLayout: one column of cards propped up and leaning back toward the player, the first furthest
-        /// back, each clear of the one in front of it as the player sees them; more cards than fit at full size
-        /// go into columns or shrink together. Never past the page's edges, never onto the left page.
+        /// back, evenly spaced, each clear of the one in front of it as the player sees them; more cards than fit at
+        /// full size go into columns or shrink together. Never past the page's edges, never onto the left page or the
+        /// hint slip. Every card is the same size and sets its words at the same type size (the largest at which every
+        /// card's sentence fits), so a short sentence doesn't shout over a long one.
         /// </summary>
         public void LayCardsOnPage(IList<string> texts, Transform anchor)
         {
@@ -719,16 +726,20 @@ namespace Worldsmith.Book
             var back = pageDepth * 0.5f - SeedMargin;
             var front = -pageDepth * 0.5f + SeedFooterClear;
             var layout = SeedCardLayout.Arrange(texts.Count, pageWidth - 2f * SeedMargin, back - front,
-                                                CardView.Size.x, CardView.Size.y, SeedLean, SeedSight, SeedGap);
+                                                CardView.Size.x, CardView.Size.y, SeedLean, SeedSight, SeedGap, SeedSpread);
             var pose = Quaternion.Euler(SeedLean, 0f, 0f); // the top leans away from the player
             var middle = (back + front) * 0.5f;
+            var type = float.MaxValue;
             for (int i = 0; i < layout.Slots.Length; i++)
             {
                 var slot = layout.Slots[i];
                 var pos = new Vector3(slot.X, slot.Y + 0.0015f, middle + slot.Z);
-                _cards.Add(CardView.Create(anchor, texts[i], pos, Motion.StaggerDelay(i, Motion.BuildingStagger), Paper, pose,
-                                           CardView.Style.SeedAt(slot.Scale)));
+                var card = CardView.Create(anchor, texts[i], pos, Motion.StaggerDelay(i, Motion.BuildingStagger), Paper, pose,
+                                           CardView.Style.SeedAt(slot.Scale));
+                _cards.Add(card);
+                type = Mathf.Min(type, card.FittingFontSize());
             }
+            foreach (var card in _cards) if (card != null) card.SetFontSize(type);
         }
 
         // ---- whisper fan ----------------------------------------------------------------------------

@@ -15,9 +15,11 @@ namespace Worldsmith.Book
     /// A low-poly paper hand that acts out a gesture where it should be done: it reaches in and pinches a card,
     /// a villager or a ribbon; lays a flat hand over the island for rain or turns it palm up for sun; pulls
     /// two pinched hands apart for time (never further apart than <see cref="StretchHalf"/> each side); sweeps across the
-    /// book for a new page; points at a villager for a look, a smaller hand (<see cref="LookScale"/>) hovering
-    /// <see cref="LookOverRoofs"/> above the roofs around them, with a paper eye over them that blinks. It loops until
-    /// hidden and casts no shadow.
+    /// book for a new page; points at a villager for a look, hovering <see cref="LookOverRoofs"/> above the roofs around
+    /// them, with a paper eye over them that blinks. It loops until hidden and casts no shadow.
+    /// Its size goes with what it acts on (<see cref="ScaleFor"/>): a hand's size over the book's cards and ribbons, the
+    /// size of a house on the island for a villager it pinches or points at (round 8 filmed a hand a third of the frame
+    /// high over the village), and between the two for the weather and the stretch over the island.
     /// The hand is a palm, a wrist, four slim tapered fingers of two jointed segments each, fanned apart, and a thumb
     /// of two segments, every piece the same cream card rimmed in ink (no coloured fingertips), so it reads as a paper
     /// hand (not a mitten, a glove or clip art) at arm's length, drawn at four fifths of a real hand's size. Each gesture
@@ -64,6 +66,8 @@ namespace Worldsmith.Book
         private readonly Vector3[] _corners = new Vector3[4];
         private CardView _pinchCard;   // the card a pinch takes by its edge, or null
         private float _scale = HandScale; // the shown gesture's hand size
+        private bool _onVillager;         // the gesture acts on a villager (it follows one), so the hand is island-sized
+        private float _pinchSide = 1f;    // +1: a pinch comes in from the viewer's right; -1: from the left
         private IslandBuilder _island;    // the island a look points into, for the height of its roofs
 
         // The words printed on the book (pages, footer, tabs), found once and looked up again now and then.
@@ -86,17 +90,35 @@ namespace Worldsmith.Book
         /// <summary>Thickness of the paper cut-out, metres (the palm's; a slim card, not a padded glove).</summary>
         public const float Thickness = 0.0039f;
 
-        /// <summary>The hands' size, as a share of the hand they are cut as (a real hand reads as a giant's over the book).</summary>
+        /// <summary>The hands' size over the book (cards, ribbons, a page), as a share of the hand they are cut as (a real hand reads as a giant's over the book).</summary>
         public const float HandScale = 0.8f;
 
-        /// <summary>The pointing hand of a look is smaller still: at the hands' size it outweighs the village it points into.</summary>
-        public const float LookScale = 0.5f;
+        /// <summary>
+        /// A hand acting on a villager (a pinch, a look's point) is about as tall as a house on the island: at the book's
+        /// size it outweighs the village it reaches into and lies across the villager's words.
+        /// </summary>
+        public const float VillagerScale = 0.3f;
+
+        /// <summary>The pointing hand of a look: the size of a hand on a villager.</summary>
+        public const float LookScale = VillagerScale;
+
+        /// <summary>A palm held over the island for rain or sun: about the size of a cloud over a house.</summary>
+        public const float WeatherScale = 0.5f;
+
+        /// <summary>The two hands of the stretch: smaller than a hand over the book, so the pair stays clear of the page's words.</summary>
+        public const float StretchScale = 0.5f;
+
+        /// <summary>How far above the point it acts on the stretch's pinch is held, metres.</summary>
+        public const float StretchLift = 0.11f;
 
         /// <summary>A look's fingertip hovers at least this far above the tallest roof near the villager, metres.</summary>
         public const float LookOverRoofs = 0.04f;
 
         /// <summary>The furthest each stretching hand pulls from the middle, metres: wide enough to read, not across the book.</summary>
-        public const float StretchHalf = 0.1f;
+        public const float StretchHalf = 0.075f;
+
+        /// <summary>Where the stretching hands start, pinched close together: this far each side of the middle, metres.</summary>
+        public const float StretchStart = 0.022f;
 
         /// <summary>The hand never comes closer to the viewer's eye than this, metres, so it can't fill the view.</summary>
         public const float NearestToEye = 0.22f;
@@ -110,6 +132,23 @@ namespace Worldsmith.Book
 
         /// <summary>What is being acted out now (None while hidden).</summary>
         public GhostGesture Gesture => _shownTarget > 0f ? _gesture : GhostGesture.None;
+
+        /// <summary>
+        /// The hand's size (a share of the hand it is cut as) for a gesture: VillagerScale for a pinch or a look on a
+        /// villager, WeatherScale for a palm over the island, StretchScale for the stretch, HandScale for the book.
+        /// </summary>
+        public static float ScaleFor(GhostGesture gesture, bool onVillager)
+        {
+            switch (gesture)
+            {
+                case GhostGesture.Look: return LookScale;
+                case GhostGesture.Pinch: return onVillager ? VillagerScale : HandScale;
+                case GhostGesture.PalmDown:
+                case GhostGesture.PalmUp: return WeatherScale;
+                case GhostGesture.Stretch: return StretchScale;
+                default: return HandScale;
+            }
+        }
 
         /// <summary>The ghost hand if one has been made, otherwise null (nothing is made).</summary>
         public static GhostHand Current => _instance;
@@ -129,6 +168,7 @@ namespace Worldsmith.Book
         {
             Begin(gesture);
             _follow = null;
+            _onVillager = false;
             _at = at;
             _offset = Vector3.zero;
         }
@@ -139,6 +179,7 @@ namespace Worldsmith.Book
             if (follow == null) { Hide(); return; }
             Begin(gesture);
             _follow = follow;
+            _onVillager = follow.GetComponentInParent<VillagerView>() != null;
             _offset = offset;
             _at = follow.position + offset;
         }
@@ -221,10 +262,16 @@ namespace Worldsmith.Book
             _hush = CoreMotion.Damp(_hush, HushTarget() ? 1f : 0f, 10f, dt);
             var full = Mathf.SmoothStep(0f, 1f, _shown) * loop;
             var k = full * (1f - Mathf.SmoothStep(0f, 1f, _hush));
-            _scale = _gesture == GhostGesture.Look ? LookScale : HandScale;
+            _scale = ScaleFor(_gesture, _onVillager);
+            // A hand's reaches and lifts shrink with it, so a small hand doesn't come in from a giant's distance.
+            var reachScale = _scale / HandScale;
+            // The side a pinch comes in from is picked while the hand is folded (each loop's start), so it never swaps mid-reach.
+            if (_gesture != GhostGesture.Pinch) _pinchSide = 1f;
+            else if (p < 0.06f || k < 0.02f) _pinchSide = PinchSide(right);
+            var fromLeft = _gesture == GhostGesture.Pinch && _pinchSide < 0f;
 
-            SetActive(_right.Root, true);
-            SetActive(_left.Root, _gesture == GhostGesture.Stretch);
+            SetActive(_right.Root, !fromLeft);
+            SetActive(_left.Root, _gesture == GhostGesture.Stretch || fromLeft);
             SetActive(_eye, _gesture == GhostGesture.Look);
 
             switch (_gesture)
@@ -234,14 +281,17 @@ namespace Worldsmith.Book
                     // Reach in from the player's side, pinch, hold a beat, let go. The other fingers fold in as the
                     // index and thumb close, so the pinch reads from any side.
                     // It comes in from the viewer's right and above, the back of the hand to them, fingers pointing down
-                    // and to the left; a card it takes by its edge on that side, so the hand stays off its words.
+                    // and to the left; a card it takes by its edge on that side, so the hand stays off its words. On a
+                    // villager whose slip hangs on that side it comes in from the left instead, with the left hand.
                     var reach = CubicBezier.EaseOut.Evaluate(Mathf.Clamp01(p / 0.35f));
                     var pinch = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.5f, p)) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.75f, 0.9f, p)));
                     var target = PinchPoint(right, up);
-                    var rot = Broadside(target, viewer, -right - up * 0.7f, true, 0.25f);
-                    var meet = target + up * 0.003f + (right * 0.75f + up * 0.65f) * Mathf.Lerp(0.06f, 0f, reach);
-                    _right.Pose(pinch, 0f, 0.35f, 1f);
-                    Place(_right.Root, meet, rot, _right.PinchTip, k * HandScale, viewer);
+                    var side = fromLeft ? -1f : 1f;
+                    var hand = fromLeft ? _left : _right;
+                    var rot = Broadside(target, viewer, -right * side - up * 0.7f, true, 0.25f);
+                    var meet = target + up * 0.003f + (right * (0.75f * side) + up * 0.65f) * Mathf.Lerp(0.06f * reachScale, 0f, reach);
+                    hand.Pose(pinch, 0f, 0.35f, 1f);
+                    Place(hand.Root, meet, rot, hand.PinchTip, k * _scale, viewer);
                     break;
                 }
                 case GhostGesture.PalmDown:
@@ -252,7 +302,7 @@ namespace Worldsmith.Book
                     var height = Mathf.Lerp(0.14f, 0.09f, settle) + 0.004f * Mathf.Sin(_clock * 4f);
                     var at = _at + up * height - toward * 0.03f;
                     _right.Pose(0f, 0f, 0.05f, 1f);
-                    Place(_right.Root, at, Broadside(at, viewer, toward + up * 0.2f, true, 0.3f), Vector3.zero, k * HandScale, viewer);
+                    Place(_right.Root, at, Broadside(at, viewer, toward + up * 0.2f, true, 0.3f), Vector3.zero, k * _scale, viewer);
                     break;
                 }
                 case GhostGesture.PalmUp:
@@ -262,24 +312,24 @@ namespace Worldsmith.Book
                     var rise = CubicBezier.EaseOut.Evaluate(Mathf.Clamp01(p / 0.6f));
                     var at = _at + up * Mathf.Lerp(0.07f, 0.11f, rise) - toward * 0.03f;
                     _right.Pose(0f, 0f, 0.3f, 0.8f);
-                    Place(_right.Root, at, Broadside(at, viewer, toward + up * 0.6f, false, 0.45f), Vector3.zero, k * HandScale, viewer);
+                    Place(_right.Root, at, Broadside(at, viewer, toward + up * 0.6f, false, 0.45f), Vector3.zero, k * _scale, viewer);
                     break;
                 }
                 case GhostGesture.Stretch:
                 {
                     // Both hands pinch close together, then pull apart, a short way: far enough to read as a stretch,
-                    // never so far that one ends up over the island or across the other page.
+                    // never so far that one ends up across the other page or over the words beside the island.
                     var pinch = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.05f, 0.25f, p));
                     var apart = CubicBezier.EaseInOut.Evaluate(Mathf.InverseLerp(0.3f, 0.85f, p));
-                    var half = Mathf.Lerp(0.03f, StretchHalf, apart);
+                    var half = Mathf.Lerp(StretchStart, StretchHalf, apart);
                     // Each hand stands up to the viewer, its back to them, fingers pointing down and in to the pinch.
-                    var centre = _at + up * 0.11f;
+                    var centre = _at + up * StretchLift;
                     var rotR = Broadside(centre + right * half, viewer, -right - up * 0.7f, true, 0.25f);
                     var rotL = Broadside(centre - right * half, viewer, right - up * 0.7f, true, 0.25f);
                     _right.Pose(pinch, 0f, 0.35f, 1f);
                     _left.Pose(pinch, 0f, 0.35f, 1f);
-                    Place(_right.Root, centre + right * half, rotR, _right.PinchTip, k * HandScale, viewer);
-                    Place(_left.Root, centre - right * half, rotL, _left.PinchTip, k * HandScale, viewer);
+                    Place(_right.Root, centre + right * half, rotR, _right.PinchTip, k * _scale, viewer);
+                    Place(_left.Root, centre - right * half, rotL, _left.PinchTip, k * _scale, viewer);
                     break;
                 }
                 case GhostGesture.Swipe:
@@ -304,7 +354,7 @@ namespace Worldsmith.Book
                     Place(_eye, eyeAt, away.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(away, up) : facing, Vector3.zero, k, viewer);
                     var blink = Mathf.Clamp01(1f - Mathf.Abs(p - 0.6f) / 0.05f);
                     _eyeLid.localScale = new Vector3(0.037f, 0.021f * blink, 0.002f);
-                    // The pointing hand is half a hand, held up from the player's side and a little to the right: the
+                    // The pointing hand is house-sized (LookScale), held up from the player's side and a little to the right: the
                     // index aims steeply down at the villager's head, its tip hovering LookOverRoofs above the tallest
                     // roof near them, so the hand floats over the village and never lies on it, and the palm, further
                     // up the finger, is nearer the player than the tip.
@@ -315,12 +365,32 @@ namespace Worldsmith.Book
                     var over = Mathf.Max(0.035f, roofs + LookOverRoofs - 0.02f) + 0.002f * Mathf.Sin(_clock * 3f + 1f);
                     var tip = aim - dir * (over / Mathf.Max(0.2f, drop));
                     _right.Pose(0f, point, 0.2f, 0.3f);
-                    Place(_right.Root, tip, Broadside(aim, viewer, dir, true, 0.3f), _right.PointTip, k * LookScale, viewer);
+                    Place(_right.Root, tip, Broadside(aim, viewer, dir, true, 0.3f), _right.PointTip, k * _scale, viewer);
                     break;
                 }
             }
             KeepOffWords(cam, dt, full);
             SetScale(k);
+        }
+
+        /// <summary>
+        /// The side a pinch comes in from: +1 (the viewer's right) unless a villager speaking at the spot it pinches has
+        /// their slip on that side, as the viewer sees it; then -1, so the hand reaches in from the side away from the words.
+        /// </summary>
+        private float PinchSide(Vector3 right)
+        {
+            if (!_onVillager) return 1f;
+            var lean = 0f;
+            var live = VillagerView.Live;
+            for (var i = 0; i < live.Count; i++)
+            {
+                var v = live[i];
+                if (v == null || !v.Speaking) continue;
+                var mine = _follow != null && (v.transform == _follow || _follow.IsChildOf(v.transform));
+                if (!mine && (v.transform.position - _at).sqrMagnitude > 0.08f * 0.08f) continue;
+                lean += Vector3.Dot(v.SpeechCentre - _at, right);
+            }
+            return lean > 0f ? -1f : 1f;
         }
 
         /// <summary>

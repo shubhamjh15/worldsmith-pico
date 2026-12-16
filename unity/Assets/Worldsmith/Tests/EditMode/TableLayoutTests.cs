@@ -8,9 +8,9 @@ namespace Worldsmith.Tests
     /// <summary>Seed cards on the page and villagers on the island: nothing laid out may cover or pass through anything else.</summary>
     public class TableLayoutTests
     {
-        // The atlas's right page, less its margins and the footer band, and a seed card (see BookView, CardView).
-        private const float AreaW = 0.32f, AreaD = 0.36f, CardW = 0.18f, CardH = 0.09f;
-        private const float Lean = 60f, Sight = 35f, Gap = 0.008f;
+        // The atlas's right page, less its margins and the band the hint slip lies over, and a seed card (see BookView, CardView).
+        private const float AreaW = 0.32f, AreaD = 0.32f, CardW = 0.18f, CardH = 0.09f;
+        private const float Lean = 72f, Sight = 25f, Gap = 0.01f, Spread = 1.5f;
 
         [Test]
         public void SeedCardsStayInsideTheAreaAtEveryCount()
@@ -38,7 +38,7 @@ namespace Worldsmith.Tests
             var r = SeedCardLayout.Arrange(3, AreaW, AreaD, CardW, CardH, Lean, Sight, Gap);
             Assert.AreEqual(1, r.Columns);
             Assert.AreEqual(3, r.Rows);
-            Assert.Greater(r.Scale, 0.9f, "three cards are read at (nearly) full size");
+            Assert.Greater(r.Scale, 0.75f, "three cards stay large enough to read across the table");
             Assert.Greater(r.Slots[0].Z, r.Slots[1].Z, "the first card is furthest back, read first");
             Assert.Greater(r.Slots[1].Z, r.Slots[2].Z);
         }
@@ -48,7 +48,7 @@ namespace Worldsmith.Tests
         {
             for (var n = 1; n <= 8; n++)
             {
-                var r = SeedCardLayout.Arrange(n, AreaW, AreaD, CardW, CardH, Lean, Sight, Gap);
+                var r = SeedCardLayout.Arrange(n, AreaW, AreaD, CardW, CardH, Lean, Sight, Gap, Spread);
                 var hidden = r.StandHeight / (float)Math.Tan(Sight * Math.PI / 180.0);
                 for (var i = 0; i < n; i++)
                     for (var j = 0; j < n; j++)
@@ -64,6 +64,54 @@ namespace Worldsmith.Tests
                         var bFront = b.Z - r.FootDepth * 0.5f * b.Scale;
                         Assert.LessOrEqual(aBack, bFront + 1e-5f, $"{n} cards: card {i} hides card {j}");
                     }
+            }
+        }
+
+        [Test]
+        public void ManyCardsTakeASecondColumnRatherThanShrinkToNothing()
+        {
+            var one = SeedCardLayout.Arrange(6, AreaW, AreaD, CardW, CardH, Lean, Sight, Gap, Spread);
+            Assert.AreEqual(2, one.Columns, "six cards in one column would be too small to read");
+            Assert.AreEqual(3, one.Rows);
+            Assert.Greater(one.Scale, 0.75f);
+        }
+
+        [Test]
+        public void SpareDepthSpreadsTheRowsEvenly()
+        {
+            var packed = SeedCardLayout.Arrange(2, AreaW, AreaD, CardW, CardH, Lean, Sight, Gap);
+            var spread = SeedCardLayout.Arrange(2, AreaW, AreaD, CardW, CardH, Lean, Sight, Gap, Spread);
+            Assert.AreEqual(1f, spread.Scale, "two cards fit at full size");
+            Assert.Greater(spread.Pitch, packed.Pitch + 0.01f, "spare paper goes between the rows, not round them");
+            Assert.LessOrEqual(spread.Pitch, spread.LeastPitch * Spread + 1e-5f, "never further apart than the spread allows");
+            var back = spread.Slots[0].Z + spread.FootDepth * 0.5f;
+            var front = spread.Slots[1].Z - spread.FootDepth * 0.5f;
+            Assert.LessOrEqual(back, AreaD * 0.5f + 1e-5f);
+            Assert.GreaterOrEqual(front, -AreaD * 0.5f - 1e-5f);
+        }
+
+        [Test]
+        public void EveryCardHasTheSameSizeAndRowsAreEvenlySpaced()
+        {
+            for (var n = 1; n <= 8; n++)
+            {
+                var r = SeedCardLayout.Arrange(n, AreaW, AreaD, CardW, CardH, Lean, Sight, Gap, Spread);
+                var rows = new List<float>();
+                foreach (var s in r.Slots)
+                {
+                    Assert.AreEqual(r.Scale, s.Scale, 1e-6f, $"{n} cards: one card is bigger than the rest");
+                    if (!rows.Exists(z => Math.Abs(z - s.Z) < 1e-5f)) rows.Add(s.Z);
+                    var halfW = CardW * s.Scale * 0.5f;
+                    var halfD = r.FootDepth * s.Scale * 0.5f;
+                    Assert.LessOrEqual(Math.Abs(s.X) + halfW, AreaW * 0.5f + 1e-5f, $"{n} cards: a card hangs past the side");
+                    Assert.LessOrEqual(Math.Abs(s.Z) + halfD, AreaD * 0.5f + 1e-5f, $"{n} cards: a card hangs past the top or bottom");
+                }
+                Assert.AreEqual(r.Rows, rows.Count);
+                for (var i = 1; i < rows.Count; i++)
+                {
+                    Assert.AreEqual(r.Pitch, rows[i - 1] - rows[i], 1e-5f, $"{n} cards: rows {i - 1} and {i} are not evenly spaced");
+                    Assert.GreaterOrEqual(rows[i - 1] - rows[i], r.LeastPitch * r.Scale - 1e-5f, $"{n} cards: rows {i - 1} and {i} are too close");
+                }
             }
         }
 
