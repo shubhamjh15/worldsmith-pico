@@ -242,6 +242,9 @@ namespace Worldsmith.World
             return true;
         }
 
+        /// <summary>The island's biome dressing (its landmark, sea, smoke and lights), or null before it is built.</summary>
+        public BiomeDressing Biome => _biome;
+
         public Transform FindStructure(string id) => id != null && _structures.TryGetValue(id, out var t) ? t : null;
 
         /// <summary>

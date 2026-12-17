@@ -208,6 +208,9 @@ namespace Worldsmith.World
             slipBlock.SetColor("_BaseColor", FolioPalette.Paper);
             slipRenderer.SetPropertyBlock(slipBlock);
             view._slip = slip.transform;
+            // Drawn after the rain and every other see-through thing, so no drop, ash or wash is ever drawn over the paper
+            // or its words (round 12's film striped two slips with rain for 4 s); solid paper in front still hides it.
+            FolioMaterials.AboveWeather(slipRenderer, caption);
 
             // The slip is tied to the top of the head by a 1 mm ink thread.
             var thread = new GameObject("Thread");
@@ -325,14 +328,26 @@ namespace Worldsmith.World
         /// angles across and up the viewer's view, so a near slip and a far rainbow compare as the viewer sees them.
         /// Also works out how high and how far aside that spot puts the slip, in metres, for PlaceSpeech.
         /// </summary>
-        private SlipSide.Spot SpotFor(Camera cam, SlipSide.Spot? current)
+        /// <param name="hold">Keep the slip at <paramref name="current"/> (where it hangs now, how high and how far aside),
+        /// only working out how far it must be drawn in toward the eye there: for a slip whose words are whole, which never
+        /// moves (see UpdateSlip).</param>
+        private SlipSide.Spot SpotFor(Camera cam, SlipSide.Spot? current, bool hold = false)
         {
+            hold = hold && current.HasValue;
+            var heldRise = _slipRise;
+            var heldEdge = _slipNearEdge;
             var usual = SpeechSideFor(transform.position, _island != null ? _island.transform.position : transform.position, cam != null ? cam.transform : null);
             var above = new SlipSide.Spot(usual, SlipSide.Hang.Above);
             _slipRise = SlipLift + _slipClear;
             _slipNearEdge = SlipAside;
             _pullTarget = 1f;
-            if (cam == null) return above;
+            if (cam == null)
+            {
+                if (!hold) return above;
+                _slipRise = heldRise;
+                _slipNearEdge = heldEdge;
+                return current.Value;
+            }
             var eye = cam.transform.position;
             var forward = cam.transform.forward;
             var right = cam.transform.right;
@@ -387,8 +402,25 @@ namespace Worldsmith.World
 
             var headX = Across(head, eye, forward, right);
             var headY = Rise(head, eye, forward, viewUp);
+            // The volcano's smoke as it will be over the line's life (BiomeDressing.PlumeBox), not only the puffs up now:
+            // round 12's faith answer went up where no puff was yet, and leapt 40% of the frame when one rose into it.
+            var biome = _island != null ? _island.Biome : null;
+            _plumeOn = biome != null && biome.PlumeBox(out _plume);
+            _plumeSpace = _plumeOn ? biome.transform : null;
             // What the world hides of each spot's slip: sight lines from the eye to a grid over the slip.
             MeasureHidden(headX, headY, slip, arc, near, eye, forward, right, viewUp);
+            _plumeOn = false;
+            _plumeSpace = null;
+            if (hold)
+            {
+                // A whole slip keeps its place; only how far it is drawn in toward the eye (which never moves it in the
+                // view) follows what now stands in front of it.
+                _slipRise = heldRise;
+                _slipNearEdge = heldEdge;
+                var kept = SpotIndex(current.Value);
+                _pullTarget = Hidden[kept] > SlipSide.PullFrom ? SlipSide.PullToward(1f, Nearest[kept], SlipPullMargin / near) : 1f;
+                return current.Value;
+            }
             var spot = SlipSide.Place(usual, headX, headY, slip, arc, KeepClear, current, _hiddenOf);
             var rect = SlipSide.Rect(spot, headX, headY, slip, arc);
             var rise = (rect.Y0 - headY) * near / upScale;
@@ -470,8 +502,22 @@ namespace Worldsmith.World
                 if (t != null && t.kind != TargetKind.Structure) continue;
                 best = Mathf.Min(best, Mathf.Clamp01(SightHits[i].distance / length));
             }
+            // The room the volcano's smoke can take while the line is up stands in the way like a puff already there.
+            if (_plumeOn && _plumeSpace != null)
+            {
+                var from = _plumeSpace.InverseTransformPoint(eye);
+                var along = _plumeSpace.InverseTransformPoint(to) - from;
+                var reach = along.magnitude;
+                if (reach > 1e-6f && !_plume.Contains(from) && _plume.IntersectRay(new Ray(from, along / reach), out var enter) && enter < reach - 0.003f)
+                    best = Mathf.Min(best, Mathf.Clamp01(enter / reach));
+            }
             return best;
         }
+
+        // The smoke's room (BiomeDressing.PlumeBox), in _plumeSpace's space, while SpotFor measures what hides a slip.
+        private static bool _plumeOn;
+        private static Bounds _plume;
+        private static Transform _plumeSpace;
 
         private static readonly System.Collections.Generic.List<Renderer> BodyRenderers = new System.Collections.Generic.List<Renderer>();
 
@@ -915,6 +961,7 @@ namespace Worldsmith.World
             var block = new MaterialPropertyBlock();
             block.SetColor("_BaseColor", FolioPalette.Paper);
             tr.SetPropertyBlock(block);
+            FolioMaterials.AboveWeather(tr, text); // over the rain, like the speech slip
             _exclaim = text.transform;
             _exclaimText = text;
             _exclaimPop = new CoreSpring(0f, 0f, CoreSpring.Paper);
@@ -1021,11 +1068,16 @@ namespace Worldsmith.World
                 _caption.alpha = words;
                 _alphaSet = words;
             }
-            // Its spot is checked again while it is up, not while it rolls away.
+            // Its spot is checked again while it is up, not while it rolls away. Once its words are whole it keeps its place:
+            // only how far it is drawn in toward the eye follows the world (that never moves it in the view). Round 12's
+            // faith answer picked its side again 0.8 s into the read, as a smoke puff rose into it, and leapt 40% of the
+            // frame in one frame (1:09.2); the side is picked before the first frame, smoke to come included (SpotFor).
+            // A cut (PlaceSlipsAgain) still picks afresh: the view it was placed for is gone.
             if (slipCam != null && Time.time >= _spotCheckAt && until > SlipRoll.CloseSeconds)
             {
                 _spotCheckAt = Time.time + SpotEvery;
-                _spot = SpotFor(slipCam, _spotAfresh ? (SlipSide.Spot?)null : _spot);
+                var whole = _roll.Across >= 1f && _roll.Words >= 1f;
+                _spot = SpotFor(slipCam, _spotAfresh ? (SlipSide.Spot?)null : _spot, hold: whole && !_spotAfresh);
                 _spotAfresh = false;
             }
             // Drawn in (or let back) toward the eye over about a fifth of a second; at once after a cut.

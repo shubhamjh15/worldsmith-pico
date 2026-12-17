@@ -107,6 +107,58 @@ namespace Worldsmith.World
             return u;
         }
 
+        /// <summary>
+        /// The render queue of the paper that carries a villager's words (the speech slip and the "!" tab): after every
+        /// see-through thing (rain, ash, smoke washes, fireflies, all in the Transparent queue), so nothing see-through is
+        /// ever drawn over it. Round 12's film striped "Talking about me again, Ilsa?" and "Listen. Rain on the roofs." with
+        /// rain for 4 s: the slip's paper was opaque (queue 2000) and the rain, drawn after it, blended over the words. The
+        /// paper keeps writing depth, so solid paper in front of a slip (a roof, the volcano, the ghost hand) still hides it.
+        /// </summary>
+        public const int WordsQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent + 100;
+
+        /// <summary>
+        /// The order in its sorting layer of a slip's paper; its words take the next. The pipeline sorts see-through
+        /// things by layer and order before their queue, so the words come after their own paper and both after the rain
+        /// (order 0) whichever of the two it sorts by first.
+        /// </summary>
+        public const int WordsOrder = 100;
+
+        private static readonly System.Collections.Generic.Dictionary<Material, Material> _wordsPaper =
+            new System.Collections.Generic.Dictionary<Material, Material>();
+        private static readonly System.Collections.Generic.Dictionary<Material, Material> _wordsInk =
+            new System.Collections.Generic.Dictionary<Material, Material>();
+
+        /// <summary>
+        /// Puts a piece of paper that carries words, and the words on it, above the weather (WordsQueue, WordsOrder): the
+        /// paper takes a copy of its material in WordsQueue (still opaque, still writing depth), the words a copy of their
+        /// font's material one queue later. One copy per material, shared by every slip. Call after the words' font is set.
+        /// </summary>
+        public static void AboveWeather(Renderer paper, TMPro.TextMeshPro words)
+        {
+            if (paper != null)
+            {
+                var m = WordsCopy(paper.sharedMaterial, WordsQueue, _wordsPaper, "words paper");
+                if (m != null) paper.sharedMaterial = m;
+                paper.sortingOrder = WordsOrder;
+            }
+            if (words != null)
+            {
+                var m = WordsCopy(words.fontSharedMaterial, WordsQueue + 1, _wordsInk, "words ink");
+                if (m != null) words.fontSharedMaterial = m;
+                words.sortingOrder = WordsOrder + 1;
+            }
+        }
+
+        private static Material WordsCopy(Material source, int queue, System.Collections.Generic.Dictionary<Material, Material> made, string what)
+        {
+            if (source == null) return null;
+            if (source.renderQueue == queue) return source;
+            if (made.TryGetValue(source, out var copy) && copy != null) return copy;
+            copy = new Material(source) { name = $"{source.name} ({what})", renderQueue = queue };
+            made[source] = copy;
+            return copy;
+        }
+
         private static readonly int RoomLightId = Shader.PropertyToID("_RoomLight");
         private static MaterialPropertyBlock _roomBlock;
 

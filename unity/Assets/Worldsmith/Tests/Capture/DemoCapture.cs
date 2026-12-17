@@ -18,6 +18,8 @@ using Worldsmith.Input;
 using Worldsmith.World;
 using TextCover = Worldsmith.Core.Design.TextCover;
 using ReadingTime = Worldsmith.Core.Design.ReadingTime;
+using RainOver = Worldsmith.Core.Design.RainOver;
+using SlipMotion = Worldsmith.Core.Design.SlipMotion;
 
 namespace Worldsmith.Tests
 {
@@ -1050,6 +1052,7 @@ namespace Worldsmith.Tests
 
             FinishCrop();
             LogTextCheck();
+            LogSlipMotion();
             LogSubjects();
             Debug.Log($"[DemoCapture] Crowding: heads looked at in {_crowdFrames} wide frames, overlapping in {_crowdSeen}; " +
                       $"{_crowdLasting.Count} pairs lasted more than {Worldsmith.Core.Design.Crowding.HeadOverlapFrames} frames" +
@@ -1074,6 +1077,8 @@ namespace Worldsmith.Tests
             if (_crowdLasting.Count > 0)
                 failures.Add($"Crowding: {_crowdLasting.Count} pairs of villagers' heads overlapped by more than {Worldsmith.Core.Design.Crowding.HeadOverlapMost:P0} " +
                              $"for more than {Worldsmith.Core.Design.Crowding.HeadOverlapFrames} frames in a wide: {string.Join("; ", _crowdLasting)}");
+            if (_slipJumps.Count > 0)
+                failures.Add($"Slip motion: {_slipJumps.Count} times a whole slip moved more than {SlipMotion.MostShare:P0} of the frame's width in one frame: {string.Join("; ", _slipJumps)}");
             if (failures.Count > 0) Assert.Fail("[DemoCapture] " + string.Join(" | ", failures));
         }
 
@@ -1223,6 +1228,7 @@ namespace Worldsmith.Tests
                 CheckText();
                 NoteReading();
                 NoteHints();
+                CheckSlipMotion();
                 if (_faithWatching) NoteFaithAnswer();
                 afterFrame?.Invoke(i);
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
@@ -3408,6 +3414,15 @@ namespace Worldsmith.Tests
                 _faithSeen = 0;
                 _faithWords = 0;
                 Debug.Log($"[DemoCapture] Faith: {_faithAsker} asks {_faithAskedOf} what it means at frame {_frame}.");
+                // Asked before the night shot (the village's clock is past dusk before the film's sky is: the night shot
+                // lights the evening over its first half), the question is kept down: the close asks it on its first frame
+                // after dark, word for word (FaithAskInClose). Round 12's film showed it for 1.0 s, small, in the rainbow
+                // wide before the shrine cut (0:54.5), an echo of the close's question.
+                if (!_faithNight && _faithAskerView != null && _faithAskerView.Speaking)
+                {
+                    WorldsmithApp.HushVillager(_faithAskerView);
+                    Debug.Log($"[DemoCapture] Faith: the question is kept down until the close asks it after dark ({_shotName}, frame {_frame}).");
+                }
                 // Asked in the night: the village holds its turns, so the answer (the one asked's next turn) waits for the
                 // close, which asks the question again on screen and then lets the village answer (FaithCallAnswer).
                 if (_faithNight) FaithHoldVillage("until the close has asked the question");
@@ -4805,6 +4820,16 @@ namespace Worldsmith.Tests
                         TextProblem(t, kind, "is hidden behind the world", serious: Opening || !_leaving.Contains(t),
                                     detail: $"{points} of {_cover.Seen} points on its words, {hidden:P0}, on {_cover.LinesHidden} of {_cover.Lines} lines");
                 }
+                // Rain over the words: the sight lines above test solid paper, and a drop has none, so round 12's film
+                // passed "Listen. Rain on the roofs." with drops across "Listen" for 4 s. Every live drop is seen from the
+                // camera onto the slip's plane, and one in front of a word counts if the rain is drawn after the slip.
+                if (kind == "slip")
+                {
+                    var drops = RainOverWords(t, out var word, out var drawn);
+                    if (drops > 0)
+                        TextProblem(t, kind, "has rain drawn over its words", serious: Opening || !_leaving.Contains(t),
+                                    detail: $"{drops} drops across \"{word}\", {drawn}");
+                }
             }
             for (var a = 0; a < _shown.Count; a++)
             {
@@ -5061,6 +5086,216 @@ namespace Worldsmith.Tests
             _occluderFound.Clear();
         }
 
+        // ---- rain over the words ------------------------------------------------------------------------------
+        // A speech slip is drawn after the rain (FolioMaterials.WordsQueue), so a drop in front of it is covered by its paper.
+        // The check holds the app to that, and looks at the picture, not only at solid paper: every live drop of the weather
+        // (the rain and its rings) is taken as its streak (a stretched drop runs along its fall; any other is a dot as wide
+        // as it is), seen from the camera onto the slip's own plane, and one whose part in front of the slip falls across a
+        // word, on its own line, counts when the rain is drawn after the slip's paper (RainOver). Round 12's film drew the
+        // rain over two slips' words for 4 s and passed; now that is a text problem like words hidden behind the world.
+
+        private readonly List<ParticleSystem> _rainSystems = new List<ParticleSystem>();
+        private ParticleSystem.Particle[] _drops;
+        private readonly List<TextCover.Line> _rainLines = new List<TextCover.Line>();
+        private readonly List<TextCover.Word> _rainWords = new List<TextCover.Word>();
+        private int _rainChecks, _rainUnder, _rainOver;
+
+        /// <summary>
+        /// How many live drops are drawn over the words of <paramref name="text"/> (a villager's caption) as the film camera
+        /// sees them; <paramref name="word"/> is the first word they cross, and <paramref name="drawn"/> says how the rain
+        /// and the slip are drawn. Drops in front of the words that the slip is drawn over are counted (_rainUnder) but not
+        /// returned.
+        /// </summary>
+        private int RainOverWords(TMP_Text text, out string word, out string drawn)
+        {
+            word = null;
+            drawn = null;
+            var weather = _app != null ? _app.weather : null;
+            if (weather == null || _cam == null || text == null) return 0;
+            var b = text.textBounds;
+            if (!(b.size.x > 0f) || !(b.size.y > 0f)) return 0;
+            weather.GetComponentsInChildren(false, _rainSystems);
+            var live = false;
+            foreach (var ps in _rainSystems) if (ps != null && ps.particleCount > 0) { live = true; break; }
+            if (!live) { _rainSystems.Clear(); return 0; }
+            _rainChecks++;
+
+            // The slip's first piece in the order things are drawn: its paper, or its words should the paper be missing.
+            var textRenderer = text.GetComponent<Renderer>();
+            var slipOrder = OrderOf(textRenderer);
+            var paper = text.transform.Find("Slip");
+            var paperRenderer = paper != null ? paper.GetComponent<Renderer>() : null;
+            if (paperRenderer != null && paperRenderer.enabled && paperRenderer.gameObject.activeInHierarchy)
+            {
+                var paperOrder = OrderOf(paperRenderer);
+                if (RainOver.Compare(paperOrder, slipOrder) < 0) slipOrder = paperOrder;
+            }
+
+            // The words as laid out: each word across its letters and up its own line (TextCover), or the box should the
+            // text not be laid out yet.
+            CoverPoints(text, b);
+            _rainLines.Clear();
+            _rainWords.Clear();
+            if (_coverWords.Count > 0 && _coverLines.Count > 0)
+            {
+                _rainLines.AddRange(_coverLines);
+                _rainWords.AddRange(_coverWords);
+            }
+            else
+            {
+                _rainLines.Add(new TextCover.Line(b.min.y, b.max.y));
+                _rainWords.Add(new TextCover.Word(b.min.x, b.max.x, 1, 0));
+            }
+
+            var tt = text.transform;
+            var eye = Local(tt, _cam.transform.position);
+            var plane = b.center.z;
+            var across = Mathf.Max(1e-6f, Mathf.Abs(tt.lossyScale.x));
+            var over = 0;
+            var first = -1;
+            foreach (var ps in _rainSystems)
+            {
+                if (ps == null || ps.particleCount == 0 || !ps.gameObject.activeInHierarchy) continue;
+                var r = ps.GetComponent<ParticleSystemRenderer>();
+                if (r == null || !r.enabled) continue;
+                var dropOrder = OrderOf(r);
+                var drawnOver = RainOver.DrawnOver(dropOrder, slipOrder);
+                var main = ps.main;
+                if (_drops == null || _drops.Length < main.maxParticles) _drops = new ParticleSystem.Particle[Mathf.Max(64, main.maxParticles)];
+                var n = ps.GetParticles(_drops);
+                var space = main.simulationSpace == ParticleSystemSimulationSpace.World ? null
+                    : main.simulationSpace == ParticleSystemSimulationSpace.Custom && main.customSimulationSpace != null ? main.customSimulationSpace
+                    : ps.transform;
+                var stretch = r.renderMode == ParticleSystemRenderMode.Stretch;
+                for (var i = 0; i < n; i++)
+                {
+                    var drop = _drops[i];
+                    var size = drop.GetCurrentSize3D(ps);
+                    var width = stretch ? size.x : Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+                    var at = space != null ? space.TransformPoint(drop.position) : drop.position;
+                    Vector3 from = at, to = at;
+                    if (stretch)
+                    {
+                        var v = drop.totalVelocity;
+                        if (space != null) v = space.TransformVector(v);
+                        var speed = v.magnitude;
+                        if (speed > 1e-6f)
+                        {
+                            // Its whole length either way of where it is: the streak is drawn along its fall from there.
+                            var length = width * r.lengthScale + speed * r.velocityScale;
+                            from = at - v / speed * length;
+                            to = at + v / speed * length;
+                        }
+                    }
+                    var w = RainOver.Over(eye, Local(tt, from), Local(tt, to), width * 0.5f / across, plane, _rainLines, _rainWords);
+                    if (w < 0) continue;
+                    if (!drawnOver) { _rainUnder++; continue; }
+                    over++;
+                    if (first < 0) first = w;
+                }
+                if (over > 0 && drawn == null) drawn = $"the rain ({dropOrder}) drawn after the slip ({slipOrder})";
+            }
+            _rainSystems.Clear();
+            if (over == 0) return 0;
+            _rainOver += over;
+            word = WordOf(text, _rainWords[first], _rainWords.Count == 1 && _coverWords.Count == 0);
+            return over;
+        }
+
+        private static RainOver.Point3 Local(Transform t, Vector3 world)
+        {
+            var p = t.InverseTransformPoint(world);
+            return new RainOver.Point3(p.x, p.y, p.z);
+        }
+
+        /// <summary>Where a renderer stands in the draw order: its material's queue, its sorting layer and its order in it.</summary>
+        private static RainOver.Order OrderOf(Renderer r)
+        {
+            if (r == null) return new RainOver.Order((int)RenderQueue.Geometry, 0, 0);
+            var m = r.sharedMaterial;
+            return new RainOver.Order(m != null ? m.renderQueue : (int)RenderQueue.Geometry, SortingLayer.GetLayerValueFromID(r.sortingLayerID), r.sortingOrder);
+        }
+
+        /// <summary>The letters of one laid-out word (TextCover.Word) of a text, for the log; its whole text when it is the box.</summary>
+        private static string WordOf(TMP_Text text, TextCover.Word word, bool box)
+        {
+            if (box) return Snippet(text);
+            var info = text.textInfo;
+            if (info == null || info.characterInfo == null) return Snippet(text);
+            var sb = new System.Text.StringBuilder();
+            var count = Mathf.Min(info.characterCount, info.characterInfo.Length);
+            for (var i = 0; i < count; i++)
+            {
+                var c = info.characterInfo[i];
+                if (c.lineNumber != word.LineIndex || !c.isVisible || char.IsWhiteSpace(c.character)) continue;
+                var mid = (c.bottomLeft.x + c.topRight.x) * 0.5f;
+                if (mid >= word.X0 && mid <= word.X1) sb.Append(c.character);
+            }
+            return sb.Length > 0 ? sb.ToString() : Snippet(text);
+        }
+
+        // ---- slips that jump --------------------------------------------------------------------------------
+        // Round 12's faith answer leapt about 40% of the frame's width in one frame while it was being read (1:09.2), and
+        // nothing checked a slip's motion. Every frame, each villager's slip that is whole (unrolled, its words up) and on
+        // screen is followed from the frame before: where it stood then and where it stands now, both seen from the camera
+        // as it is now, so the camera's own move is not counted against it (SlipMotion). A step of more than
+        // SlipMotion.MostShare of the frame's width fails the film. A cut starts afresh: the slips are placed again for it.
+
+        private readonly Dictionary<VillagerView, (Vector3 centre, string words)> _slipWas = new Dictionary<VillagerView, (Vector3, string)>();
+        private readonly Dictionary<VillagerView, (Vector3 centre, string words)> _slipNow = new Dictionary<VillagerView, (Vector3, string)>();
+        private readonly List<string> _slipJumps = new List<string>();
+        private int _slipSteps;
+        private float _slipStepMost;
+        private string _slipStepMostAt;
+
+        private void CheckSlipMotion()
+        {
+            if (_cam == null) return;
+            if (_frame == _shotStart) _slipWas.Clear();
+            var aspect = _cam.aspect > 0f ? _cam.aspect : FrameW / (float)FrameH;
+            _slipNow.Clear();
+            foreach (var v in VillagerView.Live)
+            {
+                if (v == null || !v.Speaking || v.SlipOpen < 1f) continue;
+                var centre = v.SpeechCentre;
+                var now = _cam.WorldToViewportPoint(centre);
+                if (now.z <= _cam.nearClipPlane || now.x < 0f || now.x > 1f || now.y < 0f || now.y > 1f) continue;
+                var caption = CaptionOf(v);
+                var words = caption != null ? caption.text : null;
+                if (_slipWas.TryGetValue(v, out var was) && was.words == words)
+                {
+                    var then = _cam.WorldToViewportPoint(was.centre);
+                    if (then.z > _cam.nearClipPlane)
+                    {
+                        var step = SlipMotion.Step(then.x, then.y, now.x, now.y, aspect);
+                        _slipSteps++;
+                        var said = caption != null ? Snippet(caption) : "";
+                        if (step > _slipStepMost)
+                        {
+                            _slipStepMost = step;
+                            _slipStepMostAt = $"{_shotName}, frame {_frame}, {v.name}";
+                        }
+                        if (SlipMotion.Jumps(step))
+                        {
+                            var told = $"{_shotName}: {v.name}'s slip \"{said}\" moved {step:P1} of the frame's width in one frame (frame {_frame})";
+                            _slipJumps.Add(told);
+                            Debug.LogWarning($"[DemoCapture] Slip motion: fails the film: {told}.");
+                        }
+                    }
+                }
+                _slipNow[v] = (centre, words);
+            }
+            _slipWas.Clear();
+            foreach (var kv in _slipNow) _slipWas[kv.Key] = kv.Value;
+        }
+
+        private void LogSlipMotion()
+        {
+            Debug.Log($"[DemoCapture] Slip motion: whole slips followed over {_slipSteps} frame steps, at most {_slipStepMost:P1} of the frame's width in one frame" +
+                      $"{(_slipStepMostAt != null ? $" ({_slipStepMostAt})" : "")}; {_slipJumps.Count} moved more than {SlipMotion.MostShare:P0}" +
+                      $"{(_slipJumps.Count > 0 ? ": " + string.Join("; ", _slipJumps) : "")}.");
+        }
+
         /// <summary>The text's glyphs as a viewport rectangle (0..1 across the frame), from its four corners.</summary>
         private bool ScreenRect(TMP_Text t, out Rect rect)
         {
@@ -5145,6 +5380,8 @@ namespace Worldsmith.Tests
                       $"{(_labelDrops.Count > 0 ? " (" + string.Join("; ", _labelDrops) + ")" : "")}; " +
                       $"words looked for behind the world {_hiddenChecks} times, partly hidden {_hiddenSeen} times; " +
                       $"{_textLasting.Count} lasted more than {LastingFrames} frames or showed in a shot's first {OpeningFrames}{(_textLasting.Count > 0 ? ": " + string.Join("; ", _textLasting) : "")}.");
+            Debug.Log($"[DemoCapture] Rain: drops looked for in front of slips' words on {_rainChecks} checks; {_rainUnder} sightings of a drop in front of a word " +
+                      $"drawn under the slip's paper, {_rainOver} drawn over the words.");
         }
 
         private void Still(string name) => Write(_stillRt, _stillTex, Path.Combine(_stills, name + ".png"), jpg: false);

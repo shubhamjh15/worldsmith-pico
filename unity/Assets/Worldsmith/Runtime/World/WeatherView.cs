@@ -460,6 +460,9 @@ namespace Worldsmith.World
             if (m.HasProperty("_DstBlendAlpha")) m.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
             if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f);
             m.SetOverrideTag("RenderType", "Transparent");
+            // The rain stays in the Transparent queue: the speech slips are drawn after it (FolioMaterials.WordsQueue), so a
+            // drop falling in front of a slip is covered by the paper rather than drawn across its words (round 12's film
+            // striped "Listen. Rain on the roofs." for 4 s). The film's text check holds the two to that order (RainOver).
             m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
         }
     }
