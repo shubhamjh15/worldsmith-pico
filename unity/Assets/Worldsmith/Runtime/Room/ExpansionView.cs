@@ -274,6 +274,31 @@ namespace Worldsmith.World
             return true;
         }
 
+        /// <summary>
+        /// How far the latest crossing's paper table has risen, 0..1 as drawn (the eased height); 1 when it has no table or
+        /// there is no crossing. For a camera that should cut in only once the table stands.
+        /// </summary>
+        public float LatestTableRisen
+        {
+            get
+            {
+                var c = _latest;
+                if (c == null || c.Root == null || c.Table == null || c.TableBorn < 0f) return 1f;
+                var u = Mathf.Clamp01((Time.time - c.TableBorn) / Mathf.Max(0.01f, tableSeconds));
+                return CubicBezier.EaseOut.Evaluate(u);
+            }
+        }
+
+        /// <summary>Seconds since the latest crossing's paper table began to rise; 0 with none.</summary>
+        public float LatestTableAge
+        {
+            get
+            {
+                var c = _latest;
+                return c == null || c.Root == null || c.TableBorn < 0f ? 0f : Mathf.Max(0f, Time.time - c.TableBorn);
+            }
+        }
+
         /// <summary>Where the latest outpost stands, and the way it faces (from the crossing into the new ground).</summary>
         public bool TryOutpost(out Vector3 at, out Vector3 facing)
         {

@@ -955,22 +955,36 @@ namespace Worldsmith.Tests
             // over MorningSeconds, and it holds as before.
             if (_day != null) _day.HourOverride = DawnFromHour;
             //     The room is built before the cut, not on it: round 9's bridge shot opened on two frames of black void, the
-            //     room's paper floor and the far table still being made over the first frames after the crossing began. A few
-            //     frames run unfilmed (and unheard) until the crossing has begun and two frames more, at most RoomWarmFrames.
+            //     room's paper floor and the far table still being made over the first frames after the crossing began. Round 14
+            //     (V10) still saw the far table grow up out of the floor over the shot's first 7 frames and a blank slip unroll
+            //     into "Careful on the bridge, please.": frames now run unfilmed (and unheard) until the crossing has begun, the
+            //     far table stands (TableStands of its height) and no speaking villager's slip is still unrolling, at most
+            //     RoomWarmFrames. The shot is shortened by the table's rise seen unfilmed, so it still ends where the build does.
             var warm = 0;
+            var risenSeconds = 0f;
             if (built != null)
             {
                 var begun = -1;
+                var tableUp = false;
+                var slipsOpen = false;
                 for (; warm < RoomWarmFrames; warm++)
                 {
                     if (begun < 0 && built.TryLatest(out _, out _, out _, out _)) begun = warm;
-                    if (begun >= 0 && warm - begun >= 2) break;
+                    tableUp = built.LatestTableRisen >= TableStands;
+                    slipsOpen = !SlipUnrolling(director);
+                    if (begun >= 0 && warm - begun >= 2 && tableUp && slipsOpen) break;
                     yield return null;
                 }
-                Debug.Log($"[DemoCapture] Bridge: the room built over {warm} unfilmed frames before the cut" +
-                          $"{(begun < 0 ? "; no crossing had begun by then" : "")}.");
+                if (begun >= 0) risenSeconds = Mathf.Min(TableRiseSeconds, built.LatestTableAge);
+                var roomNote = $"[DemoCapture] Bridge: the room built over {warm} unfilmed frames before the cut" +
+                             $" (the far table {built.LatestTableRisen:P0} up, {risenSeconds:F2} s of its rise unfilmed" +
+                             $"{(slipsOpen ? "" : ", a slip still unrolling")})" +
+                             $"{(begun < 0 ? "; no crossing had begun by then" : "")}.";
+                if (begun < 0 || !tableUp || !slipsOpen) Debug.LogWarning(roomNote);
+                else Debug.Log(roomNote);
             }
-            var bridgeSeconds = TableRiseSeconds + BridgeSeconds + 0.4f;
+            var bridgeSeconds = Mathf.Max(BridgeSeconds + 0.4f, TableRiseSeconds + BridgeSeconds + 0.4f - risenSeconds);
+            var bridgeStill = Mathf.Max(0.5f, TableRiseSeconds + BridgeSeconds * 0.86f - risenSeconds);
             yield return Shot(bridgeSeconds, t =>
                               {
                                   if (_day != null)
@@ -981,7 +995,7 @@ namespace Worldsmith.Tests
                                   // bridge reaches." whole 0.5 s, then cut by the frame's edge).
                                   _quietTail = t * bridgeSeconds >= bridgeSeconds - BridgeQuietTail;
                               },
-                              at: TableRiseSeconds + BridgeSeconds * 0.86f, still: "11-bridge", mark: "bridge",
+                              at: bridgeStill, still: "11-bridge", mark: "bridge",
                               plan: new ShotPath().Then(bridgeSeconds, FollowBuild).Then(4f, PushInOnOutpost));
             _quietTail = false;
             HoldDaylight();
@@ -7160,7 +7174,20 @@ namespace Worldsmith.Tests
         // shot's own camera move is kept as it is (no turning to keep speech slips in frame).
         private const float TableRiseSeconds = 1.2f, BridgeSeconds = 4.6f;
         // The most frames run unfilmed before the bridge's cut while the room is built (OpenTheRoom, the crossing begun).
-        private const int RoomWarmFrames = 10;
+        // Round 14 (V10) waits for the far table to stand too: its whole rise (TableRiseSeconds) and a slip's unroll, with room.
+        private const int RoomWarmFrames = 60;
+        // The share of its height the far table has risen to before the bridge shot cuts in (the rise eases out, so the
+        // last of it is a few hundredths of a millimetre).
+        private const float TableStands = 0.995f;
+
+        /// <summary>True while a speaking villager's slip is still unrolling (its words not yet whole on the paper).</summary>
+        private static bool SlipUnrolling(WorldDirector director)
+        {
+            if (director == null || director.Villagers == null) return false;
+            foreach (var v in director.Villagers)
+                if (v != null && v.Speaking && v.SlipOpen < 0.999f) return true;
+            return false;
+        }
         private bool _steady;
         private Vector3? _buildAim;
         private Vector3 _bridgeFrom, _bridgeTo;
