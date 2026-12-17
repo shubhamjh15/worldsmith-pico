@@ -278,8 +278,11 @@ namespace Worldsmith.Core.Design
             public double TallLeast = 0.035, TallGoal = 0.045;
             /// <summary>The most of the name's box the island's may cover.</summary>
             public double OverName = 0.1;
-            /// <summary>The pitches tried, degrees down off the page: from a low look across it to nearly straight down.</summary>
-            public double PitchFrom = 26, PitchTo = 88, PitchStep = 2;
+            /// <summary>
+            /// The pitches tried, degrees down off the page: from a low look across it to steeply down, short of straight down,
+            /// where the island flattens to a map (its houses seen by their roofs).
+            /// </summary>
+            public double PitchFrom = 26, PitchTo = 80, PitchStep = 2;
             /// <summary>Steps across and up the frame the name's middle is placed at.</summary>
             public double PlaceStep = 0.02;
             /// <summary>Points along the move at which the name is checked whole on the way.</summary>
