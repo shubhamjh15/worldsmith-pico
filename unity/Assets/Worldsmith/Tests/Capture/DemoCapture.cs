@@ -5950,6 +5950,13 @@ namespace Worldsmith.Tests
         // round 22 the floor is dark boards in a walled room, not near black, so this now catches only a black that comes
         // back past the desk; the void gate (NoteVoid) holds every shot of the film to the same.
         private const float DeskMostIn = 0.25f;        // metres the camera may be drawn in to keep the frame on the desk
+        /// <summary>
+        /// Whether the more worlds' camera is turned, tilted and drawn in to keep the frame on the desk. Off since the room
+        /// has boards, walls and a ceiling (BuildWalls) and NoteVoid fails any shot that looks into black: round 22's film
+        /// tilted 326 frames up to 22 degrees for a floor that is no longer a void, which sat the book on the frame's bottom
+        /// edge under a band of bare desk and cut the dune town's New page tab as the hand pinched it.
+        /// </summary>
+        private const bool KeepFrameOnDesk = false;
         private const float DeskMostTilt = 14f;        // degrees the camera may tilt up over its aim to keep the frame on the desk
         // What KeepOnDesk may tilt and draw in now: DeskMostTilt and DeskMostIn but in the landmark push in (FilmLandmark),
         // whose pitch is held to LandmarkLeastPitch to LandmarkMostPitch.
@@ -6008,7 +6015,7 @@ namespace Worldsmith.Tests
         /// </summary>
         private (float start, float end) YawsOnDesk(string mark, float start, float end, Action<float, float> pose)
         {
-            if (!_roomOpen || _table == null) return (start, end);
+            if (!KeepFrameOnDesk || !_roomOpen || _table == null) return (start, end);
             var t = _cam.transform;
             var keepPos = t.position;
             var keepRot = t.rotation;
@@ -6046,7 +6053,7 @@ namespace Worldsmith.Tests
         /// </summary>
         private void KeepOnDesk(bool snap)
         {
-            if (!_roomOpen || _table == null || _moreNow == null) { _deskIn = 0f; _deskTilt = 0f; return; }
+            if (!KeepFrameOnDesk || !_roomOpen || _table == null || _moreNow == null) { _deskIn = 0f; _deskTilt = 0f; return; }
             var t = _cam.transform;
             var fromPos = t.position;
             var fromRot = t.rotation;
