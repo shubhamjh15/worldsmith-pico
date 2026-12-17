@@ -1033,7 +1033,7 @@ namespace Worldsmith.Tests
             JudgeCut();
             Debug.Log($"[DemoCapture] Cuts: {_cutsJudged} measured against the frames after them; {_cutVoids} opened nearly empty.");
             Debug.Log($"[DemoCapture] Desk: the more worlds' camera tilted over its aim to stay on the desk on {_deskTiltFrames} frames (at most {_deskTiltMost:F1} degrees), " +
-                      $"drawn in on {_deskInFrames} frames (at most {_deskInMost:F2} m); " +
+                      $"drawn in on {_deskInFrames} frames (at most {_deskInMost:F2} m, held short on {_deskInHeld} to keep the book framed); " +
                       $"{_deskVoidFrames} frames checked for floor past the desk's edge in a corner, at worst {_deskVoidWorst:P1} of the frame" +
                       $"{(_deskVoidWorstShot != null ? $" ({_deskVoidWorstShot})" : "")}.");
 
@@ -1835,6 +1835,7 @@ namespace Worldsmith.Tests
             pull = Mathf.Min(pull, subject ? FitSubjectPull : FitMaxPull);
             _fitPull = snap ? pull : Mathf.Lerp(_fitPull, pull, pull > _fitPull ? 0.35f : 0.08f);
             if (_fitPull > 1e-4f) t.position -= t.forward * _fitPull;
+            _fitThisFrame = true;
         }
 
         /// <summary>A frame without FitBook: what it had pulled and turned goes, so the next fit frame eases from the shot's own camera.</summary>
@@ -1842,6 +1843,46 @@ namespace Worldsmith.Tests
         {
             _fitPull = 0f;
             _fitTurn = Vector2.zero;
+            _fitThisFrame = false;
+        }
+
+        /// <summary>Whether FitBook framed this frame (so KeepOnDesk mustn't undo it).</summary>
+        private bool _fitThisFrame;
+        private int _deskInHeld; // frames KeepOnDesk drew in less than it wanted, to keep what FitBook framed
+
+        /// <summary>
+        /// How far the camera, at `from` and looking where it looks now, can be drawn in (at most `most`) and still cut
+        /// none of FitBook's items more than it does where it is: each item's pull needed may not grow.
+        /// </summary>
+        private float InKeepingFit(Vector3 from, float most)
+        {
+            var t = _cam.transform;
+            if (_fitItems.Count == 0) return most;
+            t.position = from;
+            var before = new float[_fitItems.Count];
+            for (var k = 0; k < _fitItems.Count; k++) before[k] = PullNeeded(_fitItems[k], _fitSafes[k]);
+            bool Keeps(float d)
+            {
+                t.position = from + t.forward * d;
+                for (var k = 0; k < _fitItems.Count; k++)
+                    if (PullNeeded(_fitItems[k], _fitSafes[k]) > before[k] + 1e-4f) return false;
+                return true;
+            }
+            float result;
+            if (Keeps(most)) result = most;
+            else
+            {
+                float lo = 0f, hi = most;
+                for (var k = 0; k < 10; k++)
+                {
+                    var mid = (lo + hi) * 0.5f;
+                    if (Keeps(mid)) lo = mid;
+                    else hi = mid;
+                }
+                result = lo;
+            }
+            t.position = from;
+            return result;
         }
 
         /// <summary>
@@ -5068,6 +5109,14 @@ namespace Worldsmith.Tests
                 }
             }
             _deskIn = snap ? need : Mathf.Max(need, Mathf.Lerp(_deskIn, need, 0.08f));
+            // Drawn in no further than keeps what FitBook framed this frame (the tabs, the page's words, the new world's
+            // name) as whole as it was: round 20's dune town was drawn in through its page turn and lost both tabs. A
+            // sliver of floor left in a corner is judged by NoteDeskVoid instead.
+            if (_fitThisFrame && _deskIn > 1e-4f)
+            {
+                var keep = InKeepingFit(from, _deskIn);
+                if (keep < _deskIn - 1e-4f) { _deskInHeld++; _deskIn = keep; }
+            }
             t.position = from + t.forward * _deskIn;
             if (_deskIn > 1e-4f)
             {
