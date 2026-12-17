@@ -24,6 +24,7 @@ using RainOver = Worldsmith.Core.Design.RainOver;
 using SlipMotion = Worldsmith.Core.Design.SlipMotion;
 using FrameVoid = Worldsmith.Core.Design.FrameVoid;
 using SafeTop = Worldsmith.Core.Design.SafeTop;
+using Contrast = Worldsmith.Core.Design.Contrast;
 
 namespace Worldsmith.Tests
 {
@@ -1058,6 +1059,15 @@ namespace Worldsmith.Tests
             //     view, its name and seed on the page, no line up (round 11 ended fading out on a dark top-down of roofs).
             if (lastWorld != null && lastWide != null)
             {
+                // The name's ink, darkened for the end (round 24 measured the footer's dim ink at 3.8:1 on the night-greyed
+                // page): the book's main ink, from the end page on.
+                var endName = EndNameText(lastWorld.Title);
+                var endInkWas = endName != null ? endName.color : Color.clear;
+                if (endName != null)
+                {
+                    _endInk = (endName, endInkWas);
+                    endName.color = new Color(FolioPalette.Ink.r, FolioPalette.Ink.g, FolioPalette.Ink.b, endName.color.a);
+                }
                 var nameBefore = lastWorld.NameShown;
                 yield return Shot(EndPageSeconds, lastWide, mark: "end-page", fit: true);
                 var nameHeld = lastWorld.NameShown - nameBefore;
@@ -1067,31 +1077,79 @@ namespace Worldsmith.Tests
                 closing = lastWide;
                 closingFit = true;
 
-                //     Then a cut in on the name, held EndNameSeconds, and the fade over it: round 23's film ended on the name
-                //     as a grey footer about 2% of the frame high, the smallest words on its last page. The close (EndNameClose)
-                //     comes in along the line from the wide's camera to the name, so the name reads as the film's title.
-                var name = EndNameText(lastWorld.Title);
+                //     Then a cut in on the name, held EndNameSeconds: round 23's film ended on the name as a grey footer about
+                //     2% of the frame high, the smallest words on its last page. The close (EndNameClose) comes in square on to
+                //     the words, so the name reads level as the film's title, its ink now the book's darkest.
+                var name = endName;
                 var nameClose = name != null ? EndNameClose(name) : null;
                 if (nameClose == null) _subjectFailures.Add($"end: no footer with the name {lastWorld.Title} to close in on");
                 else
                 {
                     int whole = 0, frames = 0;
                     var least = float.MaxValue;
+                    var tilt = 0f;
+                    var contrast = 0f;
+                    var measured = false;
+                    float inkLum = 0f, paperLum = 0f;
+                    var measureAt = Mathf.Max(2, Mathf.RoundToInt(EndNameSeconds * Fps) / 2);
                     _cropKeepText = name; // the vertical keeps the whole name in its crop (round 24 cut it to "terns of the Long")
-                    yield return Shot(EndNameSeconds, nameClose, mark: "end-name", afterFrame: _ =>
+                    yield return Shot(EndNameSeconds, nameClose, mark: "end-name", afterFrame: i =>
                     {
                         frames++;
                         least = Mathf.Min(least, LineTall(name));
+                        tilt = Mathf.Max(tilt, Mathf.Abs(BaselineTilt(name)));
                         if (Showing(name) && ScreenRect(name, out var rect) && Inside(rect, TextSafe)) whole++;
+                        // The name's contrast on screen, from the frame just written (this one's camera has drifted a hair).
+                        if (i == measureAt && !measured) measured = MeasureNameContrast(name, out contrast, out inkLum, out paperLum);
                     });
                     Debug.Log($"[DemoCapture] End: closed in on \"{lastWorld.Title}\" for {EndNameSeconds:F1} s, its line at least {least:P1} of the frame high " +
-                              $"(cap height about two thirds of it), whole in the safe area {whole / (float)Fps:F1} s of it.");
+                              $"(cap height about two thirds of it, {EndNameTall:P1} to pass), whole in the safe area {whole / (float)Fps:F1} s of it, level to {tilt:F2} degrees.");
+                    Debug.Log(measured
+                        ? $"[DemoCapture] End: the name's ink measured on screen at {contrast:F1}:1 against its page (ink {inkLum:F3}, paper {paperLum:F3} relative luminance; at least {Contrast.Readable:F1}:1 to pass)."
+                        : "[DemoCapture] End: the name's contrast could not be measured on screen (too few pixels).");
+                    if (measured && contrast < Contrast.Readable)
+                        _subjectFailures.Add($"end: the name {lastWorld.Title} stood at {contrast:F1}:1 against its page, under {Contrast.Readable:F1}:1");
+                    if (tilt > EndNameMostTilt)
+                        _subjectFailures.Add($"end: the name {lastWorld.Title} ran {tilt:F1} degrees off level in its close, over {EndNameMostTilt:F1}");
                     if (least < EndNameTall)
                         _subjectFailures.Add($"end: the name {lastWorld.Title} stood {least:P1} of the frame high in its close, under {EndNameTall:P1}");
                     if (whole < Mathf.RoundToInt(frames * SubjectShare))
                         _subjectFailures.Add($"end: the name {lastWorld.Title} was whole in its close {whole / (float)Fps:F1} s of {EndNameSeconds:F1} s");
                     closing = _ => nameClose(1f);
                     closingFit = false;
+
+                    //     Then the world with its name (round 24 ended on the close, a bare grey page corner): from the close
+                    //     the camera draws back and up over EndRackSeconds, square on to the words all the way so they stay
+                    //     level and whole, to a framing with the name low in the frame and the lit island whole above it and
+                    //     beside it (EndWorldRack), held, and the fade over that. A level name and its island sit side by side
+                    //     on the page, so the name is smaller there; it was read at full size in the close.
+                    var rack = EndWorldRack(name, nameClose, out var rackNote);
+                    if (rack == null)
+                        Debug.LogWarning($"[DemoCapture] End: no framing holds \"{lastWorld.Title}\" low with its island whole above it ({rackNote}); the film fades on the close.");
+                    else
+                    {
+                        int rackWhole = 0, rackFrames = 0, islandWhole = 0;
+                        var rackLeast = float.MaxValue;
+                        var rackTilt = 0f;
+                        _cropKeepText = null; // the vertical crops the world round its island, the name kept or let go whole
+                        _plan = null;         // a plan of its own for the page's other words, as the frame widens
+                        yield return Shot(EndWorldSeconds, rack, mark: "end-world", continues: true, afterFrame: k =>
+                        {
+                            rackFrames++;
+                            rackLeast = Mathf.Min(rackLeast, LineTall(name));
+                            rackTilt = Mathf.Max(rackTilt, Mathf.Abs(BaselineTilt(name)));
+                            if (Showing(name) && ScreenRect(name, out var rect) && Inside(rect, TextSafe)) rackWhole++;
+                            if (IslandPoints(_endIsland) && WholeSpan(_endIsland, out _)) islandWhole++;
+                        });
+                        Debug.Log($"[DemoCapture] End: drew back from the name to {lastWorld.Title}'s lit island over {EndRackSeconds:F1} s and held {EndWorldSeconds - EndRackSeconds:F1} s ({rackNote}); " +
+                                  $"the name whole in the safe area {rackWhole / (float)Fps:F1} s of {EndWorldSeconds:F1} s, at least {rackLeast:P1} of the frame high, level to {rackTilt:F2} degrees; " +
+                                  $"the island whole in the frame {islandWhole / (float)Fps:F1} s of it.");
+                        if (rackTilt > EndNameMostTilt)
+                            _subjectFailures.Add($"end: the name {lastWorld.Title} ran {rackTilt:F1} degrees off level as the camera drew back, over {EndNameMostTilt:F1}");
+                        if (rackWhole < Mathf.RoundToInt(rackFrames * SubjectShare))
+                            _subjectFailures.Add($"end: the name {lastWorld.Title} was whole {rackWhole / (float)Fps:F1} s of the {EndWorldSeconds:F1} s draw back to its island");
+                        closing = _ => rack(1f);
+                    }
                 }
             }
 
@@ -1102,6 +1160,7 @@ namespace Worldsmith.Tests
             yield return Shot(FilmFade.FadeOutSeconds, closing, fit: closingFit, continues: true,
                               afterFrame: i => _fadeLevel = FilmFade.Level((fadeFrames - 1 - i) / (double)Fps));
             _fadeLevel = 1f;
+            if (_endInk.name != null) _endInk.name.color = _endInk.was; // the book's own ink back once the film is over
             _eachFrame = null;
             _moreNow = null;
             JudgeCut();
@@ -2740,7 +2799,23 @@ namespace Worldsmith.Tests
         /// The name's line (ascenders to descenders) in its close: brought to EndNameGoal of the frame high; under
         /// EndNameTall fails the film. Its capitals stand about two thirds of the line, so at least 4% of the frame.
         /// </summary>
-        private const float EndNameGoal = 0.075f, EndNameTall = 0.06f;
+        private const float EndNameGoal = 0.068f, EndNameTall = 0.06f;
+        /// <summary>
+        /// The heights EndWorldRack tries the name's line at in the last framing, largest first: the first that frames the
+        /// name low with the island whole above and beside it is kept. A level name sits beside its island on the page, so
+        /// the two share the frame only with the name at about a third of its close's height.
+        /// </summary>
+        private static readonly float[] EndWorldGoals = { 0.034f, 0.03f, 0.027f, 0.024f, 0.021f, 0.018f };
+        /// <summary>The draw back from the name to the world with it, then the hold on that before the fade, seconds.</summary>
+        private const float EndRackSeconds = 1.4f, EndWorldSeconds = 2.0f;
+        /// <summary>Points along the draw back at which the name is checked whole and level when it is planned.</summary>
+        private const int EndRackChecks = 12;
+        /// <summary>The most the name's baseline may run off level, degrees, or the film fails.</summary>
+        private const float EndNameMostTilt = 1.5f;
+        /// <summary>The highest the name's top may stand in the last framing (0 the frame's foot, 1 its top): it sits low.</summary>
+        private const float EndNameHighest = 0.42f;
+        /// <summary>How far inside the frame the island's box stands in the last framing, each side.</summary>
+        private const float EndIslandInset = 0.03f;
         /// <summary>The nearest the name's close comes, metres, and how much of its distance it drifts in over the hold.</summary>
         private const float EndNameNearest = 0.08f, EndNameDrift = 0.04f;
         /// <summary>How steeply the name's close looks down on the page, degrees up off its plane.</summary>
@@ -2752,6 +2827,177 @@ namespace Worldsmith.Tests
             foreach (var t in BookTexts())
                 if (NameLine(t) && t.isActiveAndEnabled && t.text.IndexOf(title, StringComparison.Ordinal) >= 0) return t;
             return null;
+        }
+
+        private readonly List<Vector3> _endIsland = new List<Vector3>();
+        private (TMP_Text name, Color was) _endInk;
+
+        /// <summary>
+        /// The end's last framing and the move to it from the close on the name: the name level and low in the frame, the lit
+        /// island whole above and beside it, so the film's last image is the world with its name (round 24 ended on the close
+        /// alone, a bare grey page corner). The camera looks square on to the words (its right along their baseline, so they
+        /// read level, and the move between two such views stays so) from several heights, aimed at points between the name
+        /// and the island, at the distance that makes the name's line one of EndWorldGoals high; it keeps the first height
+        /// with a framing where the name stands whole and clear of the edges (PlanSafe) in the frame's lower part and the
+        /// island's box whole, EndIslandInset inside, above the name and clear of it, and where the name stays whole on the
+        /// way there from the close; of those, the one that shows the island biggest. Null when none does, with what stopped
+        /// it in <paramref name="note"/>.
+        /// </summary>
+        private Action<float> EndWorldRack(TMP_Text name, Action<float> close, out string note)
+        {
+            note = null;
+            var b = name.textBounds;
+            if (b.size.y <= 0f) { note = "the name has no size"; return null; }
+            if (!IslandPoints(_endIsland) || _endIsland.Count == 0) { note = "no island on show"; return null; }
+            var nameMid = name.transform.TransformPoint(b.center);
+            var islandMid = Vector3.zero;
+            foreach (var p in _endIsland) islandMid += p;
+            islandMid /= _endIsland.Count;
+            var right = name.transform.right;
+            var wordsUp = name.transform.up;
+            var face = -name.transform.forward;
+            var to = islandMid - nameMid;
+            float dx = Vector3.Dot(to, right), dy = Vector3.Dot(to, wordsUp), dz = Vector3.Dot(to, face);
+            var pos0 = _cam.transform.position;
+            var rot0 = _cam.transform.rotation;
+            // Where the close leaves the camera: the move starts there.
+            close(1f);
+            var fromPos = _cam.transform.position;
+            var fromRot = _cam.transform.rotation;
+            var most = Mathf.Max((pos0 - nameMid).magnitude, (fromPos - nameMid).magnitude) * 2f;
+            var tried = 0;
+            int nameMisses = 0, islandMisses = 0, wayMisses = 0;
+            try
+            {
+                foreach (var goal in EndWorldGoals)
+                {
+                    var found = false;
+                    var bestIsland = 0f;
+                    Vector3 bestPos = default;
+                    Quaternion bestRot = default;
+                    var bestPitch = 0f;
+                    for (var ai = 0; ai < 7; ai++)
+                    for (var si = 0; si <= 6; si++)
+                    for (var ui = 0; ui <= 4; ui++)
+                    for (var hi = 0; hi < 2; hi++)
+                    {
+                        tried++;
+                        var pitch = 24f + 6f * ai;
+                        var dir = (Mathf.Cos(pitch * Mathf.Deg2Rad) * -wordsUp + Mathf.Sin(pitch * Mathf.Deg2Rad) * face).normalized;
+                        var aim = nameMid + right * (dx * si / 6f) + wordsUp * (dy * ui / 4f) + face * (dz * hi * 0.5f);
+                        var d = Mathf.Clamp((nameMid - aim).magnitude + 0.5f, EndNameNearest, most);
+                        var ok = true;
+                        for (var k = 0; k < 4 && ok; k++)
+                        {
+                            PlaceEnd(aim, dir, d, wordsUp);
+                            var tall = LineTall(name);
+                            if (tall <= 0f) ok = false;
+                            else d = Mathf.Clamp(d * tall / goal, EndNameNearest, most);
+                        }
+                        PlaceEnd(aim, dir, d, wordsUp);
+                        if (!ok || LineTall(name) < goal * 0.97f || !EndFrame(name, out var islandTall, ref nameMisses, ref islandMisses)) continue;
+                        if (found && islandTall <= bestIsland) continue;
+                        var endPos = _cam.transform.position;
+                        var endRot = _cam.transform.rotation;
+                        // The name whole and clear of the edges all the way from the close.
+                        var way = true;
+                        for (var k = 1; k < EndRackChecks && way; k++)
+                        {
+                            var e = Ease(k / (float)EndRackChecks);
+                            _cam.transform.SetPositionAndRotation(Vector3.Lerp(fromPos, endPos, e), Quaternion.Slerp(fromRot, endRot, e));
+                            way = ScreenRect(name, out var r) && Inside(r, PlanSafe + 0.005f) && Mathf.Abs(BaselineTilt(name)) <= EndNameMostTilt * 0.5f;
+                        }
+                        if (!way) { wayMisses++; continue; }
+                        found = true;
+                        bestIsland = islandTall;
+                        bestPos = endPos;
+                        bestRot = endRot;
+                        bestPitch = pitch;
+                    }
+                    if (!found) continue;
+                    note = $"the name's line {goal:P1} of the frame high there, the island's box {bestIsland:P0} of it high above and beside it, looking {bestPitch:F0} degrees down on the page; {tried} framings tried";
+                    var endP = bestPos;
+                    var endR = bestRot;
+                    return t =>
+                    {
+                        var e = Ease(Mathf.Clamp01(t * EndWorldSeconds / EndRackSeconds));
+                        _cam.transform.SetPositionAndRotation(Vector3.Lerp(fromPos, endP, e), Quaternion.Slerp(fromRot, endR, e));
+                    };
+                }
+            }
+            finally
+            {
+                _cam.transform.SetPositionAndRotation(pos0, rot0);
+            }
+            note = $"{tried} framings tried: {nameMisses} lost the name or its place low in the frame, {islandMisses} the island, {wayMisses} the name on the way there";
+            return null;
+        }
+
+        /// <summary>The end's camera: back along <paramref name="dir"/> from the aim, looking at it, the words' up its up.</summary>
+        private void PlaceEnd(Vector3 aim, Vector3 dir, float distance, Vector3 up)
+        {
+            _cam.transform.position = aim + dir * distance;
+            _cam.transform.LookAt(aim, up);
+        }
+
+        /// <summary>
+        /// Whether the frame as the camera stands holds the end's name whole and clear of the edges (PlanSafe, so no plan takes
+        /// it down) in its lower part, and the island's box whole, EndIslandInset inside, its middle above the name and
+        /// clear of it; with the island box's height.
+        /// </summary>
+        private bool EndFrame(TMP_Text name, out float islandTall, ref int nameMisses, ref int islandMisses)
+        {
+            islandTall = 0f;
+            if (!ScreenRect(name, out var nameRect) || !Inside(nameRect, PlanSafe + 0.005f) || nameRect.yMax > EndNameHighest
+                || Mathf.Abs(BaselineTilt(name)) > EndNameMostTilt * 0.5f) { nameMisses++; return false; }
+            float x0 = float.MaxValue, x1 = float.MinValue, y0 = float.MaxValue, y1 = float.MinValue;
+            foreach (var w in _endIsland)
+            {
+                var p = _cam.WorldToViewportPoint(w);
+                if (p.z <= _cam.nearClipPlane) { islandMisses++; return false; }
+                x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x);
+                y0 = Mathf.Min(y0, p.y); y1 = Mathf.Max(y1, p.y);
+            }
+            var box = Rect.MinMaxRect(x0, y0, x1, y1);
+            var overlapX = Mathf.Min(box.xMax, nameRect.xMax) - Mathf.Max(box.xMin, nameRect.xMin);
+            var overlapY = Mathf.Min(box.yMax, nameRect.yMax) - Mathf.Max(box.yMin, nameRect.yMin);
+            var overName = overlapX > 0f && overlapY > 0f ? overlapX * overlapY / (nameRect.width * nameRect.height) : 0f;
+            if (!Inside(box, EndIslandInset) || box.center.y < nameRect.yMax || overName > 0.1f) { islandMisses++; return false; }
+            islandTall = box.height;
+            return true;
+        }
+
+        /// <summary>How far, in degrees, a text's baseline runs off level on screen (its glyphs' middle line, end to end).</summary>
+        private float BaselineTilt(TMP_Text t)
+        {
+            var b = t.textBounds;
+            if (b.size.x <= 0f) return 0f;
+            var p0 = _cam.WorldToViewportPoint(t.transform.TransformPoint(new Vector3(b.min.x, b.center.y, 0f)));
+            var p1 = _cam.WorldToViewportPoint(t.transform.TransformPoint(new Vector3(b.max.x, b.center.y, 0f)));
+            if (p0.z <= _cam.nearClipPlane || p1.z <= _cam.nearClipPlane) return 90f;
+            return Mathf.Atan2((p1.y - p0.y) * FrameH, Mathf.Abs(p1.x - p0.x) * FrameW) * Mathf.Rad2Deg;
+        }
+
+        private readonly List<float> _contrastLums = new List<float>();
+
+        /// <summary>
+        /// The name's contrast on screen: the relative luminance of every other pixel in its rectangle on the frame last
+        /// written (Contrast.Measure: the darkest few as the ink, the bulk as the paper). False with no frame or too few pixels.
+        /// </summary>
+        private bool MeasureNameContrast(TMP_Text name, out float ratio, out float ink, out float paper)
+        {
+            ratio = 1f;
+            ink = paper = 0f;
+            if (_frameTex == null || !ScreenRect(name, out var r)) return false;
+            var x0 = Mathf.Clamp(Mathf.FloorToInt(r.xMin * FrameW), 0, FrameW - 1);
+            var x1 = Mathf.Clamp(Mathf.CeilToInt(r.xMax * FrameW), 0, FrameW - 1);
+            var y0 = Mathf.Clamp(Mathf.FloorToInt(r.yMin * FrameH), 0, FrameH - 1);
+            var y1 = Mathf.Clamp(Mathf.CeilToInt(r.yMax * FrameH), 0, FrameH - 1);
+            if (x1 <= x0 || y1 <= y0) return false;
+            var px = _frameTex.GetPixels(x0, y0, x1 - x0, y1 - y0);
+            _contrastLums.Clear();
+            for (var i = 0; i < px.Length; i += 2) _contrastLums.Add(Contrast.Luminance(px[i].r, px[i].g, px[i].b));
+            return Contrast.Measure(_contrastLums, out ratio, out ink, out paper);
         }
 
         /// <summary>
@@ -6014,14 +6260,15 @@ namespace Worldsmith.Tests
         private const float CropIslandHold = 0.92f;
         /// <summary>
         /// The most shots of the film the vertical cut may letterbox whole, or the film fails. Not round 14's 5: seven of
-        /// the 30 shots have nothing a 9:16, 4:5 or square crop can hold without cutting a word or the island (the atlas's
-        /// opening wide with no island and words across both pages; the living wide, its sentence over the island's left
-        /// side; the whisper's fan of cards; the rainbow close, island and arc 0.65 of the frame; the shrine close, its
-        /// island 0.78; the night talk's two slips at the frame's two sides; the outpost's sign and its slip), and about
-        /// six more sit within a few hundredths of a window (the chronicle and the Glass Reef's rise, their sentence and
-        /// island against a 4:5 window; the night wide's moving island; the sun's slip at the island's edge; the end).
+        /// the 31 shots have nothing a 9:16, 4:5 or square crop can hold without cutting a word or the island (the atlas's
+        /// opening wide, no island and words across both pages; the living wide, its sentence over the island's left side;
+        /// the whisper's fan of cards; the rainbow close, island and arc 0.65 of the frame; the shrine close, its island
+        /// 0.78; the night talk's two slips at the frame's two sides; the outpost's sign and its slip), and about ten more
+        /// sit within a few hundredths of a window (the chronicle and the Glass Reef's rise, sentence and island against a
+        /// 4:5 window; the night wide's moving island; the sun's slip at the island's edge; the rain's island 0.56 of the
+        /// frame; the end's draw back to the world), of which two or three are likely to miss. Round 24 letterboxed 17.
         /// </summary>
-        private const int VerticalMostWide = 10;
+        private const int VerticalMostWide = 12;
         private const float CropMargin = 0.015f;
         private const float AimHalf = 0.06f;
         /// <summary>A speaker's figure is kept this many foot radii either side of its middle (arms, a tool in hand).</summary>
