@@ -3326,14 +3326,14 @@ namespace Worldsmith.Tests
             var liftMost = Mathf.Clamp(Mathf.Atan(landmarkRise) * Mathf.Rad2Deg - leastPitch - 0.75f, 0f, LandmarkLiftMost);
             var pushedTo = distance;
             var topEnd = LandmarkTopEnd(aim, yaw, distance, tops, liftMost, out var topFits);
-            distance = LandmarkClearOfEdges(aim, yaw, topEnd, tops, liftMost, out var cutAtEdge);
+            distance = LandmarkClearOfEdges(aim, yaw, topEnd, tops, liftMost, Mathf.Max(LandmarkFarthest, topEnd * 1.25f), out var cutAtEdge);
             from = Mathf.Max(from, distance * LandmarkFromLeast);
             var liftUsed = 0f;
             Action<float> move = t =>
             {
                 var d = Mathf.Lerp(from, distance, Ease(t));
                 OrbitAt(aim, yaw, d, d * landmarkRise);
-                var lift = Mathf.Min(liftMost, LandmarkTopLift(tops));
+                var lift = tops != null ? Mathf.Min(liftMost, LandmarkTopLift(tops)) : 0f;
                 if (lift <= 0f) return;
                 _cam.transform.rotation = Quaternion.AngleAxis(-lift, _cam.transform.right) * _cam.transform.rotation;
                 liftUsed = Mathf.Max(liftUsed, lift);
@@ -3416,6 +3416,10 @@ namespace Worldsmith.Tests
         private const float CaravanTall = 0.03f;        // a camel with its lantern up on the highest dune sheet, the island's metres
         private const float CaravanTurn = 25f;          // degrees from side on toward the route's far end: the town behind
         private const float CaravanWalkLeast = 0.2f;    // share of the frame's width the lead should walk across
+        // Degrees down the caravan is looked at, lowest first, and how much further out it may stand to keep villagers off the
+        // frame's sides.
+        private static readonly float[] CaravanPitches = { 15f, 20f, 29f };
+        private const float CaravanEdgeMost = 1.3f;
 
         /// <summary>
         /// The dune town's caravan sets out on camera: see the section's note. Nothing on an island without a caravan.
@@ -3445,25 +3449,40 @@ namespace Worldsmith.Tests
             var toward = Vector3.Dot(Quaternion.AngleAxis(CaravanTurn, up) * side, heading) >= 0f ? 1f : -1f;
 
             var rise = _landmarkRise;
-            _landmarkRise = LandmarkRise;
             Physics.SyncTransforms();
             // The first turn from which the route's middle is in plain sight; the room stands round the desk, so the frame
             // needn't keep on it (KeepFrameOnDesk), and the void gate holds the shot.
+            // Round 14 (V8, 1:38.7): from the push in's rise (about 29 degrees down) the camels read as small brass toys on
+            // pale ground. The camera now stands low over the dune (CaravanPitches: about 15 degrees down first), so they
+            // stand against the room beyond; higher only when no turn from there has the route in plain sight.
             var turns = new[] { CaravanTurn, CaravanTurn - 15f, CaravanTurn + 15f, 0f, -15f, CaravanTurn + 30f, -30f };
             var yaw = sideYaw + toward * CaravanTurn;
-            var distance = CaravanDistance(aim, from, to, yaw, tall);
+            var distance = 0f;
             var clear = false;
-            foreach (var turn in turns)
+            var pitchUsed = Mathf.Atan(LandmarkRise) * Mathf.Rad2Deg;
+            foreach (var pitch in CaravanPitches)
             {
-                var y = sideYaw + toward * turn;
-                var d = CaravanDistance(aim, from, to, y, tall);
-                if (!LandmarkSeen(LandmarkPlace(aim, y, d), aim, 0.01f, tall) ||
-                    !LandmarkSeen(LandmarkPlace(aim, y, d * CaravanFrom), aim, 0.01f, tall)) continue;
-                yaw = y;
-                distance = d;
-                clear = true;
-                break;
+                _landmarkRise = Mathf.Tan(pitch * Mathf.Deg2Rad);
+                yaw = sideYaw + toward * CaravanTurn;
+                distance = CaravanDistance(aim, from, to, yaw, tall);
+                foreach (var turn in turns)
+                {
+                    var y = sideYaw + toward * turn;
+                    var d = CaravanDistance(aim, from, to, y, tall);
+                    if (!LandmarkSeen(LandmarkPlace(aim, y, d), aim, 0.01f, tall) ||
+                        !LandmarkSeen(LandmarkPlace(aim, y, d * CaravanFrom), aim, 0.01f, tall)) continue;
+                    yaw = y;
+                    distance = d;
+                    clear = true;
+                    break;
+                }
+                pitchUsed = pitch;
+                if (clear) break;
             }
+            // No villager cut by the frame's sides where the shot ends (round 14: a grey villager at the right edge from 3016):
+            // drawn back a centimetre at a time, at most CaravanEdgeMost times as far.
+            var edgeFrom = distance;
+            distance = LandmarkClearOfEdges(aim, yaw, distance, null, 0f, distance * CaravanEdgeMost, out var edgeCut);
             DropSightColliders();
             var caravanRise = _landmarkRise;
             var start = distance * CaravanFrom;
@@ -3520,6 +3539,10 @@ namespace Worldsmith.Tests
             w.ClosingFit = false;
             var age = biome.CaravanAge;
             var walked = float.IsNaN(walkFrom) ? 0f : Mathf.Abs(walkTo - walkFrom);
+            Debug.Log($"[DemoCapture] Caravan: looked at {pitchUsed:F0} degrees down; " +
+                      (distance > edgeFrom + 1e-3f ? $"drawn back from {edgeFrom:F2} m to {distance:F2} m to keep the villagers off the frame's sides" :
+                       edgeCut != null ? $"{edgeCut} would still be cut by the frame's side" : "no villager at the frame's sides") + ".");
+            if (edgeCut != null) Debug.LogWarning($"[DemoCapture] Caravan: {edgeCut} is cut by the frame's side where the shot ends, even drawn back {CaravanEdgeMost:F1} times as far.");
             Debug.Log($"[DemoCapture] Caravan: {w.Title}'s caravan {(setOut ? $"set out across the dunes on the shot's first frame, at {pace:F1} times its walk" : "did NOT set out (already out, or the dunes not yet stood)")}, " +
                       $"filmed from yaw {yaw:F0}, {Mathf.Abs(Mathf.DeltaAngle(sideYaw, yaw)):F0} degrees from side on ({(clear ? "in plain sight" : "no turn clear of the village")}), " +
                       $"from {start:F2} m to {distance:F2} m; seen whole in the frame on {seen} of {frames} frames (at most {tallest:P0} of the frame's height), " +
@@ -3697,10 +3720,11 @@ namespace Worldsmith.Tests
         /// <summary>
         /// Where the push in ends so no villager is cut by the frame's left or right edge (more than LandmarkEdgeCut of its
         /// width past it, and not wholly out), from the end pose with the top's tilt: <paramref name="distance"/>, or out a
-        /// centimetre at a time, at most to LandmarkFarthest (or a quarter further, past it). When none is clear, the
-        /// distance it was given, and who is cut there in <paramref name="cut"/>. Moves the camera.
+        /// centimetre at a time, at most to <paramref name="most"/>. When none is clear, the
+        /// distance it was given, and who is cut there in <paramref name="cut"/>. <paramref name="tops"/> may be null (no tilt).
+        /// Moves the camera.
         /// </summary>
-        private float LandmarkClearOfEdges(Vector3 aim, float yaw, float distance, List<Vector3> tops, float liftMost, out string cut)
+        private float LandmarkClearOfEdges(Vector3 aim, float yaw, float distance, List<Vector3> tops, float liftMost, float most, out string cut)
         {
             var villagers = _app.director != null ? _app.director.Villagers : null;
             cut = null;
@@ -3708,7 +3732,7 @@ namespace Worldsmith.Tests
             string CutAt(float d)
             {
                 OrbitAt(aim, yaw, d, d * _landmarkRise);
-                var lift = Mathf.Min(liftMost, LandmarkTopLift(tops));
+                var lift = tops != null ? Mathf.Min(liftMost, LandmarkTopLift(tops)) : 0f;
                 if (lift > 0f) _cam.transform.rotation = Quaternion.AngleAxis(-lift, _cam.transform.right) * _cam.transform.rotation;
                 var right = _cam.transform.right;
                 foreach (var v in villagers)
@@ -3730,7 +3754,6 @@ namespace Worldsmith.Tests
             }
             var first = CutAt(distance);
             if (first == null) return distance;
-            var most = Mathf.Max(LandmarkFarthest, distance * 1.25f);
             for (var d = distance + 0.01f; d <= most + 1e-4f; d += 0.01f)
                 if (CutAt(d) == null) return d;
             cut = first;
