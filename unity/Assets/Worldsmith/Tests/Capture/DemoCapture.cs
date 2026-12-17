@@ -3693,6 +3693,55 @@ namespace Worldsmith.Tests
             var leastPitch = LandmarkLeastPitch - lower;
             var mostPitch = LandmarkMostPitch - lower;
             var landmarkRise = _landmarkRise;
+            // Round 14 (V4, 1:31.4): the Glass Reef's push ended with a tall pale building cut by the frame's right edge and a
+            // green-roofed one and a villager by its left. Where the end at this yaw has a building or villager cut by a side
+            // (LandmarkClearOfEdges, buildings too), or must draw back for one, the yaw is nudged LandmarkNudgeStep at a time,
+            // to LandmarkNudgeMost either way, keeping the landmark in plain sight from the push's start and end; the end
+            // with nothing cut and the least drawing back wins, then the least nudge.
+            var tops = LandmarkTops(centre, height);
+            var liftMost = Mathf.Clamp(Mathf.Atan(landmarkRise) * Mathf.Rad2Deg - leastPitch - 0.75f, 0f, LandmarkLiftMost);
+            var nudge = 0f;
+            var nudgesTried = 0;
+            string cutAtEdge = null;
+            float pushedTo = distance, topEnd = distance;
+            var topFits = true;
+            {
+                var bestBack = float.MaxValue;
+                var found = false;
+                for (var step = 0; step <= Mathf.RoundToInt(2f * LandmarkNudgeMost / LandmarkNudgeStep); step++)
+                {
+                    var n = (step + 1) / 2 * LandmarkNudgeStep * (step % 2 == 1 ? 1f : -1f);
+                    var y = yaw + n;
+                    var d = step == 0 ? distance : LandmarkDistance(aim, centre, radius, height, y);
+                    if (step > 0)
+                    {
+                        if (clear && (!LandmarkSeen(LandmarkPlace(aim, y, d), centre, radius, height) ||
+                                      !LandmarkSeen(LandmarkPlace(aim, y, d * LandmarkFrom), centre, radius, height))) continue;
+                        nudgesTried++;
+                    }
+                    var te = LandmarkTopEnd(aim, y, d, tops, liftMost, out var fits);
+                    var end = LandmarkClearOfEdges(aim, y, te, tops, liftMost, Mathf.Max(LandmarkFarthest, te * 1.25f), out var cut, buildings: true);
+                    if (step == 0) cutAtEdge = cut;
+                    if (cut != null) continue;
+                    var back = end - te;
+                    if (found && back >= bestBack - 0.005f) continue;
+                    found = true;
+                    bestBack = back;
+                    nudge = n;
+                    pushedTo = d;
+                    topEnd = te;
+                    topFits = fits;
+                    cutAtEdge = null;
+                    if (back <= 0.005f) break;
+                }
+                if (!found)
+                {
+                    topEnd = LandmarkTopEnd(aim, yaw, distance, tops, liftMost, out topFits);
+                    LandmarkClearOfEdges(aim, yaw, topEnd, tops, liftMost, Mathf.Max(LandmarkFarthest, topEnd * 1.25f), out cutAtEdge, buildings: true);
+                }
+                yaw += nudge;
+                distance = pushedTo;
+            }
             DropSightColliders();
             var from = distance * LandmarkFrom;
             // Round 14 (V4, 1:32.0): the push in ended with the reef's tallest spire's tip out of the top of the frame, and the
@@ -3701,11 +3750,12 @@ namespace Worldsmith.Tests
             // (SafeTop), at most as far as keeps the pitch band, to keep the top LandmarkTopSafe below the frame's top, and
             // drawn back as far as the top then needs (LandmarkTopEnd); then further back, a little at a time, until no
             // villager is cut by the frame's left or right edge (LandmarkClearOfEdges).
-            var tops = LandmarkTops(centre, height);
-            var liftMost = Mathf.Clamp(Mathf.Atan(landmarkRise) * Mathf.Rad2Deg - leastPitch - 0.75f, 0f, LandmarkLiftMost);
-            var pushedTo = distance;
-            var topEnd = LandmarkTopEnd(aim, yaw, distance, tops, liftMost, out var topFits);
-            distance = LandmarkClearOfEdges(aim, yaw, topEnd, tops, liftMost, Mathf.Max(LandmarkFarthest, topEnd * 1.25f), out var cutAtEdge);
+            distance = cutAtEdge == null
+                ? LandmarkClearOfEdges(aim, yaw, topEnd, tops, liftMost, Mathf.Max(LandmarkFarthest, topEnd * 1.25f), out _, buildings: true)
+                : topEnd;
+            var nudgeNote = nudge != 0f ? $"; the yaw nudged {nudge:+0;-0} degrees (of {nudgesTried} nudges tried) to keep the buildings and villagers whole or out at its end"
+                : nudgesTried > 0 && cutAtEdge != null ? $"; none of {nudgesTried} yaw nudges kept them clear" : "";
+            Debug.Log($"[DemoCapture] {w.Mark}: the push's end at yaw {yaw:F0}{(nudgeNote.Length > 0 ? nudgeNote : "; no nudge needed")}.");
             from = Mathf.Max(from, distance * LandmarkFromLeast);
             var liftUsed = 0f;
             Action<float> move = t =>
@@ -3762,7 +3812,7 @@ namespace Worldsmith.Tests
                       $"pitched {pitchLeast:F1} to {pitchMost:F1} degrees down{(sang ? $"; its crystals sang out to {Worldsmith.Core.Design.CrystalSing.SwellMost:F1} over {Worldsmith.Core.Design.CrystalSing.SwellRise:F1} s under a glass chime" : "")}.");
             var topNote = $"{w.Mark}: the top of {what} stood at least {topLeast:P1} below the frame's top (tilted up at most {liftUsed:F1} of {liftMost:F1} degrees); " +
                           $"the push ended at {distance:F2} m ({(topEnd > pushedTo + 1e-3f ? $"drawn back from {pushedTo:F2} m for the top" : "as the landmark's box asked")}" +
-                          $"{(distance > topEnd + 1e-3f ? $", from {topEnd:F2} m to keep the villagers clear of the frame's sides" : "")})";
+                          $"{(distance > topEnd + 1e-3f ? $", from {topEnd:F2} m to keep the buildings and villagers clear of the frame's sides" : "")})";
             if (!topFits || topLeast < LandmarkTopSafe - 0.01f || cutAtEdge != null)
                 Debug.LogWarning($"[DemoCapture] {topNote}{(topFits ? "" : "; even drawn back the most the top wanted more lift")}" +
                                  $"{(cutAtEdge != null ? $"; {cutAtEdge} would still be cut by the frame's side" : "")}.");
@@ -4039,6 +4089,12 @@ namespace Worldsmith.Tests
         private const float LandmarkTopSafe = 0.05f, LandmarkLiftMost = 4f, LandmarkFromLeast = 1.15f;
         // A villager more than this share of its width past the frame's left or right edge, and not wholly out, is cut.
         private const float LandmarkEdgeCut = 0.15f;
+        // A building more than this share of its box's width past the frame's left or right edge, and not wholly out, is
+        // cut (its box is looser than the building, so the share is kept below a villager's).
+        private const float LandmarkBuildingCut = 0.1f;
+        // The push in's yaw may be nudged this many degrees either way, a step at a time, to keep the buildings and the
+        // villagers whole or out at its end without drawing back (or drawing back less).
+        private const float LandmarkNudgeStep = 3f, LandmarkNudgeMost = 9f;
 
         /// <summary>
         /// The landmark's real top, in the world: the top of its box, and for a stand of crystals the tip of every spire
@@ -4101,19 +4157,36 @@ namespace Worldsmith.Tests
         /// width past it, and not wholly out), from the end pose with the top's tilt: <paramref name="distance"/>, or out a
         /// centimetre at a time, at most to <paramref name="most"/>. When none is clear, the
         /// distance it was given, and who is cut there in <paramref name="cut"/>. <paramref name="tops"/> may be null (no tilt).
+        /// With <paramref name="buildings"/>, the island's buildings are kept whole or out too (LandmarkBuildingCut).
         /// Moves the camera.
         /// </summary>
-        private float LandmarkClearOfEdges(Vector3 aim, float yaw, float distance, List<Vector3> tops, float liftMost, float most, out string cut)
+        private float LandmarkClearOfEdges(Vector3 aim, float yaw, float distance, List<Vector3> tops, float liftMost, float most, out string cut,
+                                           bool buildings = false)
         {
             var villagers = _app.director != null ? _app.director.Villagers : null;
             cut = null;
-            if (villagers == null) return distance;
+            if (buildings) EdgeBuildings();
+            else _edgeBuildings.Clear();
+            if (villagers == null && _edgeBuildings.Count == 0) return distance;
             string CutAt(float d)
             {
                 OrbitAt(aim, yaw, d, d * _landmarkRise);
                 var lift = tops != null ? Mathf.Min(liftMost, LandmarkTopLift(tops)) : 0f;
                 if (lift > 0f) _cam.transform.rotation = Quaternion.AngleAxis(-lift, _cam.transform.right) * _cam.transform.rotation;
                 var right = _cam.transform.right;
+                // Round 14 (V4, 1:31.4): a tall pale building at the push's right edge was cut through to its end. A
+                // building's box (its world bounds' corners) more than LandmarkBuildingCut past the left or right edge, and
+                // not wholly out, is cut, as a villager is.
+                foreach (var (name, b) in _edgeBuildings)
+                {
+                    _landmarkPoints.Clear();
+                    for (var k = 0; k < 8; k++)
+                        _landmarkPoints.Add(new Vector3((k & 1) == 0 ? b.min.x : b.max.x, (k & 2) == 0 ? b.min.y : b.max.y, (k & 4) == 0 ? b.min.z : b.max.z));
+                    if (!ViewRect(_landmarkPoints, out var r) || r.width <= 1e-5f || r.yMax < 0f || r.yMin > 1f) continue;
+                    var outShare = Mathf.Max(Mathf.Clamp01(-r.xMin / r.width), Mathf.Clamp01((r.xMax - 1f) / r.width));
+                    if (outShare > LandmarkBuildingCut && outShare < 1f) return name;
+                }
+                if (villagers == null) return null;
                 foreach (var v in villagers)
                 {
                     if (v == null || !v.gameObject.activeInHierarchy) continue;
@@ -4137,6 +4210,29 @@ namespace Worldsmith.Tests
                 if (CutAt(d) == null) return d;
             cut = first;
             return distance;
+        }
+
+        // Each building on the island (its HandTargetable piece) and the box of its meshes in the world, for LandmarkClearOfEdges.
+        private readonly List<(string name, Bounds box)> _edgeBuildings = new List<(string name, Bounds box)>();
+
+        private void EdgeBuildings()
+        {
+            _edgeBuildings.Clear();
+            var island = _app.director != null ? _app.director.island : null;
+            if (island == null) return;
+            foreach (var t in island.GetComponentsInChildren<HandTargetable>())
+            {
+                if (t == null || t.kind != TargetKind.Structure || !t.gameObject.activeInHierarchy) continue;
+                var found = false;
+                var b = default(Bounds);
+                foreach (var r in t.GetComponentsInChildren<MeshRenderer>())
+                {
+                    if (r == null || !r.enabled || r.name == "Outline shell" || r.bounds.size.sqrMagnitude < 1e-10f) continue;
+                    if (!found) { b = r.bounds; found = true; }
+                    else b.Encapsulate(r.bounds);
+                }
+                if (found) _edgeBuildings.Add(($"the {(string.IsNullOrEmpty(t.displayName) ? "building" : t.displayName)}", b));
+            }
         }
 
         private Vector3 LandmarkPlace(Vector3 aim, float yaw, float distance) =>
