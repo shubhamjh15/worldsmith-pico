@@ -3601,6 +3601,12 @@ namespace Worldsmith.Tests
             }
             var pinchFrame = Mathf.RoundToInt(MoreWorldPinchAt * Fps) - reachFrames;
             var mostFrames = Mathf.RoundToInt(MoreWorldTurnMost * Fps);
+            // Round 17's judges (V3): the vertical cut of the turn was cropped round where the new island would stand, so the
+            // leaf and the old world on it swept out of the window. It follows them now: the ribbon and the old world before
+            // the pinch, the leaf (with the old world on it, its first half) as it turns, then back to where the old world
+            // stood, the page the new one rises on.
+            var turnSpot = new TurnSpotState { Ribbon = ribbon };
+            CropSpotNext("the New page leaf with the old world on it", () => TurnSpot(turnSpot));
             var turnPlan = new ShotPath().Then(MoreWorldTurnMost, turnCamera, true);
             var turnedAt = -1;
             var paced = -1;
@@ -3792,6 +3798,59 @@ namespace Worldsmith.Tests
         }
 
         private readonly List<Vector3> _leafPoints = new List<Vector3>();
+
+        private sealed class TurnSpotState
+        {
+            public Component Ribbon;
+            public bool Turned;
+            public CropSpan World = CropSpan.None;
+        }
+
+        private readonly List<Vector3> _spotPoints = new List<Vector3>();
+
+        /// <summary>
+        /// What the turn's vertical crop follows on the frame about to be written (FilmAnotherWorld): before the leaf lifts,
+        /// the old world and the New page ribbon's tab; as it turns, the leaf's own box with the old world on it (its first
+        /// half); once it has turned, the place the old world stood (where the new one rises).
+        /// </summary>
+        private CropSpan TurnSpot(TurnSpotState state)
+        {
+            var book = _app != null ? _app.book : null;
+            if (book == null || _cam == null) return CropSpan.None;
+            var span = CropSpan.None;
+            if (book.NewPageTurning)
+            {
+                state.Turned = true;
+                var paper = book.LeafPaper;
+                if (paper != null && paper.enabled && paper.gameObject.activeInHierarchy)
+                {
+                    _spotPoints.Clear();
+                    var mesh = paper.GetComponent<MeshFilter>();
+                    if (mesh != null && mesh.sharedMesh != null) AddCorners(mesh.sharedMesh.bounds, paper.transform, _spotPoints);
+                    else AddCorners(paper.bounds, _spotPoints);
+                    if (ViewportBox(_spotPoints, out var leafBox)) span = span.With(new CropSpan(leafBox.xMin, leafBox.xMax));
+                }
+                var world = book.OldWorldOnLeaf;
+                if (world != null && book.NewPageTurn < BookView.OldPageGoesAt)
+                {
+                    _spotPoints.Clear();
+                    foreach (var r in world.GetComponentsInChildren<Renderer>())
+                        if (r != null && r.enabled && r.gameObject.activeInHierarchy && !(r is ParticleSystemRenderer)) AddCorners(r.bounds, _spotPoints);
+                    if (ViewportBox(_spotPoints, out var worldBox)) span = span.With(new CropSpan(worldBox.xMin, worldBox.xMax));
+                }
+                return span;
+            }
+            if (state.Turned) return state.World;
+            if (IslandPoints(_spotPoints) && WholeSpan(_spotPoints, out var island) && !island.InFrame().Empty)
+            {
+                state.World = island.InFrame();
+                span = span.With(state.World);
+            }
+            var label = state.Ribbon != null ? state.Ribbon.GetComponentInChildren<TMP_Text>() : null;
+            if (label != null && Showing(label) && ScreenRect(label, out var tab) && tab.yMax >= 0f && tab.yMin <= 1f)
+                span = span.With(new CropSpan(tab.xMin, tab.xMax));
+            return span;
+        }
 
         /// <summary>Notes this frame's leaf, if a new page's leaf is turning: see the section's note.</summary>
         private void WatchLeaf(LeafWatch watch)
@@ -7722,6 +7781,9 @@ namespace Worldsmith.Tests
             public Func<TMP_Text, bool> Is;
             public TMP_Text Follow;
             public int FollowSwitch = -1;
+            /// <summary>A subject that is no text (a turning leaf): its span across the frame on the frame about to be
+            /// written, CropSpan.None where it is not on show. The crop follows it frame by frame (FollowSpotCrop).</summary>
+            public Func<CropSpan> Spot;
         }
 
         private CropSubject _cropSubjectNext, _cropSubjectNow;
@@ -7746,14 +7808,25 @@ namespace Worldsmith.Tests
             };
         }
 
+        /// <summary>
+        /// Declares the next shot's subject as something that is no text, followed by the vertical crop frame by frame:
+        /// <paramref name="spot"/> gives its span across the frame on each frame (CropSpan.None where it is not on show).
+        /// </summary>
+        private void CropSpotNext(string what, Func<CropSpan> spot)
+        {
+            _cropSubjectNext = new CropSubject { What = what, Spot = spot };
+        }
+
         /// <summary>Notes the followed subject (and the other texts) on the frame about to be written.</summary>
         private void NoteCropFollow()
         {
             var t = _cropSubjectNow != null ? _cropSubjectNow.Follow : null;
-            if (_cropStart < 0 || t == null) return;
+            var spot = _cropSubjectNow != null ? _cropSubjectNow.Spot : null;
+            if (_cropStart < 0 || t == null && spot == null) return;
             var keep = CropSpan.None;
             var tall = 0f;
-            if (Showing(t) && ScreenRect(t, out var r) && r.yMax >= 0f && r.yMin <= 1f)
+            if (spot != null) keep = spot().InFrame();
+            else if (Showing(t) && ScreenRect(t, out var r) && r.yMax >= 0f && r.yMin <= 1f)
             {
                 keep = new CropSpan(r.xMin, r.xMax).InFrame();
                 tall = LineTall(t);
@@ -8027,6 +8100,12 @@ namespace Worldsmith.Tests
             var must = _cropWorld.With(_cropSlips).With(_cropCards);
             // A declared subject (CropSubject) is kept whole by every choice below that keeps the island too; failing
             // those, a crop round it alone lets the island go; failing that, a followed subject is followed.
+            // A subject that is no text (the turn's leaf, carrying the old world over) is followed frame by frame first.
+            if (_cropSubjectNow != null && _cropSubjectNow.Spot != null)
+            {
+                if (FollowSpotCrop(start)) return;
+                _cropSubjectNow = null;
+            }
             var subject = _cropSubjectNow != null ? _cropSubjectSpan.InFrame() : CropSpan.None;
             var hasSubject = !subject.Empty;
             var subj = hasSubject ? subject : CropSpan.None;
@@ -8226,7 +8305,10 @@ namespace Worldsmith.Tests
             var kept = subjectAlone ? $", round its subject, {_cropSubjectNow.What} ({subject.Min:F2} to {subject.Max:F2}), the island let go"
                 : world.Empty ? "" : $", the island ({world.Min:F2} to {world.Max:F2}) kept{(hold < CropIslandHold ? $", at least {hold:P1} of it in every frame" : "")}";
             var prose = byWord ? ", the page's prose let go word by word (each word whole or out whole)" : ", the page's words kept or let go whole";
-            if (why == "slip" || why == "subject")
+            if (why == "view")
+                Debug.Log($"[DemoCapture] Vertical: {_cropLabel} shows {_cropMin:F2} to {_cropMax:F2} across the frame; cropped to 9:16 at {centre:F2} " +
+                          $"round all it shows{(world.Empty ? "" : $", the island ({world.Min:F2} to {world.Max:F2}) kept")}{WorldWords(must)}, no word cut{housesNote}.");
+            else if (why == "slip" || why == "subject")
             {
                 var round = why == "slip" ? $"its speech slip and speaker ({_cropSlips.Min:F2} to {_cropSlips.Max:F2})"
                     : subjectAlone ? $"its subject, {_cropSubjectNow.What} ({subject.Min:F2} to {subject.Max:F2}), the island let go"
@@ -8405,6 +8487,92 @@ namespace Worldsmith.Tests
             // The vertical's last image holds the world (round 30's ended on the name alone on a blank page).
             if (subject.FollowSwitch >= 0 && !holdWithIsland && !holdIslandAlone)
                 Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel}'s hold holds no island: no window holds it whole without cutting a word, so the vertical ends on {subject.What} alone.");
+            return true;
+        }
+
+        /// <summary>Frames either side each followed centre is eased over (FollowSpotCrop), so the window glides with its subject.</summary>
+        private const int SpotEase = 4;
+
+        /// <summary>
+        /// Crops a shot whose subject is no text (CropSubject.Spot: the turn's leaf with the old world on it) by following it:
+        /// round 17's judges saw the vertical turns cropped round where the new island would stand, the leaf and the old
+        /// island swept out of the window. A window per frame round the subject (VerticalCrop.TryFollow) at the tightest tier
+        /// that holds it on every frame with no word cut, eased over SpotEase frames either side where the eased window still
+        /// holds it whole and cuts no word. False (nothing written) when it was never on show or no tier holds it.
+        /// </summary>
+        private bool FollowSpotCrop(int start)
+        {
+            var subject = _cropSubjectNow;
+            var n = _frame - start;
+            if (subject == null || subject.Spot == null || n <= 0) return false;
+            if (_cropFollowKeep.Count != n)
+            {
+                Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel} noted {_cropFollowKeep.Count} frames of {subject.What} to follow, not its {n}; not followed.");
+                return false;
+            }
+            var seen = 0;
+            var span = CropSpan.None;
+            foreach (var k in _cropFollowKeep)
+                if (!k.InFrame().Empty) { seen++; span = span.With(k.InFrame()); }
+            if (seen == 0)
+            {
+                Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel}'s subject, {subject.What}, was never seen in the frame to follow.");
+                return false;
+            }
+            var centres = new float[n];
+            var share = -1f;
+            foreach (var tier in new[] { CropShare, PortraitShare, SquareShare })
+            {
+                if (!VerticalCrop.TryFollow(_cropFollowKeep, _cropFollowOthers, tier, CropMargin, centres)) continue;
+                share = tier;
+                break;
+            }
+            if (share < 0f)
+            {
+                Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel}: no window follows {subject.What} ({span.Min:F2} to {span.Max:F2} over the shot) without cutting a word.");
+                return false;
+            }
+            var half = share * 0.5f;
+            var eased = 0;
+            var smooth = new float[n];
+            for (var i = 0; i < n; i++)
+            {
+                float sum = 0f, weight = 0f;
+                for (var j = Mathf.Max(0, i - SpotEase); j <= Mathf.Min(n - 1, i + SpotEase); j++)
+                {
+                    var w = SpotEase + 1 - Mathf.Abs(j - i);
+                    sum += centres[j] * w;
+                    weight += w;
+                }
+                var c = Mathf.Clamp(sum / weight, half, 1f - half);
+                var keep = _cropFollowKeep[i].InFrame();
+                var holds = (keep.Empty || VerticalCrop.Whole(keep, c, half)) && VerticalCrop.Cuts(c, half, _cropFollowOthers[i]) == 0;
+                smooth[i] = holds ? c : centres[i];
+                if (holds) eased++;
+            }
+            var path = Path.Combine(Path.GetDirectoryName(_frames), "crops.txt");
+            var lines = new System.Text.StringBuilder();
+            var runs = 0;
+            var from = 0;
+            for (var i = 1; i <= n; i++)
+            {
+                var at = smooth[from].ToString("F4", System.Globalization.CultureInfo.InvariantCulture);
+                if (i < n && smooth[i].ToString("F4", System.Globalization.CultureInfo.InvariantCulture) == at) continue;
+                lines.Append(share == CropShare ? $"{_cropLabel} {start + from} {start + i} crop {at} subject"
+                             : $"{_cropLabel} {start + from} {start + i} {(share == PortraitShare ? "portrait" : "square")} {at}").Append('\n');
+                runs++;
+                from = i;
+            }
+            File.AppendAllText(path, lines.ToString());
+            _cropShots++;
+            _cropFollowed++;
+            _cropSubjects++;
+            float lo = 1f, hi = 0f;
+            foreach (var c in smooth) { lo = Mathf.Min(lo, c); hi = Mathf.Max(hi, c); }
+            var tierName = share == CropShare ? "9:16" : share == PortraitShare ? "4:5" : "square";
+            Debug.Log($"[DemoCapture] Vertical: {_cropLabel} follows its subject, {subject.What} (on show {seen} of {n} frames, {span.Min:F2} to " +
+                      $"{span.Max:F2} across the shot), frame by frame: {tierName}, its centre {smooth[0]:F2} to {smooth[n - 1]:F2} (between {lo:F2} " +
+                      $"and {hi:F2}), {runs} crops, eased on {eased} of {n} frames, the subject whole and no word cut on every frame.");
             return true;
         }
 
