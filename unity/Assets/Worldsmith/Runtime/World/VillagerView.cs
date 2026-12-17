@@ -208,6 +208,9 @@ namespace Worldsmith.World
             slipBlock.SetColor("_BaseColor", FolioPalette.Paper);
             slipRenderer.SetPropertyBlock(slipBlock);
             view._slip = slip.transform;
+            // Drawn after the rain and every other see-through thing, so no drop, ash or wash is ever drawn over the paper
+            // or its words (round 12's film striped two slips with rain for 4 s); solid paper in front still hides it.
+            FolioMaterials.AboveWeather(slipRenderer, caption);
 
             // The slip is tied to the top of the head by a 1 mm ink thread.
             var thread = new GameObject("Thread");
@@ -915,6 +918,7 @@ namespace Worldsmith.World
             var block = new MaterialPropertyBlock();
             block.SetColor("_BaseColor", FolioPalette.Paper);
             tr.SetPropertyBlock(block);
+            FolioMaterials.AboveWeather(tr, text); // over the rain, like the speech slip
             _exclaim = text.transform;
             _exclaimText = text;
             _exclaimPop = new CoreSpring(0f, 0f, CoreSpring.Paper);
