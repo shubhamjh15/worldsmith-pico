@@ -6727,12 +6727,18 @@ namespace Worldsmith.Tests
         /// <summary>The outpost shot (PushInOnOutpost) with a villager's line said at the outpost: see the section's note.</summary>
         private IEnumerator FilmOutpost(WorldDirector director)
         {
-            var line = Worldsmith.Core.OfflineVillageBrain.OutpostCall(director.Simulation);
+            // The ground's name is the one on the sign the shot looks at (round 13: the sim's NewGround had been cleared by a
+            // later crossing begun, so "Far Table" stood silent under its own sign); the sim's only when there is no sign.
+            var ground = director.expansion != null ? director.expansion.OutpostName : null;
+            if (string.IsNullOrWhiteSpace(ground)) ground = director.Simulation?.NewGround;
+            var line = Worldsmith.Core.OfflineVillageBrain.OutpostCall(director.Simulation, ground);
             var spot = default(Vector2);
             var speaker = line != null ? StandAtOutpost(director, line, out spot) : null;
             if (speaker == null)
             {
-                Debug.LogWarning($"[DemoCapture] Outpost: no villager line at the outpost ({(line == null ? "the new ground has no name" : "no villager or no outpost")}).");
+                var why = $"no villager line at the outpost ({(line == null ? "neither its sign nor the village names the new ground" : "no villager or no outpost")})";
+                Debug.LogWarning($"[DemoCapture] Outpost: {why}.");
+                _subjectFailures.Add($"outpost: {why}");
                 yield return Shot(OutpostSeconds, PushInOnOutpost, at: 3.2f, still: "12-outpost", mark: "outpost", continues: true);
                 yield break;
             }
@@ -6786,8 +6792,13 @@ namespace Worldsmith.Tests
                       $"{(saidAt >= 0 ? $"{saidAt / (float)Fps:F1} s into the push in ({(ready ? "its slip clear in the frame" : "at the latest, its slip not shown clear")})" : "NEVER")}; " +
                       $"whole on screen {whole / (float)Fps:F1} s of the {need / (float)Fps:F1} s its {ReadingTime.Words(line)} words need; " +
                       $"the shot ran on {runOn / (float)Fps:F1} s at its last pose.");
+            // Round 13 passed a silent outpost on a warning: a line not said, or not read whole, now fails the film.
             if (saidAt < 0 || whole < need || unread)
-                Debug.LogWarning($"[DemoCapture] Outpost: the outpost line was {(saidAt < 0 ? "never said" : "not read whole")} ({whole} of {need} frames).");
+            {
+                var why = $"the outpost line \"{line}\" was {(saidAt < 0 ? "never said" : "not read whole")} ({whole} of {need} frames whole on screen)";
+                Debug.LogWarning($"[DemoCapture] Outpost: {why}.");
+                _subjectFailures.Add($"outpost: {why}");
+            }
         }
 
         /// <summary>

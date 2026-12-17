@@ -149,6 +149,7 @@ namespace Worldsmith.World
             public Transform TableShadow;
             public float TableBorn = -1f;
             public Transform Outpost;
+            public string OutpostName;    // the name on the outpost's sign
             public float Founded = -1f;
             public Vector3 OutpostAt;
             public Quaternion OutpostRot = Quaternion.identity; // the outpost's frame: z from the crossing into the new ground
@@ -216,6 +217,7 @@ namespace Worldsmith.World
             if (c.Outpost == null)
             {
                 c.Outpost = MakeOutpost(e, c, c.Root);
+                c.OutpostName = e.OutpostName;
                 c.Founded = Time.time;
             }
             if (_floorBorn >= 0f) _floorBorn = Mathf.Min(_floorBorn, Time.time - tableSeconds);
@@ -262,6 +264,9 @@ namespace Worldsmith.World
             facing = c.Outpost.forward;
             return true;
         }
+
+        /// <summary>The name on the latest outpost's sign (what TryOutpost stands at), or null when there is none.</summary>
+        public string OutpostName => _founded != null && _founded.Outpost != null ? _founded.OutpostName : null;
 
         private void Update()
         {
