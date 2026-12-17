@@ -1,7 +1,9 @@
 // How a villager's speech slip opens and closes. The slip is a strip of paper with words on it; it unrolls from its
 // thread when a line is said and rolls back to it when the line is done, and its words roll with it: they are squeezed
-// across with the paper and fade late, so the paper is never seen bare at any size (round 11 filmed four slips closing
-// as empty, shrinking cards, and slips that popped on at full size in one frame).
+// across with the paper only as far as letters still read (GlyphsLeast), and are gone by the time the paper is under
+// half its width, so the last of the roll is a short strip of paper closing on its thread (round 11 filmed four slips
+// closing as empty full-size cards; round 21's roll squeezed the words to 30% of their width before they faded, then
+// showed a bare sliver).
 // One curve does both: Shape(a) for a from 1 (whole) down to 0 (gone). Closing runs it over CloseSeconds; opening runs
 // the same curve the other way over OpenSeconds (six frames of the 30 fps film). Engine-free and tested; VillagerView
 // uses it.
@@ -17,11 +19,14 @@ namespace Worldsmith.Core.Design
         /// <summary>Seconds a slip takes to roll up when its line is done.</summary>
         public const float CloseSeconds = 0.6f;
 
-        /// <summary>The words are whole down to this share of the roll ...</summary>
-        public const float WordsWholeAt = 0.6f;
+        /// <summary>The words are whole while the paper shows at least this share of its width ...</summary>
+        public const float WordsWholeAcross = 0.8f;
 
-        /// <summary>... and gone at this share, when the paper is a sliver about a tenth of its width.</summary>
-        public const float WordsGoneAt = 0.2f;
+        /// <summary>... and gone once it is down to this share (and come in from it as it unrolls).</summary>
+        public const float WordsGoneAcross = 0.45f;
+
+        /// <summary>The words are squeezed across with the paper no further than this share of their width.</summary>
+        public const float GlyphsLeast = 0.8f;
 
         /// <summary>Over the last of the roll the sliver also shortens, so it ends as nothing rather than a white bar.</summary>
         public const float PinchFrom = 0.2f;
@@ -32,18 +37,21 @@ namespace Worldsmith.Core.Design
         /// <summary>The slip at one moment of its roll: how much of its width and height show, and how strong its words are.</summary>
         public readonly struct Shape
         {
-            /// <summary>The share of its width (paper and words alike), 0..1, rolled toward its thread.</summary>
+            /// <summary>The share of the paper's width, 0..1, rolled toward its thread.</summary>
             public readonly float Across;
             /// <summary>The share of its height, 0..1: whole until the very end of the roll.</summary>
             public readonly float Up;
             /// <summary>How strong the words are, 0..1.</summary>
             public readonly float Words;
+            /// <summary>The share of their width the words are drawn at: Across, but never under GlyphsLeast.</summary>
+            public readonly float Glyphs;
 
-            public Shape(float across, float up, float words)
+            public Shape(float across, float up, float words, float glyphs)
             {
                 Across = across;
                 Up = up;
                 Words = words;
+                Glyphs = glyphs;
             }
 
             public bool Whole => Across >= 1f && Up >= 1f && Words >= 1f;
@@ -51,13 +59,16 @@ namespace Worldsmith.Core.Design
 
         /// <summary>
         /// The slip at <paramref name="a"/> of its roll (1: whole, 0: rolled away). The width eases (slow at both ends, so
-        /// the words have room while they are whole and the last sliver is brief), the words fade between WordsWholeAt and
-        /// WordsGoneAt, and the height pinches in over the last PinchFrom.
+        /// the words have room while they are whole and the last sliver is brief), the words fade as the paper narrows from
+        /// WordsWholeAcross to WordsGoneAcross of its width, squeezed with it no further than GlyphsLeast, and the height
+        /// pinches in over the last PinchFrom.
         /// </summary>
         public static Shape At(float a)
         {
             a = Clamp01(a);
-            return new Shape(Smooth(0f, 1f, a), Smooth(0f, PinchFrom, a), Smooth(WordsGoneAt, WordsWholeAt, a));
+            var across = Smooth(0f, 1f, a);
+            return new Shape(across, Smooth(0f, PinchFrom, a), Smooth(WordsGoneAcross, WordsWholeAcross, across),
+                             Math.Max(across, GlyphsLeast));
         }
 
         /// <summary>
