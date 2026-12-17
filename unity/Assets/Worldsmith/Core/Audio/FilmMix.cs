@@ -10,7 +10,7 @@
 // Two things keep the one-shots in proportion with the film. A ceiling: no one-shot is heard more than CeilingDb over
 // the beds' level across the last second (its loudest tenth of a second is measured once per clip; one over the line is
 // played that much quieter, the whole sound, so nothing pumps), so a close-up chime can't be the loudest moment of the
-// film again (round 11: +10.5 and +10.8 dB); nor more than MedianCeilingDb over the beds' median level across the film
+// film again (round 11: +10.5 and +10.8 dB); nor more than MedianCeilingDb over the mix's median level across the film
 // so far, as the beds themselves swell where the rises play (round 13, A2: the rises stood +9.2 and +8.7 dB over the
 // film's median). And a cut: the film's unheard frames are mixed too, to keep every sound in
 // step, so a sound that started in them would come in mid-way, with a hard onset, on the first heard frame; Cut ramps
@@ -35,13 +35,13 @@ namespace Worldsmith.Core.Audio
         public const double BedWindowSeconds = 1.0;
 
         /// <summary>
-        /// The most a one-shot may be heard over the beds' median level across the film so far (dB): their median tenth of a
-        /// second, counting only tenths where a bed sounds (QuietBed). Round 13 (A2): held only to the last second's beds,
-        /// which are loud at a rise, the rises stood +9.2 and +8.7 dB over the film's median.
+        /// The most a one-shot may be heard over the mix's median level across the film so far (dB, MixMedian): its median
+        /// tenth of a second, counting only tenths that aren't silent (QuietBed). Round 13 (A2): held only to the last
+        /// second's beds, which are loud at a rise, the rises stood +9.2 and +8.7 dB over the film's median.
         /// </summary>
         public const double MedianCeilingDb = 6.0;
 
-        /// <summary>Tenths of a second of beds needed before their median is a measure (MedianCeilingDb): a second's worth.</summary>
+        /// <summary>Tenths of a second mixed before their median is a measure (MedianCeilingDb): a second's worth.</summary>
         public const int MedianLeastWindows = 10;
 
         /// <summary>Seconds over which a one-shot's loudest moment is measured.</summary>
@@ -63,10 +63,10 @@ namespace Worldsmith.Core.Audio
         private double _bedEnergy;   // sum of the squares of both channels of the beds over _bedChunks
         private int _bedFrames;
         private readonly Dictionary<float[], double> _loudest = new Dictionary<float[], double>();
-        private readonly List<double> _bedWindows = new List<double>(); // each tenth of a second of beds mixed: RMS of each channel
+        private readonly List<double> _mixWindows = new List<double>(); // each tenth of a second mixed: RMS of each channel
         private double _windowEnergy;
         private int _windowFrames;
-        private double _median = -1.0;   // the beds' median level, or below zero while it needs working out again
+        private double _median = -1.0;   // the mix's median level, or below zero while it needs working out again
 
         public FilmMix(int sampleRate)
         {
@@ -84,16 +84,16 @@ namespace Worldsmith.Core.Audio
         public double BedLevel => _bedFrames > 0 ? Math.Sqrt(_bedEnergy / (2.0 * _bedFrames)) : 0.0;
 
         /// <summary>
-        /// The beds' median level across everything mixed so far: the median of their tenths of a second (LevelWindowSeconds)
-        /// in which a bed sounded, RMS of each channel; 0 until there are MedianLeastWindows of them.
+        /// The mix's median level across everything mixed so far, as a judge measures a film's: the median of its tenths of a
+        /// second (LevelWindowSeconds) that weren't silent, RMS of each channel; 0 until there are MedianLeastWindows of them.
         /// </summary>
-        public double BedMedian
+        public double MixMedian
         {
             get
             {
-                if (_bedWindows.Count < MedianLeastWindows) return 0.0;
+                if (_mixWindows.Count < MedianLeastWindows) return 0.0;
                 if (_median >= 0.0) return _median;
-                var sorted = new List<double>(_bedWindows);
+                var sorted = new List<double>(_mixWindows);
                 sorted.Sort();
                 var mid = sorted.Count / 2;
                 _median = sorted.Count % 2 == 1 ? sorted[mid] : 0.5 * (sorted[mid - 1] + sorted[mid]);
@@ -104,8 +104,8 @@ namespace Worldsmith.Core.Audio
         /// <summary>
         /// Starts a one-shot: mono samples at their own rate, played back faster for pitch above 1, at the given
         /// gain and pan (-1 left, 0 centre, 1 right, equal-power). It is held to the ceiling: if its loudest moment would
-        /// be heard more than CeilingDb over the beds of the last second, or more than MedianCeilingDb over the beds'
-        /// median across the film so far (BedMedian), it plays that much quieter.
+        /// be heard more than CeilingDb over the beds of the last second, or more than MedianCeilingDb over the mix's
+        /// median across the film so far (MixMedian), it plays that much quieter.
         /// </summary>
         public void Play(float[] samples, int rate, float gain, float pitch, float pan)
         {
@@ -116,7 +116,7 @@ namespace Worldsmith.Core.Audio
             {
                 var heard = Loudest(samples, rate) * Math.Sqrt((l * (double)l + r * (double)r) / 2.0);
                 var ceiling = bed * Math.Pow(10.0, CeilingDb / 20.0);
-                var median = BedMedian;
+                var median = MixMedian;
                 if (median > QuietBed) ceiling = Math.Min(ceiling, median * Math.Pow(10.0, MedianCeilingDb / 20.0));
                 if (heard > ceiling)
                 {
@@ -196,6 +196,7 @@ namespace Worldsmith.Core.Audio
             NoteBeds(output, frames);
             for (var i = _voices.Count - 1; i >= 0; i--)
                 if (!Mix(_voices[i], output, frames)) _voices.RemoveAt(i);
+            NoteMix(output, frames);
             return output;
         }
 
@@ -215,15 +216,19 @@ namespace Worldsmith.Core.Audio
                 _bedFrames -= old.frames;
             }
             if (_bedEnergy < 0.0) _bedEnergy = 0.0; // rounding
-            // And to the film's tenths of a second of beds, whose median the second ceiling is measured against.
-            _windowEnergy += energy;
+        }
+
+        /// <summary>Adds the whole mix just rendered to the film's tenths of a second, whose median the second ceiling is measured against.</summary>
+        private void NoteMix(float[] output, int frames)
+        {
+            for (var i = 0; i < frames * 2; i++) _windowEnergy += Square(output[i]);
             _windowFrames += frames;
             var tenth = Math.Max(1, (int)Math.Round(LevelWindowSeconds * SampleRate));
             if (_windowFrames < tenth) return;
             var level = Math.Sqrt(_windowEnergy / (2.0 * _windowFrames));
             if (level > QuietBed)
             {
-                _bedWindows.Add(level);
+                _mixWindows.Add(level);
                 _median = -1.0;
             }
             _windowEnergy = 0.0;

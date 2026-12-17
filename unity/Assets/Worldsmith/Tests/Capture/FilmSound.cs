@@ -180,7 +180,7 @@ namespace Worldsmith.Tests
             var mixFlaw = FilmMaster.Flaw(mixed, 2, _rate);
             var useEngine = mixFlaw != null && engineFlaw == null;
             Debug.Log($"[DemoCapture] Sound: {_kept} frames kept, {_played} one-shots mixed ({_mix.Held} held to the ceilings of " +
-                      $"{FilmMix.CeilingDb:0} dB over the beds and {FilmMix.MedianCeilingDb:0} dB over their median), {_cuts} cuts past unheard frames " +
+                      $"{FilmMix.CeilingDb:0} dB over the beds and {FilmMix.MedianCeilingDb:0} dB over the film's median so far), {_cuts} cuts past unheard frames " +
                       $"faded in. Engine recording {heard.Length / 2} samples " +
                       $"(peak {heardPeak:F4}, true peak {FilmMaster.TruePeak(heard, 2):F4}), frame-locked mix {mixed.Length / 2} samples " +
                       $"(peak {Loudness.Peak(mixed):F4}), expected {expected / 2}.");
