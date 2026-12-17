@@ -4526,9 +4526,12 @@ namespace Worldsmith.Tests
         // Each building on the island (its HandTargetable piece) and the box of its meshes in the world, for LandmarkClearOfEdges.
         private readonly List<(string name, Bounds box)> _edgeBuildings = new List<(string name, Bounds box)>();
 
-        private void EdgeBuildings()
+        private void EdgeBuildings() => EdgeBuildings(_edgeBuildings);
+
+        private void EdgeBuildings(List<(string name, Bounds box)> into)
         {
-            _edgeBuildings.Clear();
+            into.Clear();
+            if (_app == null) return;
             var island = _app.director != null ? _app.director.island : null;
             if (island == null) return;
             foreach (var t in island.GetComponentsInChildren<HandTargetable>())
@@ -4542,7 +4545,7 @@ namespace Worldsmith.Tests
                     if (!found) { b = r.bounds; found = true; }
                     else b.Encapsulate(r.bounds);
                 }
-                if (found) _edgeBuildings.Add(($"the {(string.IsNullOrEmpty(t.displayName) ? "building" : t.displayName)}", b));
+                if (found) into.Add(($"the {(string.IsNullOrEmpty(t.displayName) ? "building" : t.displayName)}", b));
             }
         }
 
@@ -7190,7 +7193,8 @@ namespace Worldsmith.Tests
                       $"{_cropWide} letterboxed whole (at most {VerticalMostWide} to pass); no crop cuts a word; " +
                       $"{_cropSubjects} with a declared subject, kept whole ({_cropSubjectAlone} round it alone, the island let go); " +
                       $"{_cropIslandShots} held the island whole, and their crops kept at least {_cropIslandLeast:P0} of it " +
-                      $"(at least {CropIslandKept:P0} to pass, {CropIslandKeptWide:P0} for a 4:5 or square crop).");
+                      $"(at least {CropIslandKept:P0} to pass, {CropIslandKeptWide:P0} for a 4:5 or square crop); " +
+                      $"{_cropHousesNudged} slid off a building they cut, {_cropHousesLeftCut} still showing one cut.");
             if (_cropWide > VerticalMostWide)
             {
                 var what = $"vertical: {_cropWide} of {_cropShots} shots letterboxed whole, over {VerticalMostWide}";
@@ -7411,6 +7415,30 @@ namespace Worldsmith.Tests
             _cropWordOthers.Clear();
             _cropOtherKeys.Clear();
             _cropWordKeys.Clear();
+            _cropHouses.Clear();
+            _cropHouseKeys.Clear();
+            EdgeBuildings(_cropHouseBoxes);
+        }
+
+        // The island's buildings over the shot, each check's span across the frame as the camera stood (not clipped to the
+        // frame, so one the film's own frame cuts is known cut): round 30's bridge crop cut the island's houses at its edge.
+        private readonly List<(string name, Bounds box)> _cropHouseBoxes = new List<(string name, Bounds box)>();
+        private readonly List<CropSpan> _cropHouses = new List<CropSpan>();
+        private readonly HashSet<long> _cropHouseKeys = new HashSet<long>();
+        private readonly List<Vector3> _cropHousePoints = new List<Vector3>();
+        private int _cropHousesNudged, _cropHousesLeftCut;
+
+        /// <summary>Adds each building's span across the frame, as the camera stands, to the shot's houses.</summary>
+        private void NoteCropHouses()
+        {
+            foreach (var (_, b) in _cropHouseBoxes)
+            {
+                _cropHousePoints.Clear();
+                AddCorners(b, _cropHousePoints);
+                if (!ViewRect(_cropHousePoints, out var r) || r.width <= 1e-5f || r.yMax < 0f || r.yMin > 1f || r.xMax <= 0f || r.xMin >= 1f) continue;
+                var key = (long)Mathf.RoundToInt(r.xMin * 1000f) * 100003L + Mathf.RoundToInt(r.xMax * 1000f);
+                if (_cropHouseKeys.Add(key)) _cropHouses.Add(new CropSpan(r.xMin, r.xMax));
+            }
         }
 
         /// <summary>Widens the shot's spans by every text on show this check (the part of it inside the frame) and every slip up.</summary>
@@ -7420,6 +7448,7 @@ namespace Worldsmith.Tests
         private void NoteCrop()
         {
             if (_cropStart < 0) return;
+            NoteCropHouses();
             foreach (var (text, rect, kind) in _shown)
             {
                 var x0 = Mathf.Clamp01(rect.xMin);
@@ -7730,6 +7759,38 @@ namespace Worldsmith.Tests
                     }
                 }
             }
+            // Round 30's bridge crop cut the island's houses at its edge. A crop that shows a building cut (by its own edge,
+            // or one the film's frame cuts that it reaches) is slid to the place nearest it that shows fewer cut, where that
+            // place still holds whole all the chosen crop held whole, keeps as much of the island and cuts no word.
+            var housesNote = "";
+            if (why != null && share < 1f && _cropHouses.Count > 0)
+            {
+                var half0 = share * 0.5f;
+                var cutBefore = VerticalCrop.ShownCut(centre, half0, _cropHouses);
+                if (cutBefore > 0)
+                {
+                    var keepAll = CropSpan.None;
+                    foreach (var part in new[] { must, subject, _cropSlips, _cropCards, _cropWorld, view, aim })
+                        if (!part.InFrame().Empty && VerticalCrop.Whole(part, centre, half0)) keepAll = keepAll.With(part);
+                    var least = 1f;
+                    foreach (var h in _cropHeld) least = Mathf.Min(least, VerticalCrop.Kept(h, centre, half0));
+                    var held = _cropHeld.Count > 0 ? _cropHeld : null;
+                    if (VerticalCrop.Nudge(centre, share, keepAll, CropMargin, held, least, others, _cropHouses, out var better)
+                        || VerticalCrop.Nudge(centre, share, keepAll, 0f, held, least, others, _cropHouses, out better))
+                    {
+                        housesNote = $"; slid from {centre:F2} so it shows {VerticalCrop.ShownCut(better, half0, _cropHouses)} building(s) cut, not {cutBefore}";
+                        centre = better;
+                        _cropHousesNudged++;
+                    }
+                    var cutAfter = VerticalCrop.ShownCut(centre, half0, _cropHouses);
+                    if (cutAfter > 0)
+                    {
+                        _cropHousesLeftCut++;
+                        if (housesNote.Length == 0)
+                            housesNote = $"; {cutAfter} building(s) shown cut at its edge (no place that holds what it must shows fewer)";
+                    }
+                }
+            }
             // Still nothing: a subject the camera carries across the frame is followed frame by frame (the end's name).
             if (why == null && hasSubject && FollowCrop(start)) return;
             if (why != null && hold < CropIslandHold) _cropWideHold++;
@@ -7791,14 +7852,14 @@ namespace Worldsmith.Tests
                 var round = why == "slip" ? $"its speech slip and speaker ({_cropSlips.Min:F2} to {_cropSlips.Max:F2})"
                     : subjectAlone ? $"its subject, {_cropSubjectNow.What} ({subject.Min:F2} to {subject.Max:F2}), the island let go"
                     : "its aim, the world's words and the cards";
-                Debug.Log($"[DemoCapture] Vertical: {_cropLabel} shows {_cropMin:F2} to {_cropMax:F2} across the frame; cropped at {centre:F2} round {round}{(byWord ? prose : "")}, no word cut.");
+                Debug.Log($"[DemoCapture] Vertical: {_cropLabel} shows {_cropMin:F2} to {_cropMax:F2} across the frame; cropped at {centre:F2} round {round}{(byWord ? prose : "")}, no word cut{housesNote}.");
             }
             else if (why == "island")
                 Debug.Log($"[DemoCapture] Vertical: {_cropLabel} keeps {_cropMin:F2} to {_cropMax:F2} across the frame{(_cropBook ? " (a book wide)" : "")}; cropped to 9:16 at {centre:F2} " +
-                          $"round the island ({world.Min:F2} to {world.Max:F2}, at least {hold:P0} of it in every frame){WorldWords(must)}{prose}.");
+                          $"round the island ({world.Min:F2} to {world.Max:F2}, at least {hold:P0} of it in every frame){WorldWords(must)}{prose}{housesNote}.");
             else if (why == "square" || why == "portrait")
                 Debug.Log($"[DemoCapture] Vertical: {_cropLabel} keeps {_cropMin:F2} to {_cropMax:F2} across the frame, wider than a 9:16 crop; " +
-                          $"cropped {(why == "square" ? "square" : "4:5")} at {centre:F2}{kept}{WorldWords(must)}{(byWord ? prose : "")}, no word cut.");
+                          $"cropped {(why == "square" ? "square" : "4:5")} at {centre:F2}{kept}{WorldWords(must)}{(byWord ? prose : "")}, no word cut{housesNote}.");
             else if (why == null)
                 Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel} letterboxed: {LetterboxReason(must, world, view)}" +
                                  $"{(hasSubject ? $"; its subject, {_cropSubjectNow.What} ({subject.Min:F2} to {subject.Max:F2}), fits no crop of its own and is kept whole" : "")}.");
