@@ -3,8 +3,8 @@
 // across with the paper only as far as letters still read (GlyphsLeast), and are gone by the time the paper is under
 // half its width, so the last of the roll is a short strip of paper closing on its thread (round 11 filmed four slips
 // closing as empty full-size cards; round 21's roll squeezed the words to 30% of their width before they faded, then
-// showed a bare sliver). The paper itself fades over the roll's last PaperFadeFrom (round 14, V9: four slips still
-// lingered as blank cards once their words had gone, and the capture saved one as a still).
+// showed a bare sliver). The paper itself fades with the words and is gone a few frames after them (PaperFadeFrom to
+// PaperGoneAt; round 14, V9: four slips still lingered as blank cards once their words had gone).
 // One curve does both: Shape(a) for a from 1 (whole) down to 0 (gone). Closing runs it over CloseSeconds; opening runs
 // the same curve the other way over OpenSeconds (six frames of the 30 fps film). Engine-free and tested; VillagerView
 // uses it.
@@ -33,12 +33,18 @@ namespace Worldsmith.Core.Design
         public const float PinchFrom = 0.2f;
 
         /// <summary>
-        /// The paper fades out over this last share of the roll (and in over the first of the unroll): it starts while the
-        /// last of the words is fading, so the paper is already thinning when they go and no bare card is left. Round 14
-        /// asked for about the last 30%; from there a bare strip would still show, near opaque, for five frames after the words
-        /// went.
+        /// The paper fades out from this share of the roll (and in to it as it unrolls): as the words begin to fade, so the
+        /// paper thins with them and no bare card is left. Round 14 asked for about the last 30%; round 25 faded it over the
+        /// last 60%, which still left it near opaque when the words went (87%), and a blank card showed for six or seven frames
+        /// after them (the rain close, 1370).
         /// </summary>
-        public const float PaperFadeFrom = 0.6f;
+        public const float PaperFadeFrom = 0.7f;
+
+        /// <summary>
+        /// ... and is gone by this share of the roll: three or four frames of the 30 fps close after the words (gone at about
+        /// 0.47 of the roll, under a tenth of their strength from about 0.51), so a slip never outlives its words as a card.
+        /// </summary>
+        public const float PaperGoneAt = 0.32f;
 
         /// <summary>A hair of time, seconds: a frame clock that lands on the sixth frame a little short still opens whole.</summary>
         private const float Slack = 1e-3f;
@@ -54,7 +60,7 @@ namespace Worldsmith.Core.Design
             public readonly float Words;
             /// <summary>The share of their width the words are drawn at: Across, but never under GlyphsLeast.</summary>
             public readonly float Glyphs;
-            /// <summary>How opaque the paper is, 0..1: whole until the roll's last PaperFadeFrom.</summary>
+            /// <summary>How opaque the paper is, 0..1: whole down to PaperFadeFrom of the roll, gone at PaperGoneAt.</summary>
             public readonly float Paper;
 
             public Shape(float across, float up, float words, float glyphs, float paper = 1f)
@@ -76,14 +82,14 @@ namespace Worldsmith.Core.Design
         /// The slip at <paramref name="a"/> of its roll (1: whole, 0: rolled away). The width eases (slow at both ends, so
         /// the words have room while they are whole and the last sliver is brief), the words fade as the paper narrows from
         /// WordsWholeAcross to WordsGoneAcross of its width, squeezed with it no further than GlyphsLeast, the height
-        /// pinches in over the last PinchFrom, and the paper fades over the last PaperFadeFrom.
+        /// pinches in over the last PinchFrom, and the paper fades from PaperFadeFrom to PaperGoneAt.
         /// </summary>
         public static Shape At(float a)
         {
             a = Clamp01(a);
             var across = Smooth(0f, 1f, a);
             return new Shape(across, Smooth(0f, PinchFrom, a), Smooth(WordsGoneAcross, WordsWholeAcross, across),
-                             Math.Max(across, GlyphsLeast), Smooth(0f, PaperFadeFrom, a));
+                             Math.Max(across, GlyphsLeast), Smooth(PaperGoneAt, PaperFadeFrom, a));
         }
 
         /// <summary>

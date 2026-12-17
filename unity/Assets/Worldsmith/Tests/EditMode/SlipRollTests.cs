@@ -125,17 +125,43 @@ namespace Worldsmith.Tests
                 var less = SlipRoll.At(NotBelowZero(a - 0.005f));
                 Assert.LessOrEqual(less.Paper, s.Paper + 1e-6f, $"the paper's fade turns back at {a:0.000}");
             }
-            // Closing at 30 fps, the bare strip shows at over half strength for no more than three frames.
+            // Closing at 30 fps, the bare strip never shows at over half strength.
             var bare = 0;
             for (var f = 0; f <= 18; f++)
             {
                 var s = SlipRoll.At(SlipRoll.Roll(4f, f * Frame));
                 if (s.Words <= 0f && s.Paper > 0.5f) bare++;
             }
-            Assert.LessOrEqual(bare, 3, "frames of a bare strip");
+            Assert.AreEqual(0, bare, "frames of a bare strip");
             Assert.AreEqual(0f, SlipRoll.At(0f).Paper, 1e-6);
             Assert.IsTrue(SlipRoll.At(1f).Whole);
             Assert.IsFalse(SlipRoll.At(0.95f * SlipRoll.PaperFadeFrom).Whole, "a fading slip is not whole");
+        }
+
+        [Test]
+        public void ThePaperIsGoneWithinFourFramesOfTheWords()
+        {
+            // Round 25's film (the rain close, 1370): the words went with the paper still 87% opaque, and a blank card rolled
+            // on for six or seven frames. Closing at 30 fps, frame by frame: from the first frame the words are under a tenth
+            // of their strength to the first with no paper left is at most four frames, and the paper is under half when the
+            // words are gone.
+            int wordsGone = -1, paperGone = -1;
+            for (var f = 0; f <= 18; f++)
+            {
+                var s = SlipRoll.At(SlipRoll.Roll(4f, SlipRoll.CloseSeconds - f * Frame));
+                if (wordsGone < 0 && s.Words < 0.1f) wordsGone = f;
+                if (paperGone < 0 && s.Paper <= 0f) paperGone = f;
+                if (s.Words <= 0f) Assert.Less(s.Paper, 0.5f, $"frame {f}: the words are gone and the paper is at {s.Paper:P0}");
+            }
+            Assert.GreaterOrEqual(wordsGone, 0);
+            Assert.GreaterOrEqual(paperGone, wordsGone, "the paper goes after its words, not before");
+            Assert.LessOrEqual(paperGone - wordsGone, 4, $"the paper outlived its words by {paperGone - wordsGone} frames");
+            // While the words are whole the paper is too: no see-through slip behind a line being read.
+            for (var a = 0f; a <= 1.0001f; a += 0.005f)
+            {
+                var s = SlipRoll.At(a);
+                if (s.Words >= 1f) Assert.AreEqual(1f, s.Paper, 1e-6, $"at {a:0.000} whole words on a thinning paper");
+            }
         }
 
         [Test]
@@ -143,12 +169,14 @@ namespace Worldsmith.Tests
         {
             Assert.IsFalse(SlipRoll.At(1f).Rolling, "whole");
             Assert.IsFalse(SlipRoll.At(0f).Rolling, "gone");
-            for (var a = 0.05f; a < 0.999f; a += 0.05f) Assert.IsTrue(SlipRoll.At(a).Rolling, $"at {a:0.00}");
-            // Its rolling frames are the open's six and the close's 18: a still waits through them, never longer.
+            // Rolling while any of its paper shows; once the paper has faded (PaperGoneAt) nothing of it is drawn.
+            for (var a = 0.05f; a < 0.999f; a += 0.05f)
+                Assert.AreEqual(a > SlipRoll.PaperGoneAt, SlipRoll.At(a).Rolling, $"at {a:0.00}");
+            // Its rolling frames are at most the open's six and the close's 18: a still waits through them, never longer.
             var rolling = 0;
             for (var f = 0; f < 150; f++) if (SlipRoll.At(SlipRoll.Roll(f * Frame, 5f - f * Frame)).Rolling) rolling++;
             Assert.LessOrEqual(rolling, 6 + 18);
-            Assert.GreaterOrEqual(rolling, 6 + 18 - 3);
+            Assert.GreaterOrEqual(rolling, 4 + 12 - 2);
         }
 
         private static float NotBelowZero(float x) => x < 0f ? 0f : x;
