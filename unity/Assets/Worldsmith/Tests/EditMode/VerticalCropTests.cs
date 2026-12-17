@@ -174,5 +174,52 @@ namespace Worldsmith.Tests
             Assert.IsFalse(VerticalCrop.TryHold(Span.None, new List<Span> { new Span(0.40f, 0.80f) }, 0.92f, Share, Margin, NoOthers, out _));
             Assert.IsFalse(VerticalCrop.TryHold(Span.None, new List<Span>(), 0.92f, Share, Margin, NoOthers, out _), "no island, no crop round it");
         }
+    
+        private static VerticalCrop.Glyph G(char c, int line, float x0, float x1) => new VerticalCrop.Glyph(c, line, new Span(x0, x1));
+
+        [Test]
+        public void ATextSplitsIntoItsWordsBySpacesAndLines()
+        {
+            // "Ab cd" over "ef": three words; the space and a line's end each end one.
+            var glyphs = new List<VerticalCrop.Glyph>
+            {
+                G('A', 0, 0.10f, 0.12f), G('b', 0, 0.12f, 0.14f), G(' ', 0, 0.14f, 0.15f), G('c', 0, 0.15f, 0.17f), G('d', 0, 0.17f, 0.19f),
+                G('e', 1, 0.10f, 0.12f), G('f', 1, 0.12f, 0.13f),
+            };
+            var words = new List<Span>();
+            VerticalCrop.Words(glyphs, words);
+            Assert.AreEqual(3, words.Count);
+            Assert.AreEqual(0.10f, words[0].Min, 1e-6); Assert.AreEqual(0.14f, words[0].Max, 1e-6);
+            Assert.AreEqual(0.15f, words[1].Min, 1e-6); Assert.AreEqual(0.19f, words[1].Max, 1e-6);
+            Assert.AreEqual(0.10f, words[2].Min, 1e-6); Assert.AreEqual(0.13f, words[2].Max, 1e-6);
+            // Nothing in, nothing out; spaces alone make no word.
+            words.Clear();
+            VerticalCrop.Words(new List<VerticalCrop.Glyph> { G(' ', 0, 0.1f, 0.2f), G('\n', 0, 0.2f, 0.2f) }, words);
+            Assert.AreEqual(0, words.Count);
+            VerticalCrop.Words(null, words);
+            Assert.AreEqual(0, words.Count);
+        }
+
+        [Test]
+        public void APagesProseLetGoWordByWordFreesACropRoundTheIsland()
+        {
+            // Round 25's living wide: the sentence (0.33..0.55) stands over the island's left side (0.50..0.80), so every
+            // window that keeps 92% of the island cuts it as a block. Word by word ("A fishing village / built on the slopes"),
+            // a window can stand in the gap between two words, every word kept whole or left out whole.
+            var island = new List<Span> { new Span(0.50f, 0.80f) };
+            var block = new List<Span> { new Span(0.33f, 0.55f) };
+            Assert.IsFalse(VerticalCrop.TryHold(Span.None, island, 0.92f, Share, Margin, block, out _));
+            var words = new List<Span>
+            {
+                new Span(0.33f, 0.35f), new Span(0.36f, 0.44f), new Span(0.45f, 0.48f),
+                new Span(0.33f, 0.38f), new Span(0.39f, 0.41f), new Span(0.42f, 0.47f), new Span(0.49f, 0.55f),
+            };
+            Assert.IsTrue(VerticalCrop.TryHold(Span.None, island, 0.92f, Share, Margin, words, out var c));
+            Assert.AreEqual(0, VerticalCrop.Cuts(c, Share / 2f, words), "no word cut");
+            Assert.GreaterOrEqual(VerticalCrop.Kept(island[0], c, Share / 2f), 0.92f - 1e-4f);
+            // Where every gap between words falls inside another line's word, there is still no crop.
+            var dense = new List<Span> { new Span(0.33f, 0.47f), new Span(0.44f, 0.55f) };
+            Assert.IsFalse(VerticalCrop.TryHold(Span.None, island, 0.92f, Share, Margin, dense, out _));
+        }
     }
 }

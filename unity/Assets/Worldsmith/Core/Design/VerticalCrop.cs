@@ -160,6 +160,46 @@ namespace Worldsmith.Core.Design
             return Cuts(c, half, others) == 0;
         }
 
+        /// <summary>One drawn letter of a text: the character, the line it is set on, and its span across the frame.</summary>
+        public readonly struct Glyph
+        {
+            public readonly char Char;
+            public readonly int Line;
+            public readonly Span Span;
+
+            public Glyph(char c, int line, Span span)
+            {
+                Char = c;
+                Line = line;
+                Span = span;
+            }
+        }
+
+        /// <summary>
+        /// The words of a text across the frame, added to <paramref name="into"/>: each run of glyphs, in order, on one line
+        /// with no space between them, as one span. A crop may let a page's prose go a word at a time (every word whole or
+        /// left out whole) where its whole block would be cut: round 25's living wide letterboxed because no crop round the
+        /// island could leave the sentence above it out whole. Glyphs with no width (spaces) end a word and are not one.
+        /// </summary>
+        public static void Words(IReadOnlyList<Glyph> glyphs, List<Span> into)
+        {
+            if (glyphs == null || into == null) return;
+            var word = Span.None;
+            var line = int.MinValue;
+            foreach (var g in glyphs)
+            {
+                var blank = char.IsWhiteSpace(g.Char) || g.Span.Empty;
+                if (blank || g.Line != line)
+                {
+                    if (!word.Empty) into.Add(word);
+                    word = Span.None;
+                }
+                line = g.Line;
+                if (!blank) word = word.With(g.Span);
+            }
+            if (!word.Empty) into.Add(word);
+        }
+
         /// <summary>How many of <paramref name="others"/> a window centred at <paramref name="c"/> cuts.</summary>
         public static int Cuts(float c, float half, IReadOnlyList<Span> others)
         {
