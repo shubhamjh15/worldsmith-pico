@@ -80,7 +80,9 @@ namespace Worldsmith.World
         // world does something of its own (round 11: the extra worlds read as the kit in new colours).
         private readonly List<Renderer> _shards = new List<Renderer>();
         private readonly List<float> _shardPhase = new List<float>();
-        private const float SingPeriod = 3.2f, SingLeast = 0.06f, SingMost = 0.3f;
+        private readonly List<float> _shardOut = new List<float>(); // how far out from the middle spire, a share of the bed's radius
+        // The slow song's own numbers are CrystalSing's. When the reef was last sung out (SingOut), or below zero.
+        private float _sungAt = -100f;
 
         // The sheet around the island.
         private readonly List<Transform> _seaPieces = new List<Transform>();
@@ -480,6 +482,7 @@ namespace Worldsmith.World
                 // Each sings a beat after the one nearer the middle, so the swell runs outward across the bed.
                 _shards.Add(spire.GetComponent<Renderer>());
                 _shardPhase.Add(d / Mathf.Max(radius, 1e-4f) * 1.6f + i * 0.35f);
+                _shardOut.Add(d / Mathf.Max(radius, 1e-4f));
             }
         }
 
@@ -887,8 +890,9 @@ namespace Worldsmith.World
         private static readonly int EmissionId = Shader.PropertyToID("_Emission");
 
         /// <summary>
-        /// The crystals sing: each spire's own light (by day and night alike) swells and ebbs, softly, every SingPeriod
-        /// seconds, a little later the further it stands from the middle one.
+        /// The crystals sing: each spire's own light (by day and night alike) swells and ebbs, softly, every
+        /// CrystalSing.Period seconds, a little later the further it stands from the middle one; and for a few seconds after
+        /// SingOut, the whole bed swells up toward CrystalSing.SwellMost, running out from the middle spire.
         /// </summary>
         private void Sing(float time)
         {
@@ -896,11 +900,29 @@ namespace Worldsmith.World
             {
                 var r = _shards[i];
                 if (r == null) continue;
-                var wave = 0.5f + 0.5f * Mathf.Sin((time / SingPeriod) * Mathf.PI * 2f - _shardPhase[i]);
-                // Eased toward its peak, so each shard holds dim most of the time and brightens briefly, like a struck glass.
-                SetEmission(r, Mathf.Lerp(SingLeast, SingMost, wave * wave * wave));
+                var out01 = i < _shardOut.Count ? _shardOut[i] : 0f;
+                SetEmission(r, CrystalSing.Light(time, _shardPhase[i], time - _sungAt, out01));
             }
         }
+
+        /// <summary>Whether this island has crystals that sing (the Glass Reef's spires).</summary>
+        public bool Sings => _shards.Count > 0;
+
+        /// <summary>
+        /// The reef sings out once: every spire's light swells to CrystalSing.SwellMost over CrystalSing.SwellRise seconds,
+        /// from the middle spire outward, holds, and gives back to the slow song. Round 12's film (V6, 1:31.0) couldn't see
+        /// the slow song at all (the spires' brightness moved about 4% over the push in); the film sings it out at the push
+        /// in's first frame, under a glass chime (FolioAudio.Glass). False, and nothing sings, on an island without crystals.
+        /// </summary>
+        public bool SingOut()
+        {
+            if (_shards.Count == 0) return false;
+            _sungAt = Time.time;
+            return true;
+        }
+
+        /// <summary>The middle spire's foot, in world space, where the song starts; the bed's own place without one.</summary>
+        public Vector3 SongAt => _shards.Count > 0 && _shards[0] != null ? _shards[0].transform.position : transform.position;
 
         private static void SetEmission(Renderer r, float emission)
         {

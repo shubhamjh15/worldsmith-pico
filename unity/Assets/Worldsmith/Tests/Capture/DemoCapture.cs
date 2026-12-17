@@ -2425,6 +2425,14 @@ namespace Worldsmith.Tests
         private const float MoreWorldLandmarkSeconds = 1.1f;
         private const float LandmarkFrom = 1.45f, LandmarkRise = 0.55f;
         private const float LandmarkLeastPitch = 25f, LandmarkMostPitch = 35f;
+        // Round 12 (V6, 1:31.0): that band, right for the Star Stone, turned the Glass Reef's low look up its spires (round
+        // 11) into a look down on them. A drawn landmark taller than it is wide (TallLandmark: the reef's spires, a peak) is
+        // pushed in on TallLandmarkLower degrees lower, from TallRise, its pitch held to the same band moved down as far;
+        // when no turn from there has it in plain sight with the frame on the desk, it goes back to the usual rise and band.
+        private const float TallLandmarkLower = 12f;
+        private static readonly float TallRise = Mathf.Tan((Mathf.Atan(LandmarkRise) * Mathf.Rad2Deg - TallLandmarkLower) * Mathf.Deg2Rad);
+        /// <summary>The push in's rise now (height over distance): LandmarkRise, or TallRise for a tall landmark.</summary>
+        private float _landmarkRise = LandmarkRise;
         private const float LandmarkNearest = 0.2f, LandmarkFarthest = 0.55f;
         private const float LandmarkContext = 2.2f, LandmarkContextLeast = 0.05f;
         /// <summary>A world with no drawn landmark (a volcano, a peak, crystals) is pushed in on its tallest kind of building.</summary>
@@ -2785,35 +2793,60 @@ namespace Worldsmith.Tests
             // first in plain sight.
             var turns = new[] { 0f, 15f, -15f, 30f, -30f, 45f, -45f, 60f, -60f, 90f, -90f };
             var yaw = baseYaw;
-            var distance = LandmarkDistance(aim, centre, radius, height, baseYaw);
+            var distance = 0f;
             var clear = false;
             var onDesk = false;
-            for (var pass = 0; pass < 2 && !clear; pass++)
-                foreach (var turn in turns)
-                {
-                    if (pass == 1 && Mathf.Abs(turn) > 45f) break;
-                    var y = baseYaw + turn;
-                    var d = LandmarkDistance(aim, centre, radius, height, y);
-                    if (!LandmarkSeen(LandmarkPlace(aim, y, d), centre, radius, height) ||
-                        !LandmarkSeen(LandmarkPlace(aim, y, d * LandmarkFrom), centre, radius, height)) continue;
-                    var desk = LandmarkOnDesk(aim, y, d) && LandmarkOnDesk(aim, y, d * LandmarkFrom);
-                    if (pass == 0 && !desk) continue;
-                    yaw = y;
-                    distance = d;
-                    clear = true;
-                    onDesk = desk;
-                    break;
-                }
+            // Each pass at the rise now (_landmarkRise): first the turns that keep the frame on the desk, then any in plain sight.
+            void Find(int passes)
+            {
+                yaw = baseYaw;
+                distance = LandmarkDistance(aim, centre, radius, height, baseYaw);
+                clear = onDesk = false;
+                for (var pass = 0; pass < passes && !clear; pass++)
+                    foreach (var turn in turns)
+                    {
+                        if (pass == 1 && Mathf.Abs(turn) > 45f) break;
+                        var y = baseYaw + turn;
+                        var d = LandmarkDistance(aim, centre, radius, height, y);
+                        if (!LandmarkSeen(LandmarkPlace(aim, y, d), centre, radius, height) ||
+                            !LandmarkSeen(LandmarkPlace(aim, y, d * LandmarkFrom), centre, radius, height)) continue;
+                        var desk = LandmarkOnDesk(aim, y, d) && LandmarkOnDesk(aim, y, d * LandmarkFrom);
+                        if (pass == 0 && !desk) continue;
+                        yaw = y;
+                        distance = d;
+                        clear = true;
+                        onDesk = desk;
+                        break;
+                    }
+            }
+            // A tall landmark is looked at from lower (TallLandmarkLower), but only from a turn in plain sight that keeps the
+            // frame on the desk; otherwise from the usual rise, as every other landmark.
+            var tall = TallLandmark(what, radius, height);
+            var lower = 0f;
+            if (tall)
+            {
+                _landmarkRise = TallRise;
+                Find(1);
+                if (clear && onDesk) lower = TallLandmarkLower;
+            }
+            if (lower <= 0f)
+            {
+                _landmarkRise = LandmarkRise;
+                Find(2);
+            }
+            var leastPitch = LandmarkLeastPitch - lower;
+            var mostPitch = LandmarkMostPitch - lower;
+            var landmarkRise = _landmarkRise;
             DropSightColliders();
             var from = distance * LandmarkFrom;
             Action<float> move = t =>
             {
                 var d = Mathf.Lerp(from, distance, Ease(t));
-                OrbitAt(aim, yaw, d, d * LandmarkRise);
+                OrbitAt(aim, yaw, d, d * landmarkRise);
             };
-            // KeepOnDesk may tilt it only as far as LandmarkMostPitch, and draw it in at most half its nearest distance.
-            var rise = Mathf.Atan(LandmarkRise) * Mathf.Rad2Deg;
-            _deskTiltCap = Mathf.Max(0f, LandmarkMostPitch - rise);
+            // KeepOnDesk may tilt it only as far as the band's most, and draw it in at most half its nearest distance.
+            var rise = Mathf.Atan(landmarkRise) * Mathf.Rad2Deg;
+            _deskTiltCap = Mathf.Max(0f, mostPitch - rise);
             _deskInCap = Mathf.Min(DeskMostIn, distance * 0.5f);
             float pitchLeast = float.MaxValue, pitchMost = float.MinValue;
             Action<int> pitch = _ =>
@@ -2824,6 +2857,15 @@ namespace Worldsmith.Tests
             };
             HushAllSlips();
             _eachFrame = HushAllSlips;
+            // The Glass Reef sings out on the push in's first frame, under a soft glass chime: round 12 (V6, 1:31.0) filmed
+            // its slow song moving the spires' brightness about 4%, which nobody could see (BiomeDressing.SingOut).
+            var sang = false;
+            var island = _app.director != null ? _app.director.island : null;
+            if (island != null && island.SingOut(out var songAt))
+            {
+                sang = true;
+                if (_app.sound != null) _app.sound.Glass(songAt);
+            }
             try
             {
                 yield return Shot(MoreWorldLandmarkSeconds, move, afterFrame: pitch);
@@ -2835,20 +2877,34 @@ namespace Worldsmith.Tests
             }
             w.Closing = _ => move(1f);
             w.ClosingFit = false;
+            var low = lower > 0f ? $", a tall landmark looked at {lower:F0} degrees lower" : tall ? ", a tall landmark but no lower turn kept the desk, so from the usual rise" : "";
             Debug.Log($"[DemoCapture] {w.Mark}: pushed in on {what} from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; straight on")}" +
-                      $"{(clear && !onDesk ? ", no clear turn kept on the desk" : "")}), from {from:F2} m to {distance:F2} m, " +
-                      $"pitched {pitchLeast:F1} to {pitchMost:F1} degrees down.");
-            if (pitchLeast < LandmarkLeastPitch - 0.5f || pitchMost > LandmarkMostPitch + 0.5f)
+                      $"{(clear && !onDesk ? ", no clear turn kept on the desk" : "")}{low}), from {from:F2} m to {distance:F2} m, " +
+                      $"pitched {pitchLeast:F1} to {pitchMost:F1} degrees down{(sang ? $"; its crystals sang out to {Worldsmith.Core.Design.CrystalSing.SwellMost:F1} over {Worldsmith.Core.Design.CrystalSing.SwellRise:F1} s under a glass chime" : "")}.");
+            if (pitchLeast < leastPitch - 0.5f || pitchMost > mostPitch + 0.5f)
                 _subjectFailures.Add($"{w.Mark}: the push in on {what} pitched {pitchLeast:F1} to {pitchMost:F1} degrees down, " +
-                                     $"not {LandmarkLeastPitch:F0} to {LandmarkMostPitch:F0}");
+                                     $"not {leastPitch:F0} to {mostPitch:F0}");
         }
 
         /// <summary>Whether the push in's pose at this yaw and distance keeps every corner of the frame on the desk (or the room isn't open). Moves the camera.</summary>
         private bool LandmarkOnDesk(Vector3 aim, float yaw, float distance)
         {
             if (!_roomOpen || _table == null) return true;
-            OrbitAt(aim, yaw, distance, distance * LandmarkRise);
+            OrbitAt(aim, yaw, distance, distance * _landmarkRise);
             return !CornersPastDesk();
+        }
+
+        /// <summary>
+        /// Whether a push in's landmark is a tall one, looked at from lower (TallLandmarkLower): a drawn landmark (crystal
+        /// spires, a peak) or one taller than it is wide. Never a building (the Star Stone keeps the band that suits it).
+        /// </summary>
+        private bool TallLandmark(string what, float radius, float height)
+        {
+            if (what != "its landmark") return false;
+            var shape = _app.director != null && _app.director.island != null ? _app.director.island.Shape : null;
+            if (shape != null && (shape.Landmark == Worldsmith.Core.Design.Landmark.Crystals || shape.Landmark == Worldsmith.Core.Design.Landmark.Peak))
+                return true;
+            return height > 2f * radius;
         }
 
         /// <summary>How far the camera looks down, degrees below the anchor's level.</summary>
@@ -2914,7 +2970,7 @@ namespace Worldsmith.Tests
         }
 
         private Vector3 LandmarkPlace(Vector3 aim, float yaw, float distance) =>
-            aim + Quaternion.AngleAxis(yaw, _anchor.up) * -_anchor.forward * distance + _anchor.up * (distance * LandmarkRise);
+            aim + Quaternion.AngleAxis(yaw, _anchor.up) * -_anchor.forward * distance + _anchor.up * (distance * _landmarkRise);
 
         /// <summary>
         /// How far out the push in ends at this yaw: as near as LandmarkNearest, drawn back as far as the landmark, top to
@@ -2923,7 +2979,7 @@ namespace Worldsmith.Tests
         /// </summary>
         private float LandmarkDistance(Vector3 aim, Vector3 centre, float radius, float height, float yaw)
         {
-            OrbitAt(aim, yaw, LandmarkNearest, LandmarkNearest * LandmarkRise);
+            OrbitAt(aim, yaw, LandmarkNearest, LandmarkNearest * _landmarkRise);
             var up = _anchor.up;
             var reach = Mathf.Max(radius * LandmarkContext, LandmarkContextLeast);
             var foot = centre - up * (height * 0.5f);
@@ -2935,7 +2991,7 @@ namespace Worldsmith.Tests
                 _pullPoints.Add(centre + up * (height * 0.5f) + side * radius);
             }
             var pull = PullNeeded(_pullPoints, 0.1f);
-            var along = Mathf.Sqrt(1f + LandmarkRise * LandmarkRise);
+            var along = Mathf.Sqrt(1f + _landmarkRise * _landmarkRise);
             return Mathf.Clamp(LandmarkNearest + pull / along, LandmarkNearest, LandmarkFarthest);
         }
 

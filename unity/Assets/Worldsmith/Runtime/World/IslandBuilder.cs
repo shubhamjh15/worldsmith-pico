@@ -242,6 +242,18 @@ namespace Worldsmith.World
             return true;
         }
 
+        /// <summary>
+        /// The crystals sing out once (BiomeDressing.SingOut), if this island has any; <paramref name="at"/> is the middle
+        /// spire, where a glass chime would ring. False, and nothing sings, otherwise.
+        /// </summary>
+        public bool SingOut(out Vector3 at)
+        {
+            at = transform.position;
+            if (_biome == null || !_biome.SingOut()) return false;
+            at = _biome.SongAt;
+            return true;
+        }
+
         public Transform FindStructure(string id) => id != null && _structures.TryGetValue(id, out var t) ? t : null;
 
         /// <summary>
