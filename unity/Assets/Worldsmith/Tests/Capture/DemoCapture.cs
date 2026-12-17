@@ -1118,6 +1118,7 @@ namespace Worldsmith.Tests
                       $"drawn in on {_deskInFrames} frames (at most {_deskInMost:F2} m, held short on {_deskInHeld} to keep the book framed); " +
                       $"{_deskVoidFrames} frames checked for floor past the desk's edge in a corner, at worst {_deskVoidWorst:P1} of the frame" +
                       $"{(_deskVoidWorstShot != null ? $" ({_deskVoidWorstShot})" : "")}.");
+            LogDeskFloor();
             Debug.Log($"[DemoCapture] Void: {_voidFrames} frames checked for empty black in the top band and the corners, at worst {_voidWorst:P1} of the frame" +
                       $"{(_voidWorstShot != null ? $" ({_voidWorstShot})" : "")}; {_voidFailed.Count} shots over {FrameVoid.MostShare:P1}.");
 
@@ -2146,6 +2147,10 @@ namespace Worldsmith.Tests
         /// </summary>
         private bool _fitLeafSweep;
         private Bounds? _fitLeafLoad;
+        // The leaf's sweep among FitBook's items this frame (FitItems), or null. It draws the frame back but never turns it:
+        // round 14 (V6, 1:32.8) turned the turn shot up toward the middle of the book and the upright leaf, so the book sat
+        // at 70% of the frame's height under a band of wall. The turn aims at the middle of the book's own items instead.
+        private List<Vector3> _fitLeafItem;
         private readonly List<List<Vector3>> _fitItems = new List<List<Vector3>>();
         private readonly List<Renderer> _hiddenText = new List<Renderer>();
 
@@ -2179,7 +2184,10 @@ namespace Worldsmith.Tests
             if (cut)
             {
                 float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+                var bookOnly = _fitLeafItem != null && _fitItems.Count > 1;
                 foreach (var item in _fitItems)
+                {
+                    if (bookOnly && ReferenceEquals(item, _fitLeafItem)) continue;
                     foreach (var w in item)
                     {
                         var p = _cam.WorldToViewportPoint(w);
@@ -2187,6 +2195,7 @@ namespace Worldsmith.Tests
                         x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x);
                         y0 = Mathf.Min(y0, p.y); y1 = Mathf.Max(y1, p.y);
                     }
+                }
                 if (x1 > x0 && y1 > y0)
                 {
                     var hFov = Camera.VerticalToHorizontalFieldOfView(_cam.fieldOfView, _cam.aspect);
@@ -2321,6 +2330,7 @@ namespace Worldsmith.Tests
         /// </summary>
         private void FitItems(List<List<Vector3>> items, List<bool> subjects, List<float> safes)
         {
+            _fitLeafItem = null;
             items.Clear();
             subjects.Clear();
             safes.Clear();
@@ -2361,7 +2371,7 @@ namespace Worldsmith.Tests
             {
                 var points = new List<Vector3>();
                 _app.book.LeafSweep(_fitLeafLoad, points);
-                if (points.Count > 0) { items.Add(points); subjects.Add(true); safes.Add(FitSafe); }
+                if (points.Count > 0) { items.Add(points); subjects.Add(true); safes.Add(FitSafe); _fitLeafItem = points; }
             }
         }
 
@@ -6547,6 +6557,37 @@ namespace Worldsmith.Tests
         private const float DeskVoidMost = 0.015f;     // share of the frame a corner's void may take
         private const float DeskVoidReach = 0.4f;      // a corner: where x and y from it, as shares of the frame, add up to less
         private const int DeskVoidStep = 16;           // pixels between samples
+        // Round 14 (V6, 1:32.8): the corners alone passed 9.9% of the frame below luma 45 on the floor past the desk's right
+        // edge. The dark floor (under DeskFloorLuma, seen past the desk) is now also measured along every edge of the frame,
+        // DeskFloorBand deep, in the more worlds' shots, and logged per shot; over DeskFloorMost is a warning (the room's boards
+        // are a set, not a void; NoteDeskVoid still fails near black in a corner).
+        private const float DeskFloorLuma = 45f / 255f, DeskFloorBand = 0.15f, DeskFloorMost = 0.03f;
+        private readonly Dictionary<string, (float share, int frame)> _deskFloorWorst = new Dictionary<string, (float, int)>();
+
+        /// <summary>Keeps the worst share of dark floor along the frame's edges for the shot now filming (NoteDeskVoid).</summary>
+        private void NoteDeskFloor(float share)
+        {
+            var shot = _shotLabel ?? _shotName ?? "";
+            if (_deskFloorWorst.TryGetValue(shot, out var worst) && worst.share >= share) return;
+            _deskFloorWorst[shot] = (share, _frame - 1);
+        }
+
+        /// <summary>Logs the dark floor the more worlds' shots showed along the frame's edges, warning for any over DeskFloorMost.</summary>
+        private void LogDeskFloor()
+        {
+            if (_deskFloorWorst.Count == 0) return;
+            var over = new List<string>();
+            var all = new List<string>();
+            foreach (var kv in _deskFloorWorst)
+            {
+                var line = $"{kv.Key} {kv.Value.share:P1} (frame {kv.Value.frame})";
+                all.Add(line);
+                if (kv.Value.share > DeskFloorMost) over.Add(line);
+            }
+            Debug.Log($"[DemoCapture] Desk: dark floor past the desk along the frame's edges, at worst per shot: {string.Join(", ", all)}.");
+            if (over.Count > 0)
+                Debug.LogWarning($"[DemoCapture] Desk: {over.Count} shots showed more than {DeskFloorMost:P0} of the frame in dark floor along an edge: {string.Join(", ", over)}.");
+        }
         private bool _roomOpen;
         private float _deskIn, _deskInMost, _deskVoidWorst, _deskTilt, _deskTiltMost;
         private int _deskInFrames, _deskVoidFrames, _deskTiltFrames;
@@ -6744,7 +6785,7 @@ namespace Worldsmith.Tests
             var data = _frameTex.GetRawTextureData<byte>();
             int w = _frameTex.width, h = _frameTex.height;
             if (data.Length < w * h * 3) return; // RGB24, rows packed, the bottom row first
-            int all = 0, past = 0;
+            int all = 0, past = 0, floor = 0;
             for (var y = DeskVoidStep / 2; y < h; y += DeskVoidStep)
                 for (var x = DeskVoidStep / 2; x < w; x += DeskVoidStep)
                 {
@@ -6752,13 +6793,16 @@ namespace Worldsmith.Tests
                     var vx = (x + 0.5f) / w;
                     var vy = (y + 0.5f) / h;
                     var near = Mathf.Min(vx, 1f - vx) + Mathf.Min(vy, 1f - vy);
-                    if (near >= DeskVoidReach) continue;
+                    var edge = Mathf.Min(Mathf.Min(vx, 1f - vx), Mathf.Min(vy, 1f - vy));
+                    if (near >= DeskVoidReach && edge >= DeskFloorBand) continue;
                     var i = (y * w + x) * 3;
                     var l = (0.2126f * data[i] + 0.7152f * data[i + 1] + 0.0722f * data[i + 2]) / 255f;
-                    if (l >= CutDarkLuma || !PastDesk(new Vector2(vx, vy))) continue;
-                    past++;
+                    if (l >= DeskFloorLuma || !PastDesk(new Vector2(vx, vy))) continue;
+                    if (edge < DeskFloorBand) floor++;
+                    if (near < DeskVoidReach && l < CutDarkLuma) past++;
                 }
             if (all == 0) return;
+            NoteDeskFloor(floor / (float)all);
             _deskVoidFrames++;
             var share = past / (float)all;
             if (share > _deskVoidWorst)
