@@ -3606,6 +3606,9 @@ namespace Worldsmith.Tests
             // the pinch, the leaf (with the old world on it, its first half) as it turns, then back to where the old world
             // stood, the page the new one rises on.
             var turnSpot = new TurnSpotState { Ribbon = ribbon };
+            // Round 17 (V2, 2627 to 2635): the first world's rope bridge hung off the book's right edge over the floor as
+            // the leaf turned. What the village built beside the book is hidden for the turn, as the outpost's sign is.
+            var builtHidden = HideBuilt();
             CropSpotNext("the New page leaf with the old world on it", () => TurnSpot(turnSpot));
             var turnPlan = new ShotPath().Then(MoreWorldTurnMost, turnCamera, true);
             var turnedAt = -1;
@@ -3625,6 +3628,9 @@ namespace Worldsmith.Tests
                 var step = Mathf.Min(Mathf.Max(Time.timeScale, MoreWorldsPace) / Fps, Worldsmith.Core.Design.Motion.MaxDeltaTime);
                 blotNext = sequence != null && creationAt + step >= sequence.InkBleedStart;
                 if (turnedAt >= 0 && (blotNext || app.Flow.State == ExperienceState.Living)) break;
+                // Round 17 (V2, 2640 to 2646): seven frames of a near-blank page ended each turn. The shot holds
+                // TurnHoldAfterLand frames once the leaf has landed, then cuts to the rise.
+                if (paced >= 0 && i > paced + TurnHoldAfterLand) break;
                 var frame = i;
                 Action<float> move = _ =>
                 {
@@ -3672,6 +3678,7 @@ namespace Worldsmith.Tests
                 turnFrames++;
             }
             HideGhost();
+            foreach (var r in builtHidden) if (r != null) r.enabled = true;
             _eachFrame = null;
             _fitTabSubject = null;
             _fitLeafSweep = false;
@@ -3798,6 +3805,26 @@ namespace Worldsmith.Tests
         }
 
         private readonly List<Vector3> _leafPoints = new List<Vector3>();
+
+        /// <summary>Hides every renderer of what the village built beside the book (its crossings); returns them, to show again.</summary>
+        private List<Renderer> HideBuilt()
+        {
+            var hidden = new List<Renderer>();
+            var built = _app != null && _app.director != null ? _app.director.expansion : null;
+            if (built == null) return hidden;
+            foreach (var r in built.GetComponentsInChildren<Renderer>())
+            {
+                if (r == null || !r.enabled) continue;
+                r.enabled = false;
+                hidden.Add(r);
+            }
+            if (hidden.Count > 0)
+                Debug.Log($"[DemoCapture] {_seedNow}: {hidden.Count} piece(s) of what the village built beside the book hidden for the turn.");
+            return hidden;
+        }
+
+        /// <summary>Frames the turn shot holds on the page once its leaf has landed.</summary>
+        private const int TurnHoldAfterLand = 3;
 
         private sealed class TurnSpotState
         {
@@ -7640,6 +7667,12 @@ namespace Worldsmith.Tests
                       $"{_cropIslandShots} held the island whole, and their crops kept at least {_cropIslandLeast:P0} of it " +
                       $"(at least {CropIslandKept:P0} to pass, {CropIslandKeptWide:P0} for a 4:5 or square crop); " +
                       $"{_cropHousesNudged} slid off a building they cut, {_cropHousesLeftCut} still showing one cut.");
+            if (_cropShots != _cropFinished)
+            {
+                var what = $"vertical: {_cropFinished} shots cropped but {_cropShots} reported";
+                Debug.LogWarning($"[DemoCapture] {what}.");
+                _subjectFailures.Add(what);
+            }
             if (_cropWide > VerticalMostWide)
             {
                 var what = $"vertical: {_cropWide} of {_cropShots} shots letterboxed whole, over {VerticalMostWide}";
@@ -7771,6 +7804,8 @@ namespace Worldsmith.Tests
         private readonly HashSet<long> _cropWordKeys = new HashSet<long>();
         private readonly List<Worldsmith.Core.Design.VerticalCrop.Glyph> _cropGlyphs = new List<Worldsmith.Core.Design.VerticalCrop.Glyph>();
         private int _cropWideHold, _cropByWord;
+        // Shots whose vertical crop was worked out; each must end in a report line (round 17: six shots had none).
+        private int _cropFinished;
 
         /// <summary>
         /// A shot's declared subject for the vertical cut: the texts its crop must keep whole, or the film fails. Round 26's
@@ -8098,6 +8133,7 @@ namespace Worldsmith.Tests
             var start = _cropStart;
             _cropStart = -1;
             if (_frame <= start) return;
+            _cropFinished++;
             // Every choice keeps the island wherever the frame held it whole (nothing where it never did).
             var world = _cropIsland.InFrame();
             var view = new CropSpan(_cropMin, _cropMax).With(world);
