@@ -558,7 +558,12 @@ namespace Worldsmith.Tests
             var crowd = Crowd(director);
             var weather = UnityEngine.Object.FindAnyObjectByType<WeatherView>();
             if (weather != null) weather.ClearRain(); // the shower has had its shot; no streaks left hanging in the close-up
-            yield return Shot(CloseSeconds, t => OrbitAt(crowd, 2f - 14f * t, 0.24f, 0.07f), at: 1f, still: "09-villagers-close", mark: "close");
+            //    Round 14's close kept its push-in framing though the slip didn't fit: "I'd never. Not about you." touched the
+            //    frame's top and sat in its top-left corner, held there by KeepSlipsInFrame's turn, and when the line went the
+            //    turn let go at full speed. Now the close draws back along its line of sight (ClosePull, as the faith close
+            //    does) until the slips up on its cut sit CloseSlipSafe inside the frame, their middles inside the turn's own
+            //    margins, so it doesn't have to turn for them at all.
+            yield return FilmRainClose(director, crowd);
             var talking = new HashSet<VillagerView>();
             foreach (var v in director.Villagers) if (v != null && v.Speaking) talking.Add(v);
 
@@ -951,22 +956,36 @@ namespace Worldsmith.Tests
             // over MorningSeconds, and it holds as before.
             if (_day != null) _day.HourOverride = DawnFromHour;
             //     The room is built before the cut, not on it: round 9's bridge shot opened on two frames of black void, the
-            //     room's paper floor and the far table still being made over the first frames after the crossing began. A few
-            //     frames run unfilmed (and unheard) until the crossing has begun and two frames more, at most RoomWarmFrames.
+            //     room's paper floor and the far table still being made over the first frames after the crossing began. Round 14
+            //     (V10) still saw the far table grow up out of the floor over the shot's first 7 frames and a blank slip unroll
+            //     into "Careful on the bridge, please.": frames now run unfilmed (and unheard) until the crossing has begun, the
+            //     far table stands (TableStands of its height) and no speaking villager's slip is still unrolling, at most
+            //     RoomWarmFrames. The shot is shortened by the table's rise seen unfilmed, so it still ends where the build does.
             var warm = 0;
+            var risenSeconds = 0f;
             if (built != null)
             {
                 var begun = -1;
+                var tableUp = false;
+                var slipsOpen = false;
                 for (; warm < RoomWarmFrames; warm++)
                 {
                     if (begun < 0 && built.TryLatest(out _, out _, out _, out _)) begun = warm;
-                    if (begun >= 0 && warm - begun >= 2) break;
+                    tableUp = built.LatestTableRisen >= TableStands;
+                    slipsOpen = !SlipUnrolling(director);
+                    if (begun >= 0 && warm - begun >= 2 && tableUp && slipsOpen) break;
                     yield return null;
                 }
-                Debug.Log($"[DemoCapture] Bridge: the room built over {warm} unfilmed frames before the cut" +
-                          $"{(begun < 0 ? "; no crossing had begun by then" : "")}.");
+                if (begun >= 0) risenSeconds = Mathf.Min(TableRiseSeconds, built.LatestTableAge);
+                var roomNote = $"[DemoCapture] Bridge: the room built over {warm} unfilmed frames before the cut" +
+                             $" (the far table {built.LatestTableRisen:P0} up, {risenSeconds:F2} s of its rise unfilmed" +
+                             $"{(slipsOpen ? "" : ", a slip still unrolling")})" +
+                             $"{(begun < 0 ? "; no crossing had begun by then" : "")}.";
+                if (begun < 0 || !tableUp || !slipsOpen) Debug.LogWarning(roomNote);
+                else Debug.Log(roomNote);
             }
-            var bridgeSeconds = TableRiseSeconds + BridgeSeconds + 0.4f;
+            var bridgeSeconds = Mathf.Max(BridgeSeconds + 0.4f, TableRiseSeconds + BridgeSeconds + 0.4f - risenSeconds);
+            var bridgeStill = Mathf.Max(0.5f, TableRiseSeconds + BridgeSeconds * 0.86f - risenSeconds);
             yield return Shot(bridgeSeconds, t =>
                               {
                                   if (_day != null)
@@ -977,7 +996,7 @@ namespace Worldsmith.Tests
                                   // bridge reaches." whole 0.5 s, then cut by the frame's edge).
                                   _quietTail = t * bridgeSeconds >= bridgeSeconds - BridgeQuietTail;
                               },
-                              at: TableRiseSeconds + BridgeSeconds * 0.86f, still: "11-bridge", mark: "bridge",
+                              at: bridgeStill, still: "11-bridge", mark: "bridge",
                               plan: new ShotPath().Then(bridgeSeconds, FollowBuild).Then(4f, PushInOnOutpost));
             _quietTail = false;
             HoldDaylight();
@@ -1172,6 +1191,7 @@ namespace Worldsmith.Tests
                       $"drawn in on {_deskInFrames} frames (at most {_deskInMost:F2} m, held short on {_deskInHeld} to keep the book framed); " +
                       $"{_deskVoidFrames} frames checked for floor past the desk's edge in a corner, at worst {_deskVoidWorst:P1} of the frame" +
                       $"{(_deskVoidWorstShot != null ? $" ({_deskVoidWorstShot})" : "")}.");
+            LogDeskFloor();
             Debug.Log($"[DemoCapture] Void: {_voidFrames} frames checked for empty black in the top band and the corners, at worst {_voidWorst:P1} of the frame" +
                       $"{(_voidWorstShot != null ? $" ({_voidWorstShot})" : "")}; {_voidFailed.Count} shots over {FrameVoid.MostShare:P1}.");
 
@@ -1393,6 +1413,8 @@ namespace Worldsmith.Tests
         }
 
         private Vector2 _nudge; // degrees of yaw and pitch added to the shot's aim to keep speech in frame
+        private float _nudgeEase; // how far a let-go of that turn has eased in (0 to 1)
+        private const int NudgeEaseFrames = 6;
 
         /// <summary>
         /// Turns the camera a little (at most 10 degrees, eased) when a speech slip that is partly in frame
@@ -1423,7 +1445,25 @@ namespace Worldsmith.Tests
                 }
             }
             goal = Vector2.ClampMagnitude(goal, 10f);
-            _nudge = snap ? goal : Vector2.Lerp(_nudge, goal, 0.15f);
+            if (snap)
+            {
+                _nudge = goal;
+                _nudgeEase = 0f;
+            }
+            else
+            {
+                // Turning to keep words in goes at once, as before. Letting go (the goal less of a turn than the one held)
+                // eases in over NudgeEaseFrames: round 14's rain close let go of a 10 degree turn as its line rolled up,
+                // its first frame the fastest (one frame's change jumped from 2.8 to 20.1).
+                var step = Vector2.Lerp(_nudge, goal, 0.15f) - _nudge;
+                if (goal.sqrMagnitude < _nudge.sqrMagnitude - 1e-4f)
+                {
+                    _nudgeEase = Mathf.Min(1f, _nudgeEase + 1f / NudgeEaseFrames);
+                    step *= _nudgeEase;
+                }
+                else _nudgeEase = 0f;
+                _nudge += step;
+            }
             if (_nudge.sqrMagnitude < 1e-6f) return;
             var t = _cam.transform;
             t.rotation = Quaternion.AngleAxis(_nudge.x, _anchor.up) * Quaternion.AngleAxis(_nudge.y, t.right) * t.rotation;
@@ -1714,6 +1754,7 @@ namespace Worldsmith.Tests
             // asks less room than the held one), shrinking the very space drawn back for it.
             if (_gazeLineOut && hero.Speaking) goal = Mathf.Max(goal, _gazePull);
             _gazePullGoal = goal;
+            _keptPullGoal = goal;
             _gazePull = Mathf.SmoothDamp(_gazePull, goal, ref _gazePullVel, goal > _gazePull ? GazePullOutSeconds : GazePullInSeconds,
                                          Mathf.Infinity, 1f / Fps);
             _gazePullMost = Mathf.Max(_gazePullMost, _gazePull);
@@ -1723,6 +1764,9 @@ namespace Worldsmith.Tests
 
         // How far the shot keeping a slip up (_keepSlip) has drawn back for it, and the most it may.
         private float _keptPull, _keptPullMost;
+        // What that draw-back is easing toward this frame: once it has caught up (and is short of the most), the slip it is
+        // for has been given room to sit inside the frame (SafeAreaFails).
+        private float _keptPullGoal;
 
         // The rainbow's line: how long it must be seen whole in the sun wide, and how much longer the wide may run for it;
         // the rainbow close's place before it draws back, and the most it may draw back for the line and the arc.
@@ -1749,6 +1793,7 @@ namespace Worldsmith.Tests
             if (ArcPoints(arc, _arcPoints)) goal = Mathf.Max(goal, PullNeeded(_arcPoints, 0.02f) * 1.15f);
             if (speaker != null && speaker.Speaking) goal = Mathf.Max(goal, _rainbowPull);
             goal = Mathf.Min(RainbowPullMax, goal);
+            _keptPullGoal = goal;
             if (snap)
             {
                 _rainbowPull = goal;
@@ -2175,6 +2220,10 @@ namespace Worldsmith.Tests
         /// </summary>
         private bool _fitLeafSweep;
         private Bounds? _fitLeafLoad;
+        // The leaf's sweep among FitBook's items this frame (FitItems), or null. It draws the frame back but never turns it:
+        // round 14 (V6, 1:32.8) turned the turn shot up toward the middle of the book and the upright leaf, so the book sat
+        // at 70% of the frame's height under a band of wall. The turn aims at the middle of the book's own items instead.
+        private List<Vector3> _fitLeafItem;
         private readonly List<List<Vector3>> _fitItems = new List<List<Vector3>>();
         private readonly List<Renderer> _hiddenText = new List<Renderer>();
 
@@ -2208,7 +2257,10 @@ namespace Worldsmith.Tests
             if (cut)
             {
                 float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+                var bookOnly = _fitLeafItem != null && _fitItems.Count > 1;
                 foreach (var item in _fitItems)
+                {
+                    if (bookOnly && ReferenceEquals(item, _fitLeafItem)) continue;
                     foreach (var w in item)
                     {
                         var p = _cam.WorldToViewportPoint(w);
@@ -2216,6 +2268,7 @@ namespace Worldsmith.Tests
                         x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x);
                         y0 = Mathf.Min(y0, p.y); y1 = Mathf.Max(y1, p.y);
                     }
+                }
                 if (x1 > x0 && y1 > y0)
                 {
                     var hFov = Camera.VerticalToHorizontalFieldOfView(_cam.fieldOfView, _cam.aspect);
@@ -2350,6 +2403,7 @@ namespace Worldsmith.Tests
         /// </summary>
         private void FitItems(List<List<Vector3>> items, List<bool> subjects, List<float> safes)
         {
+            _fitLeafItem = null;
             items.Clear();
             subjects.Clear();
             safes.Clear();
@@ -2390,7 +2444,7 @@ namespace Worldsmith.Tests
             {
                 var points = new List<Vector3>();
                 _app.book.LeafSweep(_fitLeafLoad, points);
-                if (points.Count > 0) { items.Add(points); subjects.Add(true); safes.Add(FitSafe); }
+                if (points.Count > 0) { items.Add(points); subjects.Add(true); safes.Add(FitSafe); _fitLeafItem = points; }
             }
         }
 
@@ -3522,21 +3576,44 @@ namespace Worldsmith.Tests
             var landmarkRise = _landmarkRise;
             DropSightColliders();
             var from = distance * LandmarkFrom;
+            // Round 14 (V4, 1:32.0): the push in ended with the reef's tallest spire's tip out of the top of the frame, and the
+            // foreground villager halved at the left edge. The landmark's box measures a stand of crystals far shorter than its
+            // middle spire, so the push's end is now set from the landmark's real top (LandmarkTops): tilted up as it needs
+            // (SafeTop), at most as far as keeps the pitch band, to keep the top LandmarkTopSafe below the frame's top, and
+            // drawn back as far as the top then needs (LandmarkTopEnd); then further back, a little at a time, until no
+            // villager is cut by the frame's left or right edge (LandmarkClearOfEdges).
+            var tops = LandmarkTops(centre, height);
+            var liftMost = Mathf.Clamp(Mathf.Atan(landmarkRise) * Mathf.Rad2Deg - leastPitch - 0.75f, 0f, LandmarkLiftMost);
+            var pushedTo = distance;
+            var topEnd = LandmarkTopEnd(aim, yaw, distance, tops, liftMost, out var topFits);
+            distance = LandmarkClearOfEdges(aim, yaw, topEnd, tops, liftMost, Mathf.Max(LandmarkFarthest, topEnd * 1.25f), out var cutAtEdge);
+            from = Mathf.Max(from, distance * LandmarkFromLeast);
+            var liftUsed = 0f;
             Action<float> move = t =>
             {
                 var d = Mathf.Lerp(from, distance, Ease(t));
                 OrbitAt(aim, yaw, d, d * landmarkRise);
+                var lift = tops != null ? Mathf.Min(liftMost, LandmarkTopLift(tops)) : 0f;
+                if (lift <= 0f) return;
+                _cam.transform.rotation = Quaternion.AngleAxis(-lift, _cam.transform.right) * _cam.transform.rotation;
+                liftUsed = Mathf.Max(liftUsed, lift);
             };
             // KeepOnDesk may tilt it only as far as the band's most, and draw it in at most half its nearest distance.
             var rise = Mathf.Atan(landmarkRise) * Mathf.Rad2Deg;
             _deskTiltCap = Mathf.Max(0f, mostPitch - rise);
             _deskInCap = Mathf.Min(DeskMostIn, distance * 0.5f);
             float pitchLeast = float.MaxValue, pitchMost = float.MinValue;
+            var topLeast = float.MaxValue;
             Action<int> pitch = _ =>
             {
                 var p = CameraPitch();
                 pitchLeast = Mathf.Min(pitchLeast, p);
                 pitchMost = Mathf.Max(pitchMost, p);
+                foreach (var top in tops)
+                {
+                    var v = _cam.WorldToViewportPoint(top);
+                    if (v.z > _cam.nearClipPlane) topLeast = Mathf.Min(topLeast, 1f - v.y);
+                }
             };
             HushAllSlips();
             _eachFrame = HushAllSlips;
@@ -3564,6 +3641,13 @@ namespace Worldsmith.Tests
             Debug.Log($"[DemoCapture] {w.Mark}: pushed in on {what} from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; straight on")}" +
                       $"{(clear && !onDesk && lower <= 0f ? ", no clear turn kept on the desk" : "")}{low}), from {from:F2} m to {distance:F2} m, " +
                       $"pitched {pitchLeast:F1} to {pitchMost:F1} degrees down{(sang ? $"; its crystals sang out to {Worldsmith.Core.Design.CrystalSing.SwellMost:F1} over {Worldsmith.Core.Design.CrystalSing.SwellRise:F1} s under a glass chime" : "")}.");
+            var topNote = $"{w.Mark}: the top of {what} stood at least {topLeast:P1} below the frame's top (tilted up at most {liftUsed:F1} of {liftMost:F1} degrees); " +
+                          $"the push ended at {distance:F2} m ({(topEnd > pushedTo + 1e-3f ? $"drawn back from {pushedTo:F2} m for the top" : "as the landmark's box asked")}" +
+                          $"{(distance > topEnd + 1e-3f ? $", from {topEnd:F2} m to keep the villagers clear of the frame's sides" : "")})";
+            if (!topFits || topLeast < LandmarkTopSafe - 0.01f || cutAtEdge != null)
+                Debug.LogWarning($"[DemoCapture] {topNote}{(topFits ? "" : "; even drawn back the most the top wanted more lift")}" +
+                                 $"{(cutAtEdge != null ? $"; {cutAtEdge} would still be cut by the frame's side" : "")}.");
+            else Debug.Log($"[DemoCapture] {topNote}.");
             if (pitchLeast < leastPitch - 0.5f || pitchMost > mostPitch + 0.5f)
                 _subjectFailures.Add($"{w.Mark}: the push in on {what} pitched {pitchLeast:F1} to {pitchMost:F1} degrees down, " +
                                      $"not {leastPitch:F0} to {mostPitch:F0}");
@@ -3592,6 +3676,10 @@ namespace Worldsmith.Tests
         private const float CaravanTall = 0.03f;        // a camel with its lantern up on the highest dune sheet, the island's metres
         private const float CaravanTurn = 25f;          // degrees from side on toward the route's far end: the town behind
         private const float CaravanWalkLeast = 0.2f;    // share of the frame's width the lead should walk across
+        // Degrees down the caravan is looked at, lowest first, and how much further out it may stand to keep villagers off the
+        // frame's sides.
+        private static readonly float[] CaravanPitches = { 15f, 20f, 29f };
+        private const float CaravanEdgeMost = 1.3f;
 
         /// <summary>
         /// The dune town's caravan sets out on camera: see the section's note. Nothing on an island without a caravan.
@@ -3621,25 +3709,40 @@ namespace Worldsmith.Tests
             var toward = Vector3.Dot(Quaternion.AngleAxis(CaravanTurn, up) * side, heading) >= 0f ? 1f : -1f;
 
             var rise = _landmarkRise;
-            _landmarkRise = LandmarkRise;
             Physics.SyncTransforms();
             // The first turn from which the route's middle is in plain sight; the room stands round the desk, so the frame
             // needn't keep on it (KeepFrameOnDesk), and the void gate holds the shot.
+            // Round 14 (V8, 1:38.7): from the push in's rise (about 29 degrees down) the camels read as small brass toys on
+            // pale ground. The camera now stands low over the dune (CaravanPitches: about 15 degrees down first), so they
+            // stand against the room beyond; higher only when no turn from there has the route in plain sight.
             var turns = new[] { CaravanTurn, CaravanTurn - 15f, CaravanTurn + 15f, 0f, -15f, CaravanTurn + 30f, -30f };
             var yaw = sideYaw + toward * CaravanTurn;
-            var distance = CaravanDistance(aim, from, to, yaw, tall);
+            var distance = 0f;
             var clear = false;
-            foreach (var turn in turns)
+            var pitchUsed = Mathf.Atan(LandmarkRise) * Mathf.Rad2Deg;
+            foreach (var pitch in CaravanPitches)
             {
-                var y = sideYaw + toward * turn;
-                var d = CaravanDistance(aim, from, to, y, tall);
-                if (!LandmarkSeen(LandmarkPlace(aim, y, d), aim, 0.01f, tall) ||
-                    !LandmarkSeen(LandmarkPlace(aim, y, d * CaravanFrom), aim, 0.01f, tall)) continue;
-                yaw = y;
-                distance = d;
-                clear = true;
-                break;
+                _landmarkRise = Mathf.Tan(pitch * Mathf.Deg2Rad);
+                yaw = sideYaw + toward * CaravanTurn;
+                distance = CaravanDistance(aim, from, to, yaw, tall);
+                foreach (var turn in turns)
+                {
+                    var y = sideYaw + toward * turn;
+                    var d = CaravanDistance(aim, from, to, y, tall);
+                    if (!LandmarkSeen(LandmarkPlace(aim, y, d), aim, 0.01f, tall) ||
+                        !LandmarkSeen(LandmarkPlace(aim, y, d * CaravanFrom), aim, 0.01f, tall)) continue;
+                    yaw = y;
+                    distance = d;
+                    clear = true;
+                    break;
+                }
+                pitchUsed = pitch;
+                if (clear) break;
             }
+            // No villager cut by the frame's sides where the shot ends (round 14: a grey villager at the right edge from 3016):
+            // drawn back a centimetre at a time, at most CaravanEdgeMost times as far.
+            var edgeFrom = distance;
+            distance = LandmarkClearOfEdges(aim, yaw, distance, null, 0f, distance * CaravanEdgeMost, out var edgeCut);
             DropSightColliders();
             var caravanRise = _landmarkRise;
             var start = distance * CaravanFrom;
@@ -3696,6 +3799,10 @@ namespace Worldsmith.Tests
             w.ClosingFit = false;
             var age = biome.CaravanAge;
             var walked = float.IsNaN(walkFrom) ? 0f : Mathf.Abs(walkTo - walkFrom);
+            Debug.Log($"[DemoCapture] Caravan: looked at {pitchUsed:F0} degrees down; " +
+                      (distance > edgeFrom + 1e-3f ? $"drawn back from {edgeFrom:F2} m to {distance:F2} m to keep the villagers off the frame's sides" :
+                       edgeCut != null ? $"{edgeCut} would still be cut by the frame's side" : "no villager at the frame's sides") + ".");
+            if (edgeCut != null) Debug.LogWarning($"[DemoCapture] Caravan: {edgeCut} is cut by the frame's side where the shot ends, even drawn back {CaravanEdgeMost:F1} times as far.");
             Debug.Log($"[DemoCapture] Caravan: {w.Title}'s caravan {(setOut ? $"set out across the dunes on the shot's first frame, at {pace:F1} times its walk" : "did NOT set out (already out, or the dunes not yet stood)")}, " +
                       $"filmed from yaw {yaw:F0}, {Mathf.Abs(Mathf.DeltaAngle(sideYaw, yaw)):F0} degrees from side on ({(clear ? "in plain sight" : "no turn clear of the village")}), " +
                       $"from {start:F2} m to {distance:F2} m; seen whole in the frame on {seen} of {frames} frames (at most {tallest:P0} of the frame's height), " +
@@ -3806,6 +3913,111 @@ namespace Worldsmith.Tests
             height = radius;
             what = "the island's middle";
             return true;
+        }
+
+        // The landmark's top is kept this far below the frame's top; the push in may tilt up for it at most LandmarkLiftMost
+        // degrees (and never out of its pitch band), and starts at least LandmarkFromLeast times as far out as it ends.
+        private const float LandmarkTopSafe = 0.05f, LandmarkLiftMost = 4f, LandmarkFromLeast = 1.15f;
+        // A villager more than this share of its width past the frame's left or right edge, and not wholly out, is cut.
+        private const float LandmarkEdgeCut = 0.15f;
+
+        /// <summary>
+        /// The landmark's real top, in the world: the top of its box, and for a stand of crystals the tip of every spire
+        /// (BiomeDressing's "Spire" pieces), which the box (a low dome round the bed) leaves out.
+        /// </summary>
+        private List<Vector3> LandmarkTops(Vector3 centre, float height)
+        {
+            var tops = new List<Vector3> { centre + _anchor.up * (height * 0.5f) };
+            var biome = _app.director != null && _app.director.island != null ? _app.director.island.Biome : null;
+            if (biome == null || !biome.Sings) return tops;
+            foreach (var r in biome.GetComponentsInChildren<Renderer>())
+            {
+                if (r == null || !r.enabled || r.name != "Spire") continue;
+                var b = r.bounds;
+                tops.Add(new Vector3(b.center.x, b.max.y, b.center.z));
+            }
+            return tops;
+        }
+
+        /// <summary>Degrees the camera, as it now stands, must tilt up for every top to sit LandmarkTopSafe below the frame's top.</summary>
+        private float LandmarkTopLift(List<Vector3> tops)
+        {
+            var lift = 0f;
+            foreach (var top in tops)
+            {
+                var p = _cam.transform.InverseTransformPoint(top);
+                lift = Mathf.Max(lift, SafeTop.LiftDegrees(p.y, p.z, _cam.fieldOfView, LandmarkTopSafe));
+            }
+            return lift;
+        }
+
+        /// <summary>
+        /// Where the push in ends so its top needs at most <paramref name="liftMost"/> degrees of tilt: <paramref name="distance"/>
+        /// when that does, else the least distance out (to LandmarkFarthest) that does. False in <paramref name="fits"/> when
+        /// even LandmarkFarthest needs more. Moves the camera (the shot places it again).
+        /// </summary>
+        private float LandmarkTopEnd(Vector3 aim, float yaw, float distance, List<Vector3> tops, float liftMost, out bool fits)
+        {
+            float LiftAt(float d)
+            {
+                OrbitAt(aim, yaw, d, d * _landmarkRise);
+                return LandmarkTopLift(tops);
+            }
+            fits = true;
+            if (LiftAt(distance) <= liftMost) return distance;
+            var far = Mathf.Max(distance, LandmarkFarthest);
+            if (LiftAt(far) > liftMost) { fits = false; return far; }
+            float lo = distance, hi = far;
+            for (var k = 0; k < 12; k++)
+            {
+                var mid = (lo + hi) * 0.5f;
+                if (LiftAt(mid) > liftMost) lo = mid;
+                else hi = mid;
+            }
+            return hi;
+        }
+
+        /// <summary>
+        /// Where the push in ends so no villager is cut by the frame's left or right edge (more than LandmarkEdgeCut of its
+        /// width past it, and not wholly out), from the end pose with the top's tilt: <paramref name="distance"/>, or out a
+        /// centimetre at a time, at most to <paramref name="most"/>. When none is clear, the
+        /// distance it was given, and who is cut there in <paramref name="cut"/>. <paramref name="tops"/> may be null (no tilt).
+        /// Moves the camera.
+        /// </summary>
+        private float LandmarkClearOfEdges(Vector3 aim, float yaw, float distance, List<Vector3> tops, float liftMost, float most, out string cut)
+        {
+            var villagers = _app.director != null ? _app.director.Villagers : null;
+            cut = null;
+            if (villagers == null) return distance;
+            string CutAt(float d)
+            {
+                OrbitAt(aim, yaw, d, d * _landmarkRise);
+                var lift = tops != null ? Mathf.Min(liftMost, LandmarkTopLift(tops)) : 0f;
+                if (lift > 0f) _cam.transform.rotation = Quaternion.AngleAxis(-lift, _cam.transform.right) * _cam.transform.rotation;
+                var right = _cam.transform.right;
+                foreach (var v in villagers)
+                {
+                    if (v == null || !v.gameObject.activeInHierarchy) continue;
+                    _landmarkPoints.Clear();
+                    var half = right * Mathf.Max(0.002f, v.FootRadius);
+                    _landmarkPoints.Add(v.transform.position - half);
+                    _landmarkPoints.Add(v.transform.position + half);
+                    _landmarkPoints.Add(v.HeadTop - half);
+                    _landmarkPoints.Add(v.HeadTop + half);
+                    if (!ViewRect(_landmarkPoints, out var r) || r.width <= 1e-5f || r.yMax < 0f || r.yMin > 1f) continue;
+                    var outLeft = Mathf.Clamp01(-r.xMin / r.width);
+                    var outRight = Mathf.Clamp01((r.xMax - 1f) / r.width);
+                    var outShare = Mathf.Max(outLeft, outRight);
+                    if (outShare > LandmarkEdgeCut && outShare < 1f) return v.name;
+                }
+                return null;
+            }
+            var first = CutAt(distance);
+            if (first == null) return distance;
+            for (var d = distance + 0.01f; d <= most + 1e-4f; d += 0.01f)
+                if (CutAt(d) == null) return d;
+            cut = first;
+            return distance;
         }
 
         private Vector3 LandmarkPlace(Vector3 aim, float yaw, float distance) =>
@@ -3950,6 +4162,120 @@ namespace Worldsmith.Tests
         private const float SunPalmDistance = 0.6f, SunPalmHeight = 0.15f;
         /// <summary>The close shot on the villagers while the rain passes (round 12: 4 s of nothing happening).</summary>
         private const float CloseSeconds = 2f;
+        // The rain close's own place (metres out and up from the crowd), how far in from the frame's edges the slips up on its
+        // cut are kept, and the most it may draw back for them along its line of sight.
+        private const float CloseDistance = 0.24f, CloseHeight = 0.07f, CloseSlipSafe = 0.05f, ClosePullMax = 0.22f;
+        private readonly List<VillagerView> _closeKeep = new List<VillagerView>();
+        private readonly List<Vector3> _closeCentres = new List<Vector3>();
+        private float _closePull, _closePullVel, _closePullMost, _closeWant;
+
+        /// <summary>
+        /// The close on the villagers after the rain, a slow orbit round the crowd. Every slip up on its cut with its middle
+        /// in the frame is kept (_keepSlip, _keepSlipToo) and the camera draws back along its line of sight as far as they
+        /// need (ClosePull): settled on the cut, the slips placed for the drawn-back view first (as the rainbow close does), a
+        /// spring after it, never back in for the rest of the shot. Logs how far it drew back and how far inside the slips sat.
+        /// </summary>
+        private IEnumerator FilmRainClose(WorldDirector director, Vector3 crowd)
+        {
+            Action<float> place = t => OrbitAt(crowd, 2f - 14f * t, CloseDistance, CloseHeight);
+            var line = Mathf.Sqrt(CloseDistance * CloseDistance + CloseHeight * CloseHeight);
+            Action<float, float> placeBack = (t, pull) =>
+            {
+                var back = 1f + pull / line;
+                OrbitAt(crowd, 2f - 14f * t, CloseDistance * back, CloseHeight * back);
+            };
+            _closeKeep.Clear();
+            _closePull = _closePullVel = _closePullMost = _closeWant = 0f;
+            var frame = 0;
+            var leastInside = float.MaxValue;
+            Action<float> move = t =>
+            {
+                place(t);
+                if (frame == 0)
+                {
+                    // The slips up on the cut whose middle the close's own place would show.
+                    foreach (var v in director.Villagers)
+                    {
+                        if (v == null || !v.Speaking) continue;
+                        var c = _cam.WorldToViewportPoint(v.SpeechCentre);
+                        if (c.z > _cam.nearClipPlane && c.x > -0.05f && c.x < 1.05f && c.y > -0.05f && c.y < 1.05f) _closeKeep.Add(v);
+                    }
+                    _keepSlip = _closeKeep.Count > 0 ? _closeKeep[0] : null;
+                    _keepSlipToo = _closeKeep.Count > 1 ? _closeKeep[1] : null;
+                    // Placed for the drawn-back view and measured again, until the draw-back holds.
+                    for (var pass = 0; pass < 4; pass++)
+                    {
+                        var before = _closePull;
+                        placeBack(t, _closePull);
+                        foreach (var v in _closeKeep) v.PlaceSlipNow();
+                        place(t);
+                        ClosePull(snap: true);
+                        if (pass > 0 && Mathf.Abs(_closePull - before) < 0.002f) break;
+                    }
+                }
+                else ClosePull(snap: false);
+                frame++;
+                placeBack(t, _closePull);
+            };
+            Action<int> watch = _ =>
+            {
+                foreach (var v in _closeKeep)
+                {
+                    if (v == null || !v.Speaking || !v.TrySlipCorners(_slipCorners)) continue;
+                    _landmarkPoints.Clear();
+                    _landmarkPoints.AddRange(_slipCorners);
+                    if (!ViewRect(_landmarkPoints, out var r)) continue;
+                    leastInside = Mathf.Min(leastInside, Mathf.Min(Mathf.Min(r.xMin, 1f - r.xMax), Mathf.Min(r.yMin, 1f - r.yMax)));
+                }
+            };
+            yield return Shot(CloseSeconds, move, at: 1f, still: "09-villagers-close", mark: "close",
+                              plan: new ShotPath().Then(CloseSeconds, place).Then(0.2f, t => placeBack(t, ClosePullMax)), afterFrame: watch);
+            var who = _closeKeep.Count > 0 ? string.Join(" and ", _closeKeep.ConvertAll(v => v.name)) : "nobody";
+            var note = $"Close: kept {who}'s slip{(_closeKeep.Count > 1 ? "s" : "")}, drawn back at most {_closePullMost:F2} m of {ClosePullMax:F2} m" +
+                       (leastInside < float.MaxValue ? $"; the slips sat at least {leastInside:P1} inside the frame" : "");
+            if (_closeWant > ClosePullMax + 1e-3f)
+                Debug.LogWarning($"[DemoCapture] {note}; they wanted {_closeWant:F2} m, more than it may draw back, so a slip in the margin is noted, not failed.");
+            else Debug.Log($"[DemoCapture] {note}.");
+            _keepSlip = null;
+            _keepSlipToo = null;
+            _closeKeep.Clear();
+        }
+
+        /// <summary>
+        /// Eases the rain close's draw-back (_closePull, metres along its line of sight) toward what its kept slips need: their
+        /// corners and the heads they hang from CloseSlipSafe inside the frame, and their middles inside KeepSlipsInFrame's
+        /// own margins (so the close never turns for them, and no turn lets go at the end); measured from the shot's own
+        /// place. Settled at once on the cut (snap), a spring after it, never back in. At most ClosePullMax; what it wanted
+        /// past that is kept (_closeWant) for the log and the safe-area rule.
+        /// </summary>
+        private void ClosePull(bool snap)
+        {
+            var goal = 0f;
+            _pullPoints.Clear();
+            _closeCentres.Clear();
+            foreach (var v in _closeKeep)
+            {
+                if (v == null || !v.Speaking || !v.TrySlipCorners(_slipCorners)) continue;
+                _pullPoints.AddRange(_slipCorners);
+                _pullPoints.Add(v.HeadTop);
+                _closeCentres.Add(v.SpeechCentre);
+            }
+            if (_pullPoints.Count > 0)
+                goal = Mathf.Max(PullNeeded(_pullPoints, CloseSlipSafe), PullNeeded(_closeCentres, Mathf.Max(SafeX, SafeY))) * 1.15f;
+            // On the cut the passes measure afresh (a slip placed for the drawn-back view may ask less); after it, never back in.
+            _closeWant = snap ? goal : Mathf.Max(_closeWant, goal);
+            goal = Mathf.Min(ClosePullMax, snap ? goal : Mathf.Max(goal, _closePull));
+            if (snap)
+            {
+                _closePull = goal;
+                _closePullVel = 0f;
+            }
+            else _closePull = Mathf.SmoothDamp(_closePull, goal, ref _closePullVel, GazePullOutSeconds, Mathf.Infinity, 1f / Fps);
+            _closePullMost = Mathf.Max(_closePullMost, _closePull);
+            _keptPull = _closePull;
+            _keptPullGoal = goal;
+            _keptPullMost = ClosePullMax;
+        }
         /// <summary>The least height a weather palm should stand on screen, a share of the frame (round 12: 8%).</summary>
         private const float PalmLeastHeight = 0.15f;
         /// <summary>
@@ -4454,6 +4780,7 @@ namespace Worldsmith.Tests
 
             _faithAim = aim0;
             _faithAimVel = Vector3.zero;
+            _rimFrames.Clear();
             _faithPull = _faithPullVel = _faithPullMost = 0f;
             _faithSlipTallest = 0f;
             _keepSlip = asked;
@@ -4487,6 +4814,7 @@ namespace Worldsmith.Tests
                 if (!_faithAskedInClose) FaithAskInClose(asker);
                 FaithPull(asker, asked);
                 OrbitFaith(_faithAim, yaw, d + _faithPull);
+                LightTheSpeaker(asker, asked);
             };
             Action<int> watch = _ =>
             {
@@ -4514,12 +4842,131 @@ namespace Worldsmith.Tests
             _keepSlip = null;
             _keepSlipToo = null;
             _eachFrame = null;
+            PutOutRims();
             FaithReleaseVillage();
             Debug.Log($"[DemoCapture] Faith: the close ran {frames / (float)Fps:F1} s, drawn back at most {_faithPullMost:F2} m; " +
                       $"the question was seen whole for {_faithQuestionSeen / (float)Fps:F1} s; " +
                       $"the answer's slip stood at most {_faithSlipTallest:P0} of the frame high.");
             if (_faithAnswerer != null && _faithSlipTallest < FaithSlipLeast)
                 Debug.LogWarning($"[DemoCapture] Faith: the answer's slip stood at most {_faithSlipTallest:P0} of the frame high, under {FaithSlipLeast:P0}.");
+        }
+
+        // Round 14 (V11): who speaks in the faith close was read from the slip's tail, not the figure. The one speaking is
+        // rimmed in lantern light: past each piece's ink line (PaperDoll.InkRim) a warm band of RimWidth ink lines, in the
+        // lanterns' glow (FolioPalette.Glow, lit as a lantern at night), that grows in over RimFrames as they start and
+        // goes again as their slip comes down. Built for the close and taken down after it.
+        private const float RimWidth = 1.1f;
+        private const int RimFrames = 6;
+        private const string RimName = "Lantern rim";
+
+        private sealed class LanternRim
+        {
+            public readonly List<Transform> Shells = new List<Transform>();
+            public readonly List<Vector3> Sizes = new List<Vector3>();
+            public readonly List<Vector3> Centres = new List<Vector3>();
+            public float On;
+        }
+
+        private readonly Dictionary<VillagerView, LanternRim> _rims = new Dictionary<VillagerView, LanternRim>();
+        private readonly Dictionary<string, int> _rimFrames = new Dictionary<string, int>();
+        private static readonly int RimGlowId = Shader.PropertyToID("_Glow");
+        private static readonly int RimColourId = Shader.PropertyToID("_BaseColor");
+
+        /// <summary>Rims the one of the two who is speaking now (the answer once it is up, else the question) and lets the other's go.</summary>
+        private void LightTheSpeaker(VillagerView asker, VillagerView asked)
+        {
+            VillagerView speaker = null;
+            if (FaithAnswerUp && (_faithAnswerer == asker || _faithAnswerer == asked)) speaker = _faithAnswerer;
+            else if (asker != null && asker.Speaking) speaker = asker;
+            else if (asked != null && asked.Speaking) speaker = asked;
+            foreach (var v in new[] { asker, asked })
+            {
+                if (v == null) continue;
+                var on = v == speaker;
+                if (!_rims.TryGetValue(v, out var rim))
+                {
+                    if (!on) continue;
+                    rim = BuildRim(v);
+                    _rims[v] = rim;
+                }
+                rim.On = Mathf.Clamp01(rim.On + (on ? 1f : -1f) / RimFrames);
+                PlaceRim(rim);
+                if (on)
+                {
+                    _rimFrames.TryGetValue(v.name, out var n);
+                    _rimFrames[v.name] = n + 1;
+                }
+            }
+        }
+
+        private LanternRim BuildRim(VillagerView v)
+        {
+            var rim = new LanternRim();
+            var material = FolioMaterials.BackFaces;
+            if (material == null) return rim;
+            var block = new MaterialPropertyBlock();
+            block.SetColor(RimColourId, FolioPalette.Glow);
+            block.SetFloat(RimGlowId, 1f);
+            foreach (var f in v.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (f == null || f.sharedMesh == null || f.name == PaperDoll.OutlineShellName || f.name == RimName) continue;
+                if (f.GetComponentInParent<TMP_Text>(true) != null) continue; // the slip and its words
+                // Only the pieces that carry an ink line (the body and the costume worth one): no rim round a thread or a rod.
+                var inked = false;
+                for (var i = 0; i < f.transform.childCount && !inked; i++) inked = f.transform.GetChild(i).name == PaperDoll.OutlineShellName;
+                if (!inked) continue;
+                var shell = new GameObject(RimName);
+                shell.transform.SetParent(f.transform, false);
+                shell.AddComponent<MeshFilter>().sharedMesh = f.sharedMesh;
+                var r = shell.AddComponent<MeshRenderer>();
+                r.sharedMaterial = material;
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                r.receiveShadows = false;
+                r.SetPropertyBlock(block);
+                shell.SetActive(false);
+                rim.Shells.Add(shell.transform);
+                rim.Sizes.Add(Vector3.Scale(f.sharedMesh.bounds.size, f.transform.localScale));
+                rim.Centres.Add(f.sharedMesh.bounds.center);
+            }
+            Debug.Log($"[DemoCapture] Faith: a lantern rim made for {v.name} round {rim.Shells.Count} pieces" +
+                      $"{(rim.Shells.Count == 0 ? " (none carried an ink line, so it shows nothing)" : "")}.");
+            return rim;
+        }
+
+        /// <summary>Grows each shell of the rim to its share of the band (none, hidden, at 0).</summary>
+        private static void PlaceRim(LanternRim rim)
+        {
+            var e = rim.On * rim.On * (3f - 2f * rim.On);
+            // From just past the ink line (a hidden band would fight it for depth) out to its whole width.
+            var width = PaperDoll.InkLine * (1f + RimWidth * Mathf.Lerp(0.3f, 1f, e));
+            for (var i = 0; i < rim.Shells.Count; i++)
+            {
+                var shell = rim.Shells[i];
+                if (shell == null) continue;
+                var show = rim.On > 0f;
+                if (shell.gameObject.activeSelf != show) shell.gameObject.SetActive(show);
+                if (!show) continue;
+                var size = rim.Sizes[i];
+                var grow = new Vector3(RimGrow(size.x, width), RimGrow(size.y, width), RimGrow(size.z, width));
+                shell.localScale = grow;
+                shell.localPosition = rim.Centres[i] - Vector3.Scale(rim.Centres[i], grow);
+            }
+        }
+
+        private static float RimGrow(float size, float width) => size > 1e-4f ? 1f + 2f * width / size : 1f;
+
+        /// <summary>Takes every lantern rim down after the close, and says whom it lit and for how long.</summary>
+        private void PutOutRims()
+        {
+            foreach (var rim in _rims.Values)
+                foreach (var shell in rim.Shells)
+                    if (shell != null) UnityEngine.Object.Destroy(shell.gameObject);
+            _rims.Clear();
+            var lit = new List<string>();
+            foreach (var kv in _rimFrames) lit.Add($"{kv.Key} for {kv.Value / (float)Fps:F1} s");
+            if (lit.Count > 0) Debug.Log($"[DemoCapture] Faith: the one speaking was rimmed in lantern light ({string.Join(", ", lit)}).");
+            else Debug.LogWarning("[DemoCapture] Faith: nobody was rimmed in lantern light in the close (nobody spoke in it).");
+            _rimFrames.Clear();
         }
 
         /// <summary>
@@ -4607,6 +5054,7 @@ namespace Worldsmith.Tests
                 goal = Mathf.Min(FaithPullMax, PullNeeded(_pullPoints, 0.05f) * 1.15f / Mathf.Sqrt(1f + FaithCloseRise * FaithCloseRise));
             if (FaithAnswerUp) goal = Mathf.Max(goal, _faithPull);
             _faithPullGoal = goal;
+            _keptPullGoal = goal;
             _faithPull = Mathf.SmoothDamp(_faithPull, goal, ref _faithPullVel, goal > _faithPull ? GazePullOutSeconds : GazePullInSeconds,
                                           Mathf.Infinity, 1f / Fps);
             _faithPullMost = Mathf.Max(_faithPullMost, _faithPull);
@@ -5584,15 +6032,34 @@ namespace Worldsmith.Tests
         private bool Opening => _frame - _shotStart < OpeningFrames;
 
         /// <summary>
-        /// Whether a text running into the safe margin is a problem that can fail the film (when it lasts, as any other):
-        /// in the outpost shot, the outpost's own words (its sign) and the line said there. Round 13 passed "Far Table" in
-        /// the top of the frame for 9 frames as a note. Elsewhere it is only noted.
+        /// Whether a text running into the safe margin is a problem that can fail the film (when it lasts, as any other).
+        /// The rule is the same for every world slip and text in every shot (each is measured against TextSafe and logged),
+        /// but it fails the film only where the shot has been given a way to fit it, and has used it:
+        /// in the outpost shot, the outpost's own words (its sign) and the line said there (round 13 passed "Far Table" in the
+        /// top of the frame for 9 frames as a note; the push lifts and draws back for them);
+        /// elsewhere, a slip the shot now filming draws back for (_keepSlip, _keepSlipToo: the gaze's line, the rain close's,
+        /// the rainbow close's, the faith close's question and answer), once that draw-back has caught up with what the slip
+        /// asks (5% in, more than TextSafe) and is short of the most it may, and nothing turns the camera off the place it
+        /// was measured from (KeepSlipsInFrame). Round 14's rain close held "I'd never. Not about you." against the frame's
+        /// top for 0.7 s and passed it as a note. A slip still drawing back, or one the shot can't draw back far enough for,
+        /// is noted, not failed.
         /// </summary>
         private bool SafeAreaFails(TMP_Text t, string kind)
         {
-            if (_shotName != "outpost") return false;
-            var built = _app != null && _app.director != null ? _app.director.expansion : null;
-            return kind == "slip" || built != null && t.transform.IsChildOf(built.transform);
+            if (_shotName == "outpost")
+            {
+                var built = _app != null && _app.director != null ? _app.director.expansion : null;
+                return kind == "slip" || built != null && t.transform.IsChildOf(built.transform);
+            }
+            // Not on a cut's first frames: the slip picks its spot for the new view in the app's own frame, after the draw-back
+            // was measured; from then on it must have stood in the margin on every check for LastingFrames to fail.
+            if (kind != "slip" || Opening) return false;
+            var v = t.GetComponentInParent<VillagerView>();
+            if (v == null || (v != _keepSlip && v != _keepSlipToo)) return false;
+            var caughtUp = _keptPull >= _keptPullGoal - 0.002f;
+            var room = _keptPull < _keptPullMost - 0.005f;
+            var unturned = _steady || _nudge.sqrMagnitude < 0.01f;
+            return caughtUp && room && unturned;
         }
 
         private void CheckText()
@@ -6593,6 +7060,37 @@ namespace Worldsmith.Tests
         private const float DeskVoidMost = 0.015f;     // share of the frame a corner's void may take
         private const float DeskVoidReach = 0.4f;      // a corner: where x and y from it, as shares of the frame, add up to less
         private const int DeskVoidStep = 16;           // pixels between samples
+        // Round 14 (V6, 1:32.8): the corners alone passed 9.9% of the frame below luma 45 on the floor past the desk's right
+        // edge. The dark floor (under DeskFloorLuma, seen past the desk) is now also measured along every edge of the frame,
+        // DeskFloorBand deep, in the more worlds' shots, and logged per shot; over DeskFloorMost is a warning (the room's boards
+        // are a set, not a void; NoteDeskVoid still fails near black in a corner).
+        private const float DeskFloorLuma = 45f / 255f, DeskFloorBand = 0.15f, DeskFloorMost = 0.03f;
+        private readonly Dictionary<string, (float share, int frame)> _deskFloorWorst = new Dictionary<string, (float, int)>();
+
+        /// <summary>Keeps the worst share of dark floor along the frame's edges for the shot now filming (NoteDeskVoid).</summary>
+        private void NoteDeskFloor(float share)
+        {
+            var shot = _shotLabel ?? _shotName ?? "";
+            if (_deskFloorWorst.TryGetValue(shot, out var worst) && worst.share >= share) return;
+            _deskFloorWorst[shot] = (share, _frame - 1);
+        }
+
+        /// <summary>Logs the dark floor the more worlds' shots showed along the frame's edges, warning for any over DeskFloorMost.</summary>
+        private void LogDeskFloor()
+        {
+            if (_deskFloorWorst.Count == 0) return;
+            var over = new List<string>();
+            var all = new List<string>();
+            foreach (var kv in _deskFloorWorst)
+            {
+                var line = $"{kv.Key} {kv.Value.share:P1} (frame {kv.Value.frame})";
+                all.Add(line);
+                if (kv.Value.share > DeskFloorMost) over.Add(line);
+            }
+            Debug.Log($"[DemoCapture] Desk: dark floor past the desk along the frame's edges, at worst per shot: {string.Join(", ", all)}.");
+            if (over.Count > 0)
+                Debug.LogWarning($"[DemoCapture] Desk: {over.Count} shots showed more than {DeskFloorMost:P0} of the frame in dark floor along an edge: {string.Join(", ", over)}.");
+        }
         private bool _roomOpen;
         private float _deskIn, _deskInMost, _deskVoidWorst, _deskTilt, _deskTiltMost;
         private int _deskInFrames, _deskVoidFrames, _deskTiltFrames;
@@ -6790,7 +7288,7 @@ namespace Worldsmith.Tests
             var data = _frameTex.GetRawTextureData<byte>();
             int w = _frameTex.width, h = _frameTex.height;
             if (data.Length < w * h * 3) return; // RGB24, rows packed, the bottom row first
-            int all = 0, past = 0;
+            int all = 0, past = 0, floor = 0;
             for (var y = DeskVoidStep / 2; y < h; y += DeskVoidStep)
                 for (var x = DeskVoidStep / 2; x < w; x += DeskVoidStep)
                 {
@@ -6798,13 +7296,16 @@ namespace Worldsmith.Tests
                     var vx = (x + 0.5f) / w;
                     var vy = (y + 0.5f) / h;
                     var near = Mathf.Min(vx, 1f - vx) + Mathf.Min(vy, 1f - vy);
-                    if (near >= DeskVoidReach) continue;
+                    var edge = Mathf.Min(Mathf.Min(vx, 1f - vx), Mathf.Min(vy, 1f - vy));
+                    if (near >= DeskVoidReach && edge >= DeskFloorBand) continue;
                     var i = (y * w + x) * 3;
                     var l = (0.2126f * data[i] + 0.7152f * data[i + 1] + 0.0722f * data[i + 2]) / 255f;
-                    if (l >= CutDarkLuma || !PastDesk(new Vector2(vx, vy))) continue;
-                    past++;
+                    if (l >= DeskFloorLuma || !PastDesk(new Vector2(vx, vy))) continue;
+                    if (edge < DeskFloorBand) floor++;
+                    if (near < DeskVoidReach && l < CutDarkLuma) past++;
                 }
             if (all == 0) return;
+            NoteDeskFloor(floor / (float)all);
             _deskVoidFrames++;
             var share = past / (float)all;
             if (share > _deskVoidWorst)
@@ -7139,7 +7640,20 @@ namespace Worldsmith.Tests
         // shot's own camera move is kept as it is (no turning to keep speech slips in frame).
         private const float TableRiseSeconds = 1.2f, BridgeSeconds = 4.6f;
         // The most frames run unfilmed before the bridge's cut while the room is built (OpenTheRoom, the crossing begun).
-        private const int RoomWarmFrames = 10;
+        // Round 14 (V10) waits for the far table to stand too: its whole rise (TableRiseSeconds) and a slip's unroll, with room.
+        private const int RoomWarmFrames = 60;
+        // The share of its height the far table has risen to before the bridge shot cuts in (the rise eases out, so the
+        // last of it is a few hundredths of a millimetre).
+        private const float TableStands = 0.995f;
+
+        /// <summary>True while a speaking villager's slip is still unrolling (its words not yet whole on the paper).</summary>
+        private static bool SlipUnrolling(WorldDirector director)
+        {
+            if (director == null || director.Villagers == null) return false;
+            foreach (var v in director.Villagers)
+                if (v != null && v.Speaking && v.SlipOpen < 0.999f) return true;
+            return false;
+        }
         private bool _steady;
         private Vector3? _buildAim;
         private Vector3 _bridgeFrom, _bridgeTo;
