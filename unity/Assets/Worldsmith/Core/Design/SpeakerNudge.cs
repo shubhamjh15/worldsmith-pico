@@ -64,6 +64,53 @@ namespace Worldsmith.Core.Design
         }
 
         /// <summary>
+        /// How far the close may also rise to see over whoever stands in front (round 17: Tobin stayed 18% hidden, no turn
+        /// within MostDegrees clearing them): extra slope of the camera's height over its distance, lowest first.
+        /// </summary>
+        public static readonly float[] Rises = { 0f, 0.15f, 0.3f, 0.45f };
+
+        /// <summary>A speaker hidden more than this share once the close has turned and risen for them fails the film.</summary>
+        public const float FailMost = 0.15f;
+
+        /// <summary>
+        /// Choose with a rise as well as a turn: the lowest rise (Rises) at which some fitting turn clears the speaker, that
+        /// turn chosen as Choose would at that rise (nearest <paramref name="currentYaw"/>); failing any, the fitting pair
+        /// that hides the least, if it hides Better less than the current pair; else the current pair (or none if it no
+        /// longer fits). <paramref name="hiddenAt"/> and <paramref name="fitsAt"/> take the turn (degrees) and the rise.
+        /// </summary>
+        public static (float yaw, float rise) ChooseRaised(Func<float, float, float> hiddenAt, Func<float, float, bool> fitsAt,
+                                                           float currentYaw = 0f, float currentRise = 0f)
+        {
+            if (hiddenAt == null) return (0f, 0f);
+            if (!Finite(currentYaw)) currentYaw = 0f;
+            if (!Finite(currentRise) || currentRise < 0f) currentRise = 0f;
+            var currentHidden = Share(hiddenAt(currentYaw, currentRise));
+            var currentFits = fitsAt == null || fitsAt(currentYaw, currentRise);
+            if (currentFits && currentHidden <= ClearMost) return (currentYaw, currentRise);
+            (float yaw, float rise)? best = null;
+            var bestHidden = float.MaxValue;
+            foreach (var rise in Rises)
+            {
+                var r = rise;
+                var seenHidden = float.MaxValue;
+                var seenYaw = 0f;
+                var yaw = Choose(off =>
+                {
+                    var h = Share(hiddenAt(off, r));
+                    var fits = fitsAt == null || fitsAt(off, r);
+                    if (fits && h < seenHidden) { seenHidden = h; seenYaw = off; }
+                    return fits ? h : 1f;
+                }, off => fitsAt == null || fitsAt(off, r), r == currentRise ? currentYaw : 0f);
+                var hidden = Share(hiddenAt(yaw, r));
+                var fitsHere = fitsAt == null || fitsAt(yaw, r);
+                if (fitsHere && hidden <= ClearMost) return (yaw, r);
+                if (seenHidden < bestHidden) { bestHidden = seenHidden; best = (seenYaw, r); }
+            }
+            if (best != null && bestHidden <= currentHidden - Better) return best.Value;
+            return currentFits ? (currentYaw, currentRise) : (0f, 0f);
+        }
+
+        /// <summary>
         /// How much of a body is hidden, 0 to 1: each of its pieces (a rectangle in the view and its depth from the eye)
         /// measured against the occluders nearer than it (SlipSide.Hidden), weighted by the piece's area. 0 with no piece.
         /// </summary>

@@ -5577,6 +5577,7 @@ namespace Worldsmith.Tests
             _faithPull = _faithPullVel = _faithPullMost = 0f;
             _faithSlipTallest = 0f;
             _faithNudge = _faithNudgeVel = _faithNudgeGoal = 0f;
+            _faithRise = _faithRiseVel = _faithRiseGoal = 0f;
             _faithNudgeFor = null;
             _faithAnswerHiddenMost = 0f;
             _faithAnswerHiddenFrames = 0;
@@ -5606,15 +5607,15 @@ namespace Worldsmith.Tests
                 goal = aim0 + Vector3.ClampMagnitude(goal - aim0, FaithAimDrift);
                 _faithAim = Vector3.SmoothDamp(_faithAim, goal, ref _faithAimVel, 0.8f, Mathf.Infinity, 1f / Fps);
                 var d = Mathf.Lerp(farFrom, distance, Ease(t));
-                OrbitFaith(_faithAim, yaw + _faithNudge, d);
+                OrbitFaith(_faithAim, yaw + _faithNudge, d, _faithRise);
                 // The question, on the close's first frame: said from this frame's camera, so its slip is placed for it.
                 if (!_faithAskedInClose) FaithAskInClose(asker);
                 FaithPull(asker, asked);
-                OrbitFaith(_faithAim, yaw + _faithNudge, d + _faithPull);
+                OrbitFaith(_faithAim, yaw + _faithNudge, d + _faithPull, _faithRise);
                 LightTheSpeaker(asker, asked);
                 // Round 16 (V6): turned a little, while one of them is rimmed, until that one is seen whole.
                 FaithNudge(asker, asked, yaw, d + _faithPull);
-                OrbitFaith(_faithAim, yaw + _faithNudge, d + _faithPull);
+                OrbitFaith(_faithAim, yaw + _faithNudge, d + _faithPull, _faithRise);
                 NoteFaithAnswerHidden();
             };
             Action<int> watch = _ =>
@@ -5648,10 +5649,12 @@ namespace Worldsmith.Tests
             if (_faithAnswerer != null && _faithAnswerHiddenFrames > 0)
             {
                 var hiddenLine = $"[DemoCapture] Faith: {_faithAnswerer.name}, rimmed for the answer, was at most {_faithAnswerHiddenMost:P0} hidden by " +
-                           $"anyone nearer the camera once the close had turned for them (turned {_faithNudgeGoal:+0;-0;0} degrees; " +
-                           $"clear at {SpeakerNudge.ClearMost:P0} or less).";
+                           $"anyone nearer the camera once the close had turned for them (turned {_faithNudgeGoal:+0;-0;0} degrees, " +
+                           $"risen {_faithRiseGoal:F2}; clear at {SpeakerNudge.ClearMost:P0} or less, failing over {SpeakerNudge.FailMost:P0}).";
                 if (_faithAnswerHiddenMost > SpeakerNudge.ClearMost) Debug.LogWarning(hiddenLine);
                 else Debug.Log(hiddenLine);
+                if (_faithAnswerHiddenMost > SpeakerNudge.FailMost)
+                    _subjectFailures.Add($"faith: {_faithAnswerer.name}, answering, stood {_faithAnswerHiddenMost:P0} hidden by those nearer the camera, over {SpeakerNudge.FailMost:P0}");
             }
             Debug.Log($"[DemoCapture] Faith: the close ran {frames / (float)Fps:F1} s, drawn back at most {_faithPullMost:F2} m; " +
                       $"the question was seen whole for {_faithQuestionSeen / (float)Fps:F1} s; " +
@@ -5711,6 +5714,8 @@ namespace Worldsmith.Tests
         // The faith close's turn for the one speaking (SpeakerNudge): where it is, how fast it moves, where it is going, and
         // for whom it was worked out; and how hidden the answerer was at most, once the turn had settled.
         private float _faithNudge, _faithNudgeVel, _faithNudgeGoal;
+        // Round 17 (V6): Tobin stayed 18% hidden with no turn within reach clearing them; the close may rise too (SpeakerNudge.Rises).
+        private float _faithRise, _faithRiseVel, _faithRiseGoal;
         private VillagerView _faithNudgeFor;
         private float _faithAnswerHiddenMost;
         private int _faithAnswerHiddenFrames;
@@ -5747,29 +5752,31 @@ namespace Worldsmith.Tests
             {
                 _faithNudgeFor = speaker;
                 var was = _faithNudgeGoal;
+                var wasRise = _faithRiseGoal;
                 var hiddenNow = 0f;
-                _faithNudgeGoal = SpeakerNudge.Choose(off =>
+                (_faithNudgeGoal, _faithRiseGoal) = SpeakerNudge.ChooseRaised((off, rise) =>
                 {
-                    OrbitFaith(_faithAim, yaw + off, distance);
+                    OrbitFaith(_faithAim, yaw + off, distance, rise);
                     var h = BodyHidden(speaker);
-                    if (Mathf.Approximately(off, was)) hiddenNow = h;
+                    if (Mathf.Approximately(off, was) && Mathf.Approximately(rise, wasRise)) hiddenNow = h;
                     return h;
-                }, off =>
+                }, (off, rise) =>
                 {
-                    OrbitFaith(_faithAim, yaw + off, distance);
+                    OrbitFaith(_faithAim, yaw + off, distance, rise);
                     return FaithSlipsInFrame(asker, asked);
-                }, was);
-                OrbitFaith(_faithAim, yaw + _faithNudgeGoal, distance);
+                }, was, wasRise);
+                OrbitFaith(_faithAim, yaw + _faithNudgeGoal, distance, _faithRiseGoal);
                 var after = BodyHidden(speaker);
-                if (!Mathf.Approximately(_faithNudgeGoal, was))
+                if (!Mathf.Approximately(_faithNudgeGoal, was) || !Mathf.Approximately(_faithRiseGoal, wasRise))
                     Debug.Log($"[DemoCapture] Faith: {speaker.name}, rimmed, stood {hiddenNow:P0} hidden by those nearer the camera; " +
-                              $"the close turns {_faithNudgeGoal - was:+0;-0} degrees (to {yaw + _faithNudgeGoal:F0}), where {after:P0} is hidden " +
-                              $"(frame {_frame}).");
+                              $"the close turns {_faithNudgeGoal - was:+0;-0;0} degrees (to {yaw + _faithNudgeGoal:F0}) and rises to " +
+                              $"{Mathf.Rad2Deg * Mathf.Atan(FaithCloseRise + _faithRiseGoal):F0} degrees down, where {after:P0} is hidden (frame {_frame}).");
                 else if (hiddenNow > SpeakerNudge.ClearMost)
                     Debug.Log($"[DemoCapture] Faith: {speaker.name}, rimmed, stands {hiddenNow:P0} hidden and no turn within " +
-                              $"{SpeakerNudge.MostDegrees:0} degrees that keeps their slip in the frame does better (frame {_frame}).");
+                              $"{SpeakerNudge.MostDegrees:0} degrees or rise that keeps their slip in the frame does better (frame {_frame}).");
             }
             _faithNudge = Mathf.SmoothDamp(_faithNudge, _faithNudgeGoal, ref _faithNudgeVel, FaithNudgeSmooth, Mathf.Infinity, 1f / Fps);
+            _faithRise = Mathf.SmoothDamp(_faithRise, _faithRiseGoal, ref _faithRiseVel, FaithNudgeSmooth, Mathf.Infinity, 1f / Fps);
         }
 
         /// <summary>
@@ -5798,7 +5805,7 @@ namespace Worldsmith.Tests
         private void NoteFaithAnswerHidden()
         {
             if (!FaithAnswerUp || _faithAnswerer == null || _faithNudgeFor != _faithAnswerer) return;
-            if (Mathf.Abs(_faithNudge - _faithNudgeGoal) > 0.5f) return;
+            if (Mathf.Abs(_faithNudge - _faithNudgeGoal) > 0.5f || Mathf.Abs(_faithRise - _faithRiseGoal) > 0.02f) return;
             _faithAnswerHiddenMost = Mathf.Max(_faithAnswerHiddenMost, BodyHidden(_faithAnswerer));
             _faithAnswerHiddenFrames++;
         }
@@ -5972,8 +5979,8 @@ namespace Worldsmith.Tests
             aim + Quaternion.AngleAxis(yaw, _anchor.up) * -_anchor.forward * distance + _anchor.up * (distance * FaithCloseRise);
 
         /// <summary>The faith close's camera: on the line from the aim at this yaw, so drawing back moves along its sight.</summary>
-        private void OrbitFaith(Vector3 aim, float yaw, float distance) =>
-            OrbitAt(aim, yaw, distance, distance * FaithCloseRise);
+        private void OrbitFaith(Vector3 aim, float yaw, float distance, float rise = 0f) =>
+            OrbitAt(aim, yaw, distance, distance * (FaithCloseRise + rise));
 
         /// <summary>
         /// How far out the faith close stands at this yaw: FaithCloseDistance, drawn back as far as both of them, feet to

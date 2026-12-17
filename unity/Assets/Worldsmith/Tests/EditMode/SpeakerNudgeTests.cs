@@ -58,5 +58,31 @@ namespace Worldsmith.Tests
             Assert.AreEqual(0f, SpeakerNudge.Hidden(pieces, behind));
             Assert.AreEqual(0f, SpeakerNudge.Hidden(null, nearer));
         }
+
+        /// <summary>Round 17: Tobin, 18% hidden at every turn within reach; seen over the one in front from higher up.</summary>
+        private static float HiddenUnlessRaised(float yaw, float rise) => rise >= 0.3f ? (Math.Abs(yaw) <= 4f ? 0.05f : 0.3f) : 0.18f;
+
+        [Test]
+        public void WhereNoTurnClearsTheSpeakerTheCloseRisesTheLeastThatDoes()
+        {
+            var (yaw, rise) = SpeakerNudge.ChooseRaised(HiddenUnlessRaised, (_, __) => true);
+            Assert.AreEqual(0.3f, rise, 1e-4f, "the lowest rise that clears");
+            Assert.AreEqual(0f, yaw, 1e-4f, "the nearest clear turn at that rise");
+            // A turn that clears at the close's own height comes before any rise.
+            (yaw, rise) = SpeakerNudge.ChooseRaised((y, r) => HalfHiddenNearStraight(y), (_, __) => true);
+            Assert.AreEqual(0f, rise);
+            Assert.AreEqual(-8f, yaw, 1e-4f);
+            // A rise where the slip leaves the frame is no answer.
+            (yaw, rise) = SpeakerNudge.ChooseRaised(HiddenUnlessRaised, (_, r) => r < 0.4f);
+            Assert.AreEqual(0.3f, rise, 1e-4f);
+            (yaw, rise) = SpeakerNudge.ChooseRaised(HiddenUnlessRaised, (_, r) => r < 0.2f);
+            Assert.AreEqual((0f, 0f), (yaw, rise), "nothing clears and nothing is a real gain: it stays");
+            // Already clear: it stays where it is, turned and raised.
+            Assert.AreEqual((4f, 0.15f), SpeakerNudge.ChooseRaised((_, __) => 0.02f, (_, __) => true, 4f, 0.15f));
+            // Nothing clears anywhere, but one pair is a real gain: taken.
+            (yaw, rise) = SpeakerNudge.ChooseRaised((y, r) => r >= 0.45f && y == 8f ? 0.2f : 0.6f, (_, __) => true);
+            Assert.AreEqual((8f, 0.45f), (yaw, rise));
+            Assert.Greater(SpeakerNudge.FailMost, SpeakerNudge.ClearMost);
+        }
     }
 }
