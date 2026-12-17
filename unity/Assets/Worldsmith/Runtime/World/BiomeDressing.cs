@@ -84,6 +84,44 @@ namespace Worldsmith.World
         // The slow song's own numbers are CrystalSing's. When the reef was last sung out (SingOut), or below zero.
         private float _sungAt = -100f;
 
+        // The dunes, sheet by sheet (the caravan walks up over them), and how thick each sheet of sand card is.
+        private const float DuneSheet = 0.0045f;
+        private struct DuneLayer { public float X, Z, Scale, Top; public float[] Ring; }
+        private readonly List<DuneLayer> _dunes = new List<DuneLayer>();
+
+        // The caravan (Core Caravan): folded camels, the first with a lit lantern, that set out from the town's edge of the
+        // dunes across them once a day and leave a short trail of footprints, so the dune world does something of its own
+        // (round 22: "The extra worlds share one kit... a caravan that leaves at dawn").
+        private readonly List<Transform> _camels = new List<Transform>();
+        private readonly List<float> _camelY = new List<float>();
+        private Transform _caravan, _lantern, _caravanPool;
+        private Vector3 _routeFrom, _routeTo;
+        private float _routeGap;          // the camels' spacing at a stand, a share of the route
+        private float _setOutAt = -1f;    // Time.time the caravan last set out, or below zero while it waits
+        private int _setOutDay = -1;      // the village day it last set out, so it goes once a day
+        private float _lastHour = -1f;    // the village clock when last looked at, to see it pass the caravan's hour
+        private float _caravanBorn = -1f; // when the landmark stood and the caravan unfolded at the town's edge
+        private bool _nightTown;
+        private readonly Transform[] _prints = new Transform[TrailPrints];
+        private readonly Renderer[] _printRenderer = new Renderer[TrailPrints];
+        private readonly float[] _printAt = new float[TrailPrints];
+        private int _nextPrint;
+        private float _sincePrint;
+        private Vector3 _lastFoot;
+
+        // A camel's size (metres per unit of its folded card: about a villager's height at the hump), the gap between two at
+        // a stand, where on the route it starts and ends (a share of the dune field's radius on the town's side and the far
+        // side), and how far apart its footprints go down. Its card is a dark ochre so it reads on the pale sand, the lead's
+        // saddle cloth vermilion and the others' in the world's washes; the lantern glows the lit windows' gold at night,
+        // with a moving pool of its light (GlowPool) on the sand under it.
+        private const float CamelSize = 0.011f, CamelGap = 1.55f, RouteFrom = 0.95f, RouteTo = 0.85f;
+        private const float PrintGap = 0.0055f, PrintSide = 0.0014f, PrintLift = 0.0003f;
+        private const int TrailPrints = 16;
+        private const float CamelClimb = 30f, CamelSettle = 12f; // how quickly a camel climbs onto a sheet, and steps down off one
+        private const float LanternGlow = 2f, CaravanPoolSize = 0.034f, StepLift = 0.12f;
+        private static readonly Color CamelCard = Color.Lerp(FolioPalette.Glow, FolioPalette.Ink, 0.42f);
+        private static readonly Color PrintInk = Color.Lerp(FolioPalette.Glow, FolioPalette.Ink, 0.72f); // a footprint's colour; its alpha is Caravan.TrailAlpha
+
         // The sheet around the island.
         private readonly List<Transform> _seaPieces = new List<Transform>();
         private readonly Transform[] _ripple = new Transform[3];
@@ -122,7 +160,7 @@ namespace Worldsmith.World
                 case Landmark.Volcano: BuildVolcano(centre, radius, rng); break;
                 case Landmark.Peak: BuildPeak(centre, radius, rng); break;
                 case Landmark.Crystals: BuildCrystals(centre, radius, wash, rng); break;
-                case Landmark.Dunes: BuildDunes(centre, radius, rng); break;
+                case Landmark.Dunes: BuildDunes(centre, radius, rng); BuildCaravan(centre, radius, wash); break;
                 case Landmark.Islets: BuildHill(centre, radius * 0.8f, rng); BuildIslets(shape, rng); break;
                 case Landmark.Hill: BuildHill(centre, radius, rng); break;
             }
@@ -173,11 +211,14 @@ namespace Worldsmith.World
         private static readonly float[] PoolAlphas = new float[PoolLayers];
         private readonly List<float> _poolAlpha = new List<float>();
 
-        /// <summary>A warm pool of lantern light on the ground around a lit building, shown only at night.</summary>
-        public void AddLightPool(Vector3 local, float diameter)
+        /// <summary>
+        /// A warm pool of lantern light on the ground around a lit building, shown only at night. Returns its holder (the
+        /// caravan moves its own under the lantern), or null with no see-through paper to make it of.
+        /// </summary>
+        public Transform AddLightPool(Vector3 local, float diameter)
         {
             var material = FolioMaterials.SeeThrough;
-            if (material == null) return;
+            if (material == null) return null;
             GlowPool.Layers(PoolLayers, PoolPeak, PoolDiameters, PoolAlphas);
             var holder = new GameObject("Light pool").transform;
             holder.SetParent(transform, false);
@@ -198,6 +239,7 @@ namespace Worldsmith.World
                 _poolAlpha.Add(PoolAlphas[i]);
             }
             _poolNight = -1f;
+            return holder;
         }
 
         private void Update()
@@ -207,6 +249,7 @@ namespace Worldsmith.World
             AnimateSea(time);
             if (_volcano && _live) AnimateSmoke(dt, time);
             if (_shards.Count > 0 && _live) Sing(time);
+            if (_camels.Count > 0) MoveCaravan(dt);
             Night();
         }
 
@@ -510,13 +553,252 @@ namespace Worldsmith.World
                 }
                 for (var k = 0; k < 3; k++)
                 {
-                    var mesh = Own(PaperMeshes.Sheet(ring, 0f, 0f, size * (1f - k * 0.3f), 0f, 0.0045f));
+                    var mesh = Own(PaperMeshes.Sheet(ring, 0f, 0f, size * (1f - k * 0.3f), 0f, DuneSheet));
                     var sheet = Piece("Dune", mesh, transform, _paper, sand[k], true);
-                    sheet.localPosition = at + Vector3.up * (k * 0.0045f) - across * (k * size * 0.05f);
+                    sheet.localPosition = at + Vector3.up * (k * DuneSheet) - across * (k * size * 0.05f);
                     SetHatch(sheet.GetComponent<Renderer>(), SoftHatch);
                     Rise(sheet);
+                    // Kept for the caravan, which walks up over the sheets as it crosses them (DuneTop).
+                    var foot = sheet.localPosition;
+                    _dunes.Add(new DuneLayer { X = foot.x, Z = foot.z, Scale = size * (1f - k * 0.3f), Ring = ring, Top = (k + 1) * DuneSheet });
                 }
             }
+        }
+
+        /// <summary>
+        /// The caravan, waiting at the town's edge of the dunes: Caravan.Beasts folded camels in a line pointing out across
+        /// the dune field (from the island's middle through the field's), the lead with a lantern on a pole, and a trail of
+        /// footprints to leave behind it. Hidden until the landmark stands; not part of its rise or its box.
+        /// </summary>
+        private void BuildCaravan(Vector3 centre, float radius, IList<Color> wash)
+        {
+            var outward = new Vector3(centre.x, 0f, centre.z);
+            if (outward.sqrMagnitude < 1e-8f) outward = Vector3.right;
+            outward.Normalize();
+            _routeFrom = centre - outward * (radius * RouteFrom);
+            _routeTo = centre + outward * (radius * RouteTo);
+            var length = Vector3.Distance(_routeFrom, _routeTo);
+            if (length < 1e-4f) return;
+            _routeGap = CamelSize * CamelGap / length;
+            _nightTown = _world != null && WorldBehaviour.For(_world).Nocturnal;
+
+            _caravan = new GameObject("Caravan").transform;
+            _caravan.SetParent(transform, false);
+            var facing = Quaternion.LookRotation(outward, Vector3.up);
+            for (var i = 0; i < Caravan.Beasts; i++)
+            {
+                var cloth = i == 0 ? FolioPalette.Accent : Color.Lerp(wash.Count > 0 ? wash[i % wash.Count] : FolioPalette.Paper, FolioPalette.Paper, 0.2f);
+                var camel = Camel(i, cloth);
+                camel.localRotation = facing;
+                _camels.Add(camel);
+                _camelY.Add(-1f);
+            }
+            var lantern = _camels[0];
+            var s = CamelSize;
+            var pole = Piece("Lantern pole", PaperMeshes.Box, lantern, _paper, FolioPalette.Ink, false);
+            pole.localPosition = new Vector3(0f, 0.95f * s, -0.22f * s);
+            pole.localScale = new Vector3(0.05f * s, 0.75f * s, 0.05f * s);
+            _lantern = Piece("Lantern", PaperMeshes.Box, lantern, _paper, FolioPalette.Glow, false);
+            _lantern.localPosition = new Vector3(0f, 1.38f * s, -0.22f * s);
+            _lantern.localScale = new Vector3(0.2f * s, 0.26f * s, 0.2f * s);
+            SetGlow(_lantern.GetComponent<Renderer>(), LanternGlow);
+            var cap = Piece("Lantern cap", PaperMeshes.PyramidRoof, lantern, _paper, FolioPalette.Ink, false);
+            cap.localPosition = new Vector3(0f, 1.51f * s, -0.22f * s);
+            cap.localScale = new Vector3(0.24f * s, 0.12f * s, 0.24f * s);
+            _caravanPool = AddLightPool(_routeFrom, CaravanPoolSize);
+
+            var ink = FolioMaterials.SeeThrough;
+            if (ink != null)
+                for (var i = 0; i < TrailPrints; i++)
+                {
+                    var print = Piece("Footprint", PaperMeshes.Blot, _caravan, ink, new Color(0f, 0f, 0f, 0f), false);
+                    print.localScale = new Vector3(0.0026f, 0.0002f, 0.0036f);
+                    print.GetComponent<Renderer>().receiveShadows = false;
+                    print.gameObject.SetActive(false);
+                    _prints[i] = print;
+                    _printRenderer[i] = print.GetComponent<Renderer>();
+                    _printAt[i] = -1f;
+                }
+            _caravan.gameObject.SetActive(false);
+            if (_caravanPool != null) _caravanPool.gameObject.SetActive(false);
+            PlaceCaravan(-1f, 1f, 0f, true);
+        }
+
+        /// <summary>
+        /// One folded paper camel, about CamelSize to the unit, facing +z: its body a card folded once and stood on its two
+        /// edges (a gable), a hump folded on its ridge, a saddle cloth folded over its back, and a neck and head of card.
+        /// </summary>
+        private Transform Camel(int index, Color cloth)
+        {
+            var s = CamelSize;
+            var camel = new GameObject($"Camel {index + 1}").transform;
+            camel.SetParent(_caravan, false);
+            var shade = Color.Lerp(CamelCard, FolioPalette.Ink, 0.18f);
+            var body = Piece("Body", PaperMeshes.GableRoof, camel, _paper, CamelCard, true);
+            body.localScale = new Vector3(0.55f * s, s, s);
+            var saddle = Piece("Saddle cloth", PaperMeshes.GableRoof, camel, _paper, cloth, false);
+            saddle.localPosition = new Vector3(0f, 0.04f * s, -0.12f * s);
+            saddle.localScale = new Vector3(0.6f * s, 1.02f * s, 0.42f * s);
+            var hump = Piece("Hump", PaperMeshes.PyramidRoof, camel, _paper, shade, false);
+            hump.localPosition = new Vector3(0f, 0.58f * s, 0.05f * s);
+            hump.localScale = new Vector3(0.3f * s, 0.32f * s, 0.42f * s);
+            var neck = Piece("Neck", PaperMeshes.Box, camel, _paper, CamelCard, false);
+            neck.localPosition = new Vector3(0f, 0.72f * s, 0.5f * s);
+            neck.localRotation = Quaternion.Euler(35f, 0f, 0f);
+            neck.localScale = new Vector3(0.14f * s, 0.5f * s, 0.14f * s);
+            var head = Piece("Head", PaperMeshes.Box, camel, _paper, shade, false);
+            head.localPosition = new Vector3(0f, 0.96f * s, 0.71f * s);
+            head.localScale = new Vector3(0.16f * s, 0.14f * s, 0.32f * s);
+            return camel;
+        }
+
+        /// <summary>
+        /// The caravan sets out across the dunes now, if it is waiting at the town's edge (once a village day; the app's own
+        /// clock sends it at Caravan.DepartHour, a film may send it on cue). False with no caravan, before the dunes have
+        /// stood, or while it is already out.
+        /// </summary>
+        public bool SetOut()
+        {
+            if (_camels.Count == 0 || !_live || CaravanAge >= 0f) return false;
+            _setOutAt = Time.time;
+            _setOutDay = _director != null && _director.Simulation != null ? _director.Simulation.Day : -1;
+            _sincePrint = 0f;
+            _lastFoot = _camels[_camels.Count - 1].localPosition;
+            return true;
+        }
+
+        /// <summary>Whether this island has a caravan (the dune world's).</summary>
+        public bool HasCaravan => _camels.Count > 0;
+
+        /// <summary>Seconds since the caravan set out, or -1 while it waits at the town's edge.</summary>
+        public float CaravanAge => _setOutAt < 0f ? -1f : Time.time - _setOutAt;
+
+        /// <summary>Where the caravan's route runs, in world space: the last camel's place at the start, the lead's at the far side.</summary>
+        public bool CaravanRoute(out Vector3 from, out Vector3 to)
+        {
+            from = transform.TransformPoint(_routeFrom);
+            to = transform.TransformPoint(_routeTo);
+            return _camels.Count > 0;
+        }
+
+        /// <summary>The caravan's camels as drawn now, in world space (lantern included); false while it is hidden or gone.</summary>
+        public bool CaravanBox(out Bounds box)
+        {
+            box = default;
+            if (_caravan == null || !_caravan.gameObject.activeInHierarchy) return false;
+            var found = false;
+            foreach (var camel in _camels)
+            {
+                if (camel == null || !camel.gameObject.activeInHierarchy) continue;
+                foreach (var r in camel.GetComponentsInChildren<Renderer>())
+                {
+                    if (!found) { box = r.bounds; found = true; }
+                    else box.Encapsulate(r.bounds);
+                }
+            }
+            return found;
+        }
+
+        /// <summary>The lantern, in world space (the caravan's own place without one).</summary>
+        public Vector3 LanternAt => _lantern != null ? _lantern.position : transform.position;
+
+        /// <summary>
+        /// Each frame once the dunes stand: sends the caravan out as the village clock passes its hour, walks each camel along
+        /// the route (up over the dune sheets in its way), lifts it on its steps, folds it away at the far side and back at
+        /// the town's edge, carries the lantern's pool of light, and presses and fades the footprints behind it.
+        /// </summary>
+        private void MoveCaravan(float dt)
+        {
+            if (!_live) return;
+            if (_caravanBorn < 0f)
+            {
+                _caravanBorn = Time.time;
+                _caravan.gameObject.SetActive(true);
+            }
+            var sim = _director != null ? _director.Simulation : null;
+            if (sim != null)
+            {
+                var hour = sim.Hour;
+                if (_lastHour >= 0f && sim.Day != _setOutDay && Caravan.Departs(_lastHour, hour, _nightTown)) SetOut();
+                _lastHour = hour;
+            }
+            var age = CaravanAge;
+            if (age >= Caravan.CycleSeconds) { _setOutAt = -1f; age = -1f; }
+            var unfold = Mathf.SmoothStep(0f, 1f, (Time.time - _caravanBorn) / Caravan.FoldSeconds);
+            PlaceCaravan(age, Mathf.Min(unfold, Caravan.Shown(age)), dt, false);
+
+            for (var i = 0; i < TrailPrints; i++)
+            {
+                if (_prints[i] == null || _printAt[i] < 0f) continue;
+                var a = Caravan.TrailAlpha(Time.time - _printAt[i]);
+                if (a <= 0f) { _printAt[i] = -1f; _prints[i].gameObject.SetActive(false); continue; }
+                Tint(_printRenderer[i], new Color(PrintInk.r, PrintInk.g, PrintInk.b, a));
+            }
+        }
+
+        /// <summary>Puts every camel where it is <paramref name="age"/> seconds out (Caravan.Along), <paramref name="shown"/> unfolded.</summary>
+        private void PlaceCaravan(float age, float shown, float dt, bool snap)
+        {
+            var route = _routeTo - _routeFrom;
+            var heading = route.normalized;
+            var fold = Mathf.Max(0.0001f, shown);
+            for (var i = 0; i < _camels.Count; i++)
+            {
+                var camel = _camels[i];
+                if (camel == null) continue;
+                var at = _routeFrom + route * Caravan.Along(age, i, _routeGap);
+                // Up onto a sheet before its foot reaches it (the sand under its front, middle and back), down off one gently.
+                var half = heading * (CamelSize * 0.5f);
+                var ground = IslandBuilder.SurfaceY + Mathf.Max(DuneTop(at + half), Mathf.Max(DuneTop(at), DuneTop(at - half)));
+                var y = _camelY[i];
+                if (snap || y < 0f) y = ground;
+                else y = Mathf.Lerp(y, ground, 1f - Mathf.Exp(-dt * (ground > y ? CamelClimb : CamelSettle)));
+                _camelY[i] = y;
+                var step = Caravan.Step(age, i);
+                camel.localPosition = new Vector3(at.x, y + step * StepLift * CamelSize, at.z);
+                camel.localRotation = Quaternion.LookRotation(heading, Vector3.up) * Quaternion.Euler(0f, 0f, 4f * (step - 0.5f) * (Caravan.Walking(age, i) ? 1f : 0f));
+                camel.localScale = new Vector3(1f, fold, 1f);
+                var on = shown > 0.001f;
+                if (camel.gameObject.activeSelf != on) camel.gameObject.SetActive(on);
+            }
+            if (_caravanPool != null && _camels.Count > 0)
+            {
+                var lead = _camels[0].localPosition;
+                _caravanPool.localPosition = new Vector3(lead.x, _camelY[0] + 0.0005f, lead.z);
+                var on = shown > 0.5f && _caravan.gameObject.activeSelf;
+                if (_caravanPool.gameObject.activeSelf != on) _caravanPool.gameObject.SetActive(on);
+            }
+            // The last camel presses a footprint into the sand every PrintGap it walks, left and right by turns.
+            if (snap || _camels.Count == 0 || !Caravan.Walking(age, _camels.Count - 1)) return;
+            var foot = _camels[_camels.Count - 1].localPosition;
+            var moved = new Vector3(foot.x - _lastFoot.x, 0f, foot.z - _lastFoot.z).magnitude;
+            _lastFoot = foot;
+            _sincePrint += moved;
+            if (_sincePrint < PrintGap || _prints[_nextPrint] == null) return;
+            _sincePrint = 0f;
+            var print = _prints[_nextPrint];
+            var side = Vector3.Cross(Vector3.up, heading) * ((_nextPrint & 1) == 0 ? PrintSide : -PrintSide);
+            var behind = foot - heading * (CamelSize * 0.45f) + side;
+            print.localPosition = new Vector3(behind.x, IslandBuilder.SurfaceY + DuneTop(behind) + PrintLift, behind.z);
+            print.localRotation = Quaternion.LookRotation(heading, Vector3.up);
+            print.gameObject.SetActive(true);
+            _printAt[_nextPrint] = Time.time;
+            _nextPrint = (_nextPrint + 1) % TrailPrints;
+        }
+
+        /// <summary>How high the dune sheets stand over the island's top sheet at a point (this transform's space), 0 off them.</summary>
+        private float DuneTop(Vector3 local)
+        {
+            var top = 0f;
+            foreach (var d in _dunes)
+            {
+                if (d.Top <= top) continue;
+                var x = local.x - d.X;
+                var z = local.z - d.Z;
+                var r = Mathf.Sqrt(x * x + z * z);
+                if (r < IslandShape.RadiusAt(d.Ring, Mathf.Atan2(z, x)) * d.Scale) top = d.Top;
+            }
+            return top;
         }
 
         private void BuildIslets(IslandShape shape, System.Random rng)
