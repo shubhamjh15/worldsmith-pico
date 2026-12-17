@@ -1200,7 +1200,7 @@ namespace Worldsmith.Tests
             table.transform.localScale = new Vector3(TableSize, 0.04f, TableSize);
             var r = table.GetComponent<Renderer>();
             r.sharedMaterial = FolioMaterials.Paper;
-            PaintDesk(r);
+            PaintDesk(r, _app.book.transform.position);
 
             var go = new GameObject("Capture camera");
             _cam = go.AddComponent<Camera>();
@@ -6820,6 +6820,7 @@ namespace Worldsmith.Tests
             const float deskTopY = -0.0145f;
             _table.localScale = new Vector3(deskEdge - deskLeft, deskThick, deskFar - deskNear);
             _table.localPosition = new Vector3((deskEdge + deskLeft) * 0.5f, deskTopY - deskThick * 0.5f, (deskFar + deskNear) * 0.5f);
+            PaintDesk(_table.GetComponent<Renderer>(), book.position); // its light still pools round the book
 
             // The desk's open edge: its side a shade darker than its top, and an ink line along the top of that side,
             // so the edge the bridge leaves over reads as one clean drawn line.
@@ -6902,16 +6903,24 @@ namespace Worldsmith.Tests
         /// The desk's paint, the same for the endless table of act one and the room's desk after it, so it reads as one table
         /// all film: DeskColour, as paper that belongs to the room (RoomPaper). The paper shader darkens toward grazing
         /// angles, which across a 40 m table read as a black band behind low shots (the outpost); RoomPaper takes that off.
+        /// It is wood, not one flat brown (round 14, V7: act one sat in two flat browns): the paper shader's _Wood gives it a
+        /// pool of light round the book (<paramref name="centre"/>) that falls off gently away from it, and long streaks of
+        /// grain, never more than about 16% off DeskColour, so the desk and void checks see the same desk.
         /// </summary>
-        private static void PaintDesk(Renderer r)
+        private static void PaintDesk(Renderer r, Vector3 centre)
         {
             if (r == null) return;
             var block = new MaterialPropertyBlock();
             r.GetPropertyBlock(block);
             block.SetColor("_BaseColor", DeskColour);
+            block.SetFloat("_Wood", DeskWood);
+            block.SetVector("_WoodCentre", new Vector4(centre.x, centre.y, centre.z, 0f));
             r.SetPropertyBlock(block);
             RoomPaper(r);
         }
+
+        /// <summary>How much of the paper shader's desk grain and falloff the desk takes (_Wood, 0 to 1).</summary>
+        private const float DeskWood = 1f;
 
         /// <summary>
         /// Paper that belongs to the room: lit as the room (no night blue, never dimmed below most of its daylight), with a
