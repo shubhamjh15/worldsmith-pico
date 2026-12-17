@@ -1200,6 +1200,7 @@ namespace Worldsmith.Tests
             Debug.Log($"[DemoCapture] Cuts: {_cutsJudged} measured against the frames after them; {_cutVoids} opened nearly empty.");
             Debug.Log($"[DemoCapture] Desk: the more worlds' camera tilted over its aim to stay on the desk on {_deskTiltFrames} frames (at most {_deskTiltMost:F1} degrees, held short on {_deskTiltHeld} to keep the book framed), " +
                       $"drawn in on {_deskInFrames} frames (at most {_deskInMost:F2} m, held short on {_deskInHeld} to keep the book framed); " +
+                      $"the turn shots panned onto the desk on {_deskPanFrames} frames (at most {_deskPanMost:F1} degrees; on {_deskPanShort} the floor along the edges stayed over {DeskPanAim:P1}, the pan held by the book's framing or its most); " +
                       $"{_deskVoidFrames} frames checked for floor past the desk's edge in a corner, at worst {_deskVoidWorst:P1} of the frame" +
                       $"{(_deskVoidWorstShot != null ? $" ({_deskVoidWorstShot})" : "")}.");
             LogDeskFloor();
@@ -1367,6 +1368,7 @@ namespace Worldsmith.Tests
                 if (fit) FitBook(snap: i == 0 && !continues);
                 else LetGoOfFit();
                 KeepOnDesk(snap: i == 0 && !continues);
+                PanOntoDesk(snap: i == 0 && !continues);
                 Follow();
                 // On a cut the slips on show pick their spots afresh for the new frame, rather than keep the spot they had
                 // for the last shot's view until their next check (the rainbow gate allows a slip two frames on the arc).
@@ -6859,9 +6861,11 @@ namespace Worldsmith.Tests
         /// three book wides whose sentence stands over the island (creation, living, the Glass Reef's rise). Since round 26
         /// a crop sees each text where each check saw it (not one span over the whole shot), a 4:5 or square crop may keep
         /// CropIslandHoldWide of a wide island, and the page's prose may be let go word by word, which can only free crops
-        /// the round before found: the rain and rainbow closes should crop square, and some of the book wides; none that
-        /// cropped can come to letterbox. So the gate is the round's own count, 10: a shot that cropped and now doesn't
-        /// fails the film.
+        /// the round before found: the rain and rainbow closes should crop square, and some of the book wides; no shot that
+        /// cropped and is filmed as before can come to letterbox. Two are not filmed as before: the more worlds' turn shots
+        /// now pan onto the desk (PanOntoDesk), which carries their island toward the frame's right side (round 25 cropped
+        /// them 4:5 and 9:16; a 4:5 or square crop still holds the island there). So the gate is the round's own count, 10,
+        /// with the two or three shots this round should free to spare for them.
         /// </summary>
         private const int VerticalMostWide = 10;
         private const float CropMargin = 0.015f;
@@ -7336,9 +7340,11 @@ namespace Worldsmith.Tests
         private const int DeskVoidStep = 16;           // pixels between samples
         // Round 14 (V6, 1:32.8): the corners alone passed 9.9% of the frame below luma 45 on the floor past the desk's right
         // edge. The dark floor (under DeskFloorLuma, seen past the desk) is now also measured along every edge of the frame,
-        // DeskFloorBand deep, in the more worlds' shots, and logged per shot; over DeskFloorMost is a warning (the room's boards
-        // are a set, not a void; NoteDeskVoid still fails near black in a corner).
-        private const float DeskFloorLuma = 45f / 255f, DeskFloorBand = 0.15f, DeskFloorMost = 0.03f;
+        // DeskFloorBand deep, in the more worlds' shots, and logged per shot. Round 25 still showed 12.7% and 13.3% of the
+        // frame in the turn shots (2655, 2785), as a warning: their fit draws back for the leaf's sweep and the desk ends
+        // 10 cm past the page. The turn shots now pan onto the desk (PanOntoDesk), and over DeskFloorMost in any of the more
+        // worlds' shots fails the film, once a shot (the wides showed at most 3.4%).
+        private const float DeskFloorLuma = 45f / 255f, DeskFloorBand = 0.15f, DeskFloorMost = 0.06f;
         private readonly Dictionary<string, (float share, int frame)> _deskFloorWorst = new Dictionary<string, (float, int)>();
 
         /// <summary>Keeps the worst share of dark floor along the frame's edges for the shot now filming (NoteDeskVoid).</summary>
@@ -7361,9 +7367,13 @@ namespace Worldsmith.Tests
                 all.Add(line);
                 if (kv.Value.share > DeskFloorMost) over.Add(line);
             }
-            Debug.Log($"[DemoCapture] Desk: dark floor past the desk along the frame's edges, at worst per shot: {string.Join(", ", all)}.");
+            Debug.Log($"[DemoCapture] Desk: dark floor past the desk along the frame's edges, at worst per shot: {string.Join(", ", all)} (at most {DeskFloorMost:P0} to pass).");
             if (over.Count > 0)
-                Debug.LogWarning($"[DemoCapture] Desk: {over.Count} shots showed more than {DeskFloorMost:P0} of the frame in dark floor along an edge: {string.Join(", ", over)}.");
+            {
+                var what = $"desk: {over.Count} shots showed more than {DeskFloorMost:P0} of the frame in dark floor along an edge: {string.Join(", ", over)}";
+                Debug.LogWarning($"[DemoCapture] {what}.");
+                _subjectFailures.Add(what);
+            }
         }
         private bool _roomOpen;
         private float _deskIn, _deskInMost, _deskVoidWorst, _deskTilt, _deskTiltMost;
@@ -7527,6 +7537,160 @@ namespace Worldsmith.Tests
                 _deskInFrames++;
                 _deskInMost = Mathf.Max(_deskInMost, _deskIn);
             }
+        }
+
+        // ---- the turn shots pan onto the desk ---------------------------------------------------------------------------
+        // Round 25 (2655, 2785): the more worlds' turn shots showed 12.7% and 13.3% of the frame in dark floor past the desk's
+        // right edge. KeepOnDesk has been off since round 22 (KeepFrameOnDesk: its tilt sat the book on the frame's bottom edge
+        // and cut a tab), and no tilt or draw in can help here: the desk ends 10 cm past the right page, and the turn's fit
+        // draws back for the leaf's sweep, so the book is small and the edge is in the frame. What can is a pan: the camera
+        // turned about its own position, so the book moves toward the frame's right side and the desk's edge out past it,
+        // the room to its left filled with desk (where the leaf turns over to). As little as it takes for the floor seen along
+        // the frame's edges (cast from the camera onto the desk and the room's floor, DeskFloorSeen) to come under
+        // DeskPanAim, at most DeskPanMost degrees, and only as far as cuts nothing FitBook framed (its tabs, words, island and
+        // the leaf's sweep) or the book's pages any more than they were, and moves no word of the world's (the far table's
+        // sign) further out of the safe area: a word already fading with the old world is let go. Eased like FitBook's pull:
+        // out quickly, back slowly; settled on a cut.
+        private const float DeskPanAim = 0.015f;
+        private const float DeskPanMost = 15f;
+        private const float DeskPanStep = 0.5f;
+        private float _deskPan, _deskPanMost, _roomFloorY;
+        private int _deskPanFrames, _deskPanShort;
+        private Vector3 _roomCentre;
+        private Quaternion _roomTurn = Quaternion.identity;
+        private readonly List<List<Vector3>> _panItems = new List<List<Vector3>>();
+        private readonly List<float> _panSafes = new List<float>();
+        private readonly List<TMP_Text> _panWords = new List<TMP_Text>();
+
+        private void PanOntoDesk(bool snap)
+        {
+            if (!_roomOpen || _table == null || _moreNow == null || !_fitLeafSweep || !_fitThisFrame) { _deskPan = 0f; return; }
+            var t = _cam.transform;
+            var rot = t.rotation;
+            var up = _anchor.up;
+            var goal = 0f;
+            var floor = DeskFloorSeen();
+            if (floor > DeskPanAim)
+            {
+                PanItems();
+                var before = new float[_panItems.Count];
+                for (var k = 0; k < _panItems.Count; k++) before[k] = PullNeeded(_panItems[k], _panSafes[k]);
+                var wordsBefore = new float[_panWords.Count];
+                for (var k = 0; k < _panWords.Count; k++) wordsBefore[k] = OutOfSafe(_panWords[k]);
+                var best = floor;
+                foreach (var side in new[] { 1f, -1f })
+                    for (var a = DeskPanStep; a <= DeskPanMost + 1e-3f; a += DeskPanStep)
+                    {
+                        t.rotation = Quaternion.AngleAxis(side * a, up) * rot;
+                        if (!PanKeeps(before, wordsBefore)) break;
+                        var seen = DeskFloorSeen();
+                        if (seen < best - 1e-4f) { best = seen; goal = side * a; }
+                        if (seen <= DeskPanAim) break;
+                    }
+                if (best > DeskPanAim) _deskPanShort++;
+                t.rotation = rot;
+                // The eased pan must keep the frame too: where it doesn't (the goal swung to the other side), it settles.
+                var eased = snap ? goal : Mathf.Lerp(_deskPan, goal, Mathf.Abs(goal) > Mathf.Abs(_deskPan) ? 0.35f : 0.08f);
+                if (!snap && Mathf.Abs(eased) > 1e-3f)
+                {
+                    t.rotation = Quaternion.AngleAxis(eased, up) * rot;
+                    if (!PanKeeps(before, wordsBefore)) eased = goal;
+                    t.rotation = rot;
+                }
+                _deskPan = eased;
+            }
+            else _deskPan = snap ? 0f : Mathf.Lerp(_deskPan, 0f, 0.08f);
+            if (Mathf.Abs(_deskPan) <= 1e-3f) { _deskPan = 0f; return; }
+            t.rotation = Quaternion.AngleAxis(_deskPan, up) * rot;
+            _deskPanFrames++;
+            _deskPanMost = Mathf.Max(_deskPanMost, Mathf.Abs(_deskPan));
+        }
+
+        /// <summary>
+        /// What a pan onto the desk may not cut any more than it is: FitBook's items with their margins, and the book's pages
+        /// (FitSafe); and the world's own words on show that are not fading with the old world.
+        /// </summary>
+        private void PanItems()
+        {
+            _panItems.Clear();
+            _panSafes.Clear();
+            _panItems.AddRange(_fitItems);
+            _panSafes.AddRange(_fitSafes);
+            var book = _app != null && _app.book != null ? _app.book : null;
+            if (book != null)
+            {
+                var pages = new List<Vector3>();
+                AddCorners(new Bounds(new Vector3(0f, 0.01f, 0f), new Vector3(2f * book.pageWidth, 0.02f, book.pageDepth)), book.transform, pages);
+                _panItems.Add(pages);
+                _panSafes.Add(FitSafe);
+            }
+            _panWords.Clear();
+            foreach (var w in UnityEngine.Object.FindObjectsByType<TMP_Text>())
+            {
+                if (!Showing(w) || OfThePage(w) || w.GetComponentInParent<VillagerView>() != null || FadingAway(w.transform)) continue;
+                var r = w.GetComponent<Renderer>();
+                if (r == null || !r.enabled || !ScreenRect(w, out var rect)) continue;
+                if (rect.xMax < 0f || rect.xMin > 1f || rect.yMax < 0f || rect.yMin > 1f) continue;
+                _panWords.Add(w);
+            }
+        }
+
+        /// <summary>Whether a transform is part of the old world's expansion fading away (ExpansionView.FadeOff).</summary>
+        private static bool FadingAway(Transform t)
+        {
+            for (var p = t; p != null; p = p.parent)
+                if (p.name == "Expansion (fading away)") return true;
+            return false;
+        }
+
+        /// <summary>How far a text on screen stands out of the safe area across (0 inside it, more the further out; 1 off screen).</summary>
+        private float OutOfSafe(TMP_Text w)
+        {
+            if (!ScreenRect(w, out var rect)) return 1f;
+            return Mathf.Max(0f, Mathf.Max(TextSafe - rect.xMin, rect.xMax - (1f - TextSafe)));
+        }
+
+        private bool PanKeeps(float[] before, float[] wordsBefore)
+        {
+            for (var k = 0; k < _panItems.Count; k++)
+                if (PullNeeded(_panItems[k], _panSafes[k]) > before[k] + 1e-4f) return false;
+            for (var k = 0; k < _panWords.Count; k++)
+                if (OutOfSafe(_panWords[k]) > wordsBefore[k] + 1e-4f) return false;
+            return true;
+        }
+
+        private const int DeskSeenAcross = 32, DeskSeenUp = 18;
+
+        /// <summary>
+        /// The share of the frame, along its edges (DeskFloorBand deep, as NoteDeskVoid measures it), whose ray goes past the
+        /// desk and down onto the room's floor: the dark floor the frame would show, from where the camera is now.
+        /// </summary>
+        private float DeskFloorSeen()
+        {
+            int all = 0, floor = 0;
+            for (var iy = 0; iy < DeskSeenUp; iy++)
+                for (var ix = 0; ix < DeskSeenAcross; ix++)
+                {
+                    all++;
+                    var vx = (ix + 0.5f) / DeskSeenAcross;
+                    var vy = (iy + 0.5f) / DeskSeenUp;
+                    var edge = Mathf.Min(Mathf.Min(vx, 1f - vx), Mathf.Min(vy, 1f - vy));
+                    if (edge >= DeskFloorBand) continue;
+                    if (SeesFloor(new Vector2(vx, vy))) floor++;
+                }
+            return all == 0 ? 0f : floor / (float)all;
+        }
+
+        /// <summary>Whether the ray through a viewport point goes past the desk and meets the room's floor inside its walls.</summary>
+        private bool SeesFloor(Vector2 viewport)
+        {
+            if (!PastDesk(viewport)) return false;
+            var ray = _cam.ViewportPointToRay(new Vector3(viewport.x, viewport.y, 0f));
+            if (ray.direction.y > -1e-5f) return false;
+            var s = (_roomFloorY - ray.origin.y) / ray.direction.y;
+            if (s <= 0f) return false;
+            var local = Quaternion.Inverse(_roomTurn) * (ray.origin + ray.direction * s - _roomCentre);
+            return Mathf.Abs(local.x) < Worldsmith.Core.Room.PaperRoom.HalfWidth && Mathf.Abs(local.z) < Worldsmith.Core.Room.PaperRoom.HalfDepth;
         }
 
         /// <summary>The point the camera looks at on the desk's top (where its line of sight meets it), or 0.6 m ahead if it doesn't.</summary>
@@ -7965,6 +8129,9 @@ namespace Worldsmith.Tests
 
             var room = _app.director.expansion != null ? _app.director.expansion.room : null;
             var floorY = room != null ? room.ToWorld(new Worldsmith.Core.Room.Vec3(0f, 0f, 0f)).y : 0f;
+            _roomFloorY = floorY;
+            _roomCentre = new Vector3(book.position.x, floorY, book.position.z);
+            _roomTurn = Quaternion.Euler(0f, book.eulerAngles.y, 0f);
             var floor = SetPiece("Capture floor", new Vector3(TableSize, 0.02f, TableSize), new Vector3(book.position.x, floorY - 0.01f, book.position.z), FloorColour);
             floor.transform.rotation = Quaternion.Euler(0f, book.eulerAngles.y, 0f);
             RoomPaper(floor.GetComponent<Renderer>());
