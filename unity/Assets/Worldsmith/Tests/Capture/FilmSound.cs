@@ -19,13 +19,18 @@ namespace Worldsmith.Tests
     /// - its own mix of every sound FolioAudio plays (FolioAudio.Played and its beds), placed by distance and side
     ///   relative to this listener the way the engine's roll-off and panning place them (FilmMix), which needs no
     ///   audio device at all. It holds every one-shot to FilmMix's ceilings over the beds, and on the first kept frame
-    ///   after unkept ones (a moment cut into past its lead-in) ramps whatever is already sounding back in (FilmMix.Cut).
+    ///   after unkept ones (a moment cut into past its lead-in) ramps whatever is already sounding back in (FilmMix.Cut)
+    ///   and crossfades the splice itself over 15 ms from what the last kept frame would have gone on to (FilmSplice;
+    ///   round 14, A1: two such splices clicked, a 0.355 step at 1:32.8).
     /// At the end the mix is used if it is free of flaws (a clip, a stuck value, a dropout or an offset: FilmMaster.Flaw),
     /// otherwise the engine's recording if that came out whole, not silent and free of flaws. Round 13's film used the
     /// engine's recording, which has neither the ceilings nor the ramps at a cut: its rises stood +9.2 dB over the median
     /// and the third world's still came in with a 0.31 step (A1, A2). Either way DC is taken out, it is faded in and
     /// out over 30 ms, brought to about -16 LUFS with a gentle true-peak limiter at -3 dBTP (FilmMaster), faded out over
-    /// the film's last FilmFade.FadeOutSeconds with the picture, and written as 16-bit WAV beside the frames. Bad sound
+    /// the film's last FilmFade.FadeOutSeconds with the picture, any tenth of a second over +7 dB against the whole film's
+    /// median trimmed back under it (MixCeiling; round 14, A2), and written as 16-bit WAV beside the frames. Every cut is
+    /// then checked for a click (FilmSplice.Click) and the loudest tenths are reported with the sounds in them by name;
+    /// a click or a tenth over +7.5 dB fails the film. Bad sound
     /// fails the capture rather than ship: when neither recording is sound, or
     /// the 16-bit file itself has a flaw, the WAV is still written (to listen to) and then the test fails.
     /// </summary>
@@ -244,10 +249,11 @@ namespace Worldsmith.Tests
             // MixCeiling.OverDb over the whole film's median (round 14, A2: +9.1 dB at 1:34.4).
             var trimmedFrom = MixCeiling.Loudest(mastered, 2, _rate, MixCeiling.Median(mastered, 2, _rate), 1);
             var trimmed = MixCeiling.Trim(mastered, 2, _rate);
+            var final = trimmed > 0 ? Loudness.Integrated(mastered, 2, _rate) : after;
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllBytes(path, Wav.Pcm16(mastered, 2, _rate));
             Debug.Log($"[DemoCapture] Sound: wrote {path} from the {(useEngine ? "engine's recording" : "frame-locked mix")}, " +
-                      $"{expected / 2 / (float)_rate:F2} s, {before:F1} LUFS mastered to {after:F1} LUFS, peak {Loudness.Peak(mastered):F3}, " +
+                      $"{expected / 2 / (float)_rate:F2} s, {before:F1} LUFS mastered to {after:F1} LUFS ({final:F1} LUFS once its loudest tenths were trimmed), peak {Loudness.Peak(mastered):F3}, " +
                       $"true peak {20f * Mathf.Log10(Mathf.Max(1e-6f, FilmMaster.TruePeak(mastered, 2))):F2} dBTP.");
             // The last word goes to the file as written: 16-bit steps, where a tail that never quite reaches zero in
             // floats is silence (round 5's half-second hole hid there), and every flaw is listed, not just the first.
