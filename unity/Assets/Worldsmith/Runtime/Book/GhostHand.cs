@@ -258,6 +258,9 @@ namespace Worldsmith.Book
         /// <summary>What is being acted out now (None while hidden).</summary>
         public GhostGesture Gesture => _shownTarget > 0f ? _gesture : GhostGesture.None;
 
+        /// <summary>How much of the hand shows, 0..1: it fades in and out, so it can still be seen just after Hide.</summary>
+        public float Shown => _shown;
+
         /// <summary>
         /// The hand's size (a share of the hand it is cut as) for a gesture: VillagerScale for a pinch or a look on a
         /// villager, WeatherScale for a palm over the island, StretchScale for the stretch, HandScale for the book.

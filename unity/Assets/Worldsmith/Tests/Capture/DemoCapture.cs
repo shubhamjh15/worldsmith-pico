@@ -17,6 +17,7 @@ using Worldsmith.Core.Interaction;
 using Worldsmith.Input;
 using Worldsmith.World;
 using TextCover = Worldsmith.Core.Design.TextCover;
+using ReadingTime = Worldsmith.Core.Design.ReadingTime;
 
 namespace Worldsmith.Tests
 {
@@ -1005,12 +1006,19 @@ namespace Worldsmith.Tests
                 if (world.Filmed) { lastWorld = world; lastWide = _ => worldCamera(1f); }
             }
 
+            //     From the end page through the fade no hint is up (EndHold): round 12's film faded out on the coach's "Pinch
+            //     with both hands and pull apart to move time.", which the coach put up on the fade's first frame (the fade
+            //     carries on the end page's shot, so no plan took it down), and the page's help line sat on the world's name.
+            //     The coach's slip, the ghost hand and the page's help line stay down to the last frame (KeepHintsOff), and a
+            //     hint seen in the film's last EndHintFreeSeconds fails it (JudgeEndHints).
+            HushAllSlips();
+            KeepHintsOff();
+            _eachFrame = EndHold;
+
             //     The last world's page, named, held EndPageSeconds: cut back from the push in on its landmark to its wide
             //     view, its name and seed on the page, no line up (round 11 ended fading out on a dark top-down of roofs).
             if (lastWorld != null && lastWide != null)
             {
-                HushAllSlips();
-                _eachFrame = HushAllSlips;
                 var nameBefore = lastWorld.NameShown;
                 yield return Shot(EndPageSeconds, lastWide, mark: "end-page", fit: true);
                 var nameHeld = lastWorld.NameShown - nameBefore;
@@ -1031,6 +1039,9 @@ namespace Worldsmith.Tests
             _eachFrame = null;
             _moreNow = null;
             JudgeCut();
+            JudgeEndHints();
+            GiveHintsBack();
+            JudgeReading();
             Debug.Log($"[DemoCapture] Cuts: {_cutsJudged} measured against the frames after them; {_cutVoids} opened nearly empty.");
             Debug.Log($"[DemoCapture] Desk: the more worlds' camera tilted over its aim to stay on the desk on {_deskTiltFrames} frames (at most {_deskTiltMost:F1} degrees, held short on {_deskTiltHeld} to keep the book framed), " +
                       $"drawn in on {_deskInFrames} frames (at most {_deskInMost:F2} m, held short on {_deskInHeld} to keep the book framed); " +
@@ -1171,6 +1182,7 @@ namespace Worldsmith.Tests
             if (mark != null || !continues)
             {
                 var label = mark ?? $"{_shotName}.{++_shotPart}";
+                _shotLabel = label;
                 File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "shots.txt"), $"{label} {_frame}\n");
                 StartCrop(label);
             }
@@ -1209,6 +1221,8 @@ namespace Worldsmith.Tests
                 if (fit) NoteSubjects();
                 if (fit) NoteCrowd();
                 CheckText();
+                NoteReading();
+                NoteHints();
                 if (_faithWatching) NoteFaithAnswer();
                 afterFrame?.Invoke(i);
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
@@ -1363,6 +1377,7 @@ namespace Worldsmith.Tests
             far = near + dir * SeedFarther;
         }
         private string _shotName = "opening";
+        private string _shotLabel = "opening"; // the cut now filming as shots.txt names it ("night", "night.2")
 
         // ---- crowding -------------------------------------------------------------------------------------------
         // In every wide (a shot that keeps the book in frame), each pair of standing villagers on screen is measured: each
@@ -1754,6 +1769,193 @@ namespace Worldsmith.Tests
                 Debug.Log($"[DemoCapture] Text: {_shotName}: {v.name}'s slip would be cut by the frame at frame {_frame}; taken down.");
             }
             _keepSlipCut = keptCut ? _keepSlipCut + 1 : 0;
+        }
+
+        // ---- reading time: a villager's line is not cut before it can be read ------------------------------------
+        // Round 12's film put "Rest, Kesh. The Date Grove will keep." up for 0.9 s at the end of the third world's wide, and
+        // the cut to the push in took it down: seven words need about 2.3 s. Each line is followed from the frame its slip
+        // is whole on screen (SlipWhole, its words fully unrolled) to the frame it is not: a line whole on the last frame of
+        // one shot and gone on the first frame of the next was cut by the cut, and fails the film if it had been whole on
+        // screen for less than ReadingTime (0.33 s a word, at least 1.5 s). A line that ends by itself, or is replaced by
+        // the villager's next line, or comes down mid-shot (HushCutSlips) is not cut by a cut. Shots that end on a line
+        // hold for it where they can (the more worlds' wide shots: LinesToRead).
+        private sealed class LineSeen
+        {
+            public string Words;
+            public int Need;     // frames whole on screen it needs (ReadingTime.Frames)
+            public int Whole;    // frames it has been whole on screen so far
+            public bool WholeLast; // whole on the last filmed frame
+            public bool Read;    // whole for Need frames: nothing can cut it short now
+        }
+
+        private readonly Dictionary<VillagerView, LineSeen> _lines = new Dictionary<VillagerView, LineSeen>();
+        private readonly List<VillagerView> _linesGone = new List<VillagerView>();
+        private readonly List<string> _linesCut = new List<string>();
+        private int _linesSeen, _linesRead;
+
+        /// <summary>Follows each villager's line on screen this frame (before it is written), and notes a line a cut took down unread.</summary>
+        private void NoteReading()
+        {
+            var cut = _frame == _shotStart; // the first frame of a new shot
+            var live = VillagerView.Live;
+            for (var i = 0; i < live.Count; i++)
+            {
+                var v = live[i];
+                if (v == null || !v.Speaking) continue;
+                var words = SpokenWords(v)?.Trim() ?? "";
+                if (_lines.TryGetValue(v, out var seen) && seen.Words == words) continue;
+                // A new line (or the villager's next one, which takes the last one's place: not a cut).
+                _lines[v] = new LineSeen { Words = words, Need = ReadingTime.Frames(words, Fps) };
+            }
+            _linesGone.Clear();
+            foreach (var pair in _lines)
+            {
+                var v = pair.Key;
+                var line = pair.Value;
+                var up = v != null && v.Speaking && (SpokenWords(v)?.Trim() ?? "") == line.Words;
+                var whole = up && v.SlipOpen >= 0.999f && SlipWhole(v);
+                if (line.WholeLast && !whole && cut && !line.Read)
+                {
+                    var name = v != null ? v.name : "a villager";
+                    var note = $"{_shotLabel} at frame {_frame}: {name}'s \"{line.Words}\" whole {line.Whole / (float)Fps:F1} s of the " +
+                               $"{line.Need / (float)Fps:F1} s its {ReadingTime.Words(line.Words)} words need";
+                    _linesCut.Add(note);
+                    Debug.LogWarning($"[DemoCapture] Reading: the cut into {_shotLabel} (frame {_frame}) took down {name}'s line " +
+                                     $"\"{line.Words}\" after {line.Whole / (float)Fps:F1} s whole on screen; its {ReadingTime.Words(line.Words)} " +
+                                     $"words need {line.Need / (float)Fps:F1} s.");
+                    line.Read = true; // judged: counted once
+                }
+                if (whole)
+                {
+                    if (line.Whole++ == 0) _linesSeen++;
+                    if (!line.Read && line.Whole >= line.Need) { line.Read = true; _linesRead++; }
+                }
+                line.WholeLast = whole;
+                if (!up) _linesGone.Add(v);
+            }
+            foreach (var v in _linesGone) _lines.Remove(v);
+        }
+
+        /// <summary>
+        /// Whether a line now whole on screen has not yet been there its reading time (so a cut now would take it down
+        /// unread). <paramref name="unread"/> gets each such villager.
+        /// </summary>
+        private bool LinesToRead(HashSet<VillagerView> unread)
+        {
+            unread?.Clear();
+            var any = false;
+            foreach (var pair in _lines)
+                if (pair.Key != null && pair.Value.WholeLast && !pair.Value.Read)
+                {
+                    any = true;
+                    unread?.Add(pair.Key);
+                }
+            return any;
+        }
+
+        /// <summary>The reading gate, at the film's end: every line a cut took down before its reading time fails it.</summary>
+        private void JudgeReading()
+        {
+            Debug.Log($"[DemoCapture] Reading: {_linesSeen} villager lines seen whole on screen, {_linesRead} of them for their reading time " +
+                      $"({ReadingTime.PerWord:F2} s a word, at least {ReadingTime.Least:F1} s); {_linesCut.Count} taken down by a cut sooner" +
+                      $"{(_linesCut.Count > 0 ? ": " + string.Join("; ", _linesCut) : "")}.");
+            if (_linesCut.Count > 0)
+                _subjectFailures.Add($"reading: {_linesCut.Count} villager lines cut before {ReadingTime.PerWord:F2} s a word: {string.Join("; ", _linesCut)}");
+        }
+
+        // ---- no hint at the film's end ---------------------------------------------------------------------------
+        // Round 12's film ended on a tutorial: the coach put "Pinch with both hands and pull apart to move time." up on the
+        // fade's first frame and it stayed through the whole fade, over the last world's named page. From the end page on,
+        // the coach's slip, the ghost hand and the page's help line are kept down (KeepHintsOff), and any of them seen in
+        // the film's last EndHintFreeSeconds fails it (JudgeEndHints).
+        private const float EndHintFreeSeconds = 3f;
+        private readonly List<(int frame, string shot, string what)> _hintFrames = new List<(int, string, string)>();
+
+        /// <summary>The page's gesture help line ("Pinch the Chronicle ribbon to read what they wrote.").</summary>
+        private static bool HelpLine(TMP_Text t) => t != null && t.name == "Help";
+
+        /// <summary>Each frame of the end page and the fade: no line up and no hint.</summary>
+        private void EndHold()
+        {
+            HushAllSlips();
+            KeepHintsOff();
+        }
+
+        /// <summary>
+        /// Takes every hint down: the coach's slip (its whole view, so it can't put up its next hint either), the ghost
+        /// hand, and the page's help line (faded out where it is, so the page keeps its framing).
+        /// </summary>
+        private void KeepHintsOff()
+        {
+            if (_app.coachView != null && _app.coachView.gameObject.activeSelf)
+            {
+                _app.coachView.gameObject.SetActive(false);
+                _endCoachOff = true;
+            }
+            var ghost = GhostHand.Current;
+            if (_ghostOn || (ghost != null && ghost.Gesture != GhostGesture.None)) HideGhost();
+            // Once faded the hand is switched off: the app acts out a new hint's gesture even with the coach's view down
+            // (WorldsmithApp.ShowHint calls Demonstrate), and a hand that ran its frame before the film hid it would be seen.
+            if (ghost != null && ghost.Shown < 0.01f && ghost.gameObject.activeSelf)
+            {
+                ghost.gameObject.SetActive(false);
+                _endGhostOff = true;
+            }
+            if (_app.book != null)
+                foreach (var t in _app.book.GetComponentsInChildren<TMP_Text>())
+                    if (HelpLine(t) && t.alpha > 0f)
+                    {
+                        if (!_endHelpOff.ContainsKey(t)) _endHelpOff[t] = t.alpha;
+                        t.alpha = 0f;
+                    }
+        }
+
+        private bool _endCoachOff, _endGhostOff;
+        private readonly Dictionary<TMP_Text, float> _endHelpOff = new Dictionary<TMP_Text, float>(); // with the alpha each had
+
+        /// <summary>After the last frame: the hints KeepHintsOff took down are given back, for whatever runs after the film.</summary>
+        private void GiveHintsBack()
+        {
+            if (_endCoachOff && _app.coachView != null) _app.coachView.gameObject.SetActive(true);
+            if (_endGhostOff && GhostHand.Current != null) GhostHand.Current.gameObject.SetActive(true);
+            foreach (var pair in _endHelpOff) if (pair.Key != null) pair.Key.alpha = pair.Value;
+            _endCoachOff = _endGhostOff = false;
+            _endHelpOff.Clear();
+        }
+
+        /// <summary>Notes the hint on screen this frame, if any: the coach's slip, the page's help line or the ghost hand.</summary>
+        private void NoteHints()
+        {
+            string what = null;
+            if (_app.coachView != null)
+                foreach (var t in _app.coachView.GetComponentsInChildren<TMP_Text>())
+                    if (LabelUp(t, out _)) { what = $"the coach's \"{Snippet(t)}\""; break; }
+            if (what == null && _app.book != null)
+                foreach (var t in _app.book.GetComponentsInChildren<TMP_Text>())
+                    if (HelpLine(t) && LabelUp(t, out _)) { what = $"the page's help \"{Snippet(t)}\""; break; }
+            var ghost = GhostHand.Current;
+            if (what == null && ghost != null && ghost.isActiveAndEnabled && ghost.Shown > 0.02f) what = "the ghost hand";
+            if (what == null) return;
+            // Only the film's end is judged; earlier frames are dropped as they fall out of reach.
+            _hintFrames.Add((_frame, _shotLabel, what));
+            var from = _frame - Mathf.RoundToInt(EndHintFreeSeconds * Fps);
+            if (_hintFrames.Count > 4 * Fps) _hintFrames.RemoveAll(h => h.frame < from);
+        }
+
+        /// <summary>The end gate: a hint seen in the film's last EndHintFreeSeconds fails it.</summary>
+        private void JudgeEndHints()
+        {
+            var from = _frame - Mathf.RoundToInt(EndHintFreeSeconds * Fps);
+            var seen = _hintFrames.FindAll(h => h.frame >= from);
+            if (seen.Count == 0)
+            {
+                Debug.Log($"[DemoCapture] Hints: none on screen in the film's last {EndHintFreeSeconds:F0} s (frames {from} to {_frame - 1}).");
+                return;
+            }
+            var first = seen[0];
+            var note = $"a hint was on screen on {seen.Count} of the last {_frame - from} frames, from frame {first.frame} ({first.shot}): {first.what}";
+            Debug.LogWarning($"[DemoCapture] Hints: {note}.");
+            _subjectFailures.Add($"end: {note}");
         }
 
         // ---- the book's own words: tabs, page text and hints --------------------------------------------------
@@ -2397,6 +2599,9 @@ namespace Worldsmith.Tests
         private const float MoreWorldWideSeconds = 1.6f;    // the wide shot's drift: the island folding up, standing and named
         private const float MoreWorldNameSeconds = 1.0f;    // the name, read whole on the page, before the push in
         private const float MoreWorldMoreSeconds = 1.5f;    // the most the wide shot is held past its drift waiting for the name
+        // The most the wide shot is held past that for a villager's line to be read before the cut (ReadingTime): no longer
+        // than a line stays up.
+        private const float MoreWorldLineMost = VillagerView.SpeechSeconds;
         private const float MoreWorldStillAfter = 0.5f;     // its still: this long after the name is first whole in the frame
         /// <summary>The least time a more world's name must be whole in the frame, or the film fails.</summary>
         private const float MoreWorldNameLeast = 0.8f;
@@ -2615,14 +2820,40 @@ namespace Worldsmith.Tests
             var wideFrames = Mathf.RoundToInt(MoreWorldWideSeconds * Fps);
             var wideMost = wideFrames + Mathf.RoundToInt(MoreWorldMoreSeconds * Fps);
             var nameFrames = Mathf.RoundToInt(MoreWorldNameSeconds * Fps);
-            var widePlan = new ShotPath().Then(MoreWorldWideSeconds, camera, true).Then(MoreWorldMoreSeconds, _ => camera(1f), true);
+            // Then held, at most MoreWorldLineMost, while a villager's line is whole on screen and not yet read (ReadingTime):
+            // round 12's third world ended its wide 0.9 s into "Rest, Kesh. The Date Grove will keep." and the push in cut
+            // it down. While it holds nobody else starts a line (taken down before its first frame is filmed), so the hold
+            // ends once the lines already up have been read.
+            var widePlan = new ShotPath().Then(MoreWorldWideSeconds, camera, true)
+                                         .Then(MoreWorldMoreSeconds + MoreWorldLineMost, _ => camera(1f), true);
             var wide = 0;
-            while (wide < wideMost && w.NameShown < nameFrames)
+            var lineHeld = 0;
+            var lineMost = Mathf.RoundToInt(MoreWorldLineMost * Fps);
+            var reading = new HashSet<VillagerView>();
+            var eachFrame = _eachFrame;
+            while (true)
             {
+                if (wide >= wideMost || w.NameShown >= nameFrames)
+                {
+                    if (lineHeld >= lineMost || !LinesToRead(lineHeld == 0 ? reading : null)) break;
+                    if (lineHeld == 0)
+                        _eachFrame = () =>
+                        {
+                            eachFrame?.Invoke();
+                            var live = VillagerView.Live;
+                            for (var i = live.Count - 1; i >= 0; i--)
+                                if (live[i] != null && live[i].Speaking && !reading.Contains(live[i])) WorldsmithApp.HushVillager(live[i]);
+                        };
+                    lineHeld++;
+                }
                 var at = Mathf.Clamp01(wide / (float)Mathf.Max(1, wideFrames - 1));
                 yield return Shot(1f / Fps, _ => camera(at), fit: true, plan: wide == 0 ? widePlan : null, continues: wide > 0, afterFrame: watch);
                 wide++;
             }
+            _eachFrame = eachFrame;
+            if (lineHeld > 0)
+                Debug.Log($"[DemoCapture] {w.Mark}: the wide shot held {lineHeld / (float)Fps:F1} s more for {reading.Count} villager line(s) to be read" +
+                          $"{(LinesToRead(null) ? $"; still unread at the most it may hold, {MoreWorldLineMost:F1} s" : "")}.");
             Time.timeScale = 1f;
             if (!w.StillTaken) { w.StillTaken = true; Still(w.Still); }
             var rose = landed >= 0 ? $"stood and was named {(landed - start) / (float)Fps:F1} s into the wide shot" : "never finished rising";
