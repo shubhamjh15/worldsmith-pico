@@ -4477,8 +4477,10 @@ namespace Worldsmith.Tests
         /// counts too: a villager (round 15, V5: the green villager's body cut by the bottom at the end of the reef push), and
         /// a building (round 16, V3: an orange roof by the bottom left of the reef push and of still 17).
         /// </summary>
-        private string EdgeCutNow(bool topOrBottom = false)
+        private string EdgeCutNow(bool topOrBottom = false, float slack = 0f)
         {
+            // slack: the box read that much bigger each way, so a pose chosen with it leaves room for a villager still walking.
+            Rect Grow(Rect q) => slack > 0f ? Rect.MinMaxRect(q.xMin - slack, q.yMin - slack, q.xMax + slack, q.yMax + slack) : q;
             var right = _cam.transform.right;
             // Round 14 (V4, 1:31.4): a tall pale building at the push's right edge was cut through to its end. A
             // building's box (its world bounds' corners) more than LandmarkBuildingCut past the left or right edge, and
@@ -4489,7 +4491,7 @@ namespace Worldsmith.Tests
                 for (var k = 0; k < 8; k++)
                     _landmarkPoints.Add(new Vector3((k & 1) == 0 ? b.min.x : b.max.x, (k & 2) == 0 ? b.min.y : b.max.y, (k & 4) == 0 ? b.min.z : b.max.z));
                 if (!ViewRect(_landmarkPoints, out var r)) continue;
-                var cut = CutBy(r, LandmarkBuildingCut, topOrBottom);
+                var cut = CutBy(Grow(r), LandmarkBuildingCut, topOrBottom);
                 if (cut != null) return cut.Length == 0 ? name : $"{name} (by the frame's {cut})";
             }
             var villagers = _app != null && _app.director != null ? _app.director.Villagers : null;
@@ -4504,7 +4506,7 @@ namespace Worldsmith.Tests
                 _landmarkPoints.Add(v.HeadTop - half);
                 _landmarkPoints.Add(v.HeadTop + half);
                 if (!ViewRect(_landmarkPoints, out var r)) continue;
-                var cut = CutBy(r, LandmarkEdgeCut, topOrBottom);
+                var cut = CutBy(Grow(r), LandmarkEdgeCut, topOrBottom);
                 if (cut != null) return cut.Length == 0 ? v.name : $"{v.name} (by the frame's {cut})";
             }
             return null;
@@ -4538,10 +4540,11 @@ namespace Worldsmith.Tests
         // yaw alone, and a cut left in the move's last frames was a warning; a cut left in the last EdgeCut.LastFrames frames
         // now fails the film.
         private const float EdgeGuardFrom = 0.6f, EdgeGuardLookFrom = 0.45f;
-        private const int EdgeGuardLead = 4, EdgeGuardLast = Worldsmith.Core.Design.EdgeCut.LastFrames;
+        private const int EdgeGuardLead = 8, EdgeGuardLast = Worldsmith.Core.Design.EdgeCut.LastFrames;
         private const float EdgeGuardStep = 1f, EdgeGuardMost = 5f, EdgeGuardPitchStep = 1f;
         private const int EdgeGuardBackSteps = 4;
-        private const float EdgeGuardEase = 0.15f, EdgeGuardSpeed = 18f, EdgeGuardBackSpeed = 0.25f;
+        private const float EdgeGuardEase = 0.1f, EdgeGuardSpeed = 24f, EdgeGuardBackSpeed = 0.4f;
+        private const float EdgeGuardSlack = 0.03f; // of the frame, each way: room left for a villager still walking
         // How far the reef push's guard may pitch (degrees) and draw back (a share of the push's end distance), and the caravan's pitch.
         private const float LandmarkGuardPitch = 3f, LandmarkGuardBack = 0.15f, CaravanGuardPitch = 2f;
 
@@ -4606,14 +4609,21 @@ namespace Worldsmith.Tests
                 }
                 var backStep = g.BackMost > 0f ? g.BackMost / EdgeGuardBackSteps : 0f;
                 var found = false;
-                foreach (var n in Worldsmith.Core.Design.EdgeCut.Nudges(g.Target, EdgeGuardStep, EdgeGuardMost, EdgeGuardPitchStep, g.PitchMost, backStep, g.BackMost))
+                // First with EdgeGuardSlack to spare (round 16's second film: the push found a clear nudge on every step, but
+                // Villager Bram walked on toward the frame's bottom while the camera eased there, and was cut on the move's
+                // last 3 frames); then, if nothing clears with room, as before.
+                foreach (var slack in new[] { EdgeGuardSlack, 0f })
                 {
-                    g.Pose(ahead, n);
-                    if (EdgeCutNow(topOrBottom: true) != null) continue;
-                    if (g.Keeps != null && !g.Keeps()) continue;
-                    g.Target = n;
-                    found = true;
-                    break;
+                    foreach (var n in Worldsmith.Core.Design.EdgeCut.Nudges(g.Target, EdgeGuardStep, EdgeGuardMost, EdgeGuardPitchStep, g.PitchMost, backStep, g.BackMost))
+                    {
+                        g.Pose(ahead, n);
+                        if (EdgeCutNow(topOrBottom: true, slack: slack) != null) continue;
+                        if (g.Keeps != null && !g.Keeps()) continue;
+                        g.Target = n;
+                        found = true;
+                        break;
+                    }
+                    if (found) break;
                 }
                 if (!found) g.Stuck++;
                 _cam.transform.SetPositionAndRotation(pos, rot);
@@ -8729,14 +8739,15 @@ namespace Worldsmith.Tests
                 t.position = pos + t.forward * push;
             }
 
-            // The turn: the book's middle across, the middle of everything kept up and down; as much of it as keeps them.
+            // The turn: the book's middle across (not up: the leaf keeps its room above); as much of it as keeps the rest.
             var aimGoal = Vector2.zero;
             var short_ = false;
             if (BookRect(out var book) && PanItemsRect(out var all))
             {
                 var hFov = Camera.VerticalToHorizontalFieldOfView(_cam.fieldOfView, _cam.aspect);
-                var midUp = (Mathf.Min(book.yMin, all.yMin) + Mathf.Max(book.yMax, all.yMax)) * 0.5f;
-                aimGoal = new Vector2(((book.xMin + book.xMax) * 0.5f - 0.5f) * hFov, -(midUp - 0.5f) * _cam.fieldOfView);
+                // Across only: round 16's second film also tilted up to the middle of the book and the leaf's sweep, which
+                // showed the floor past the desk's far edge (8.4% of the frame along the top, second-world, frame 2640).
+                aimGoal = new Vector2(((book.xMin + book.xMax) * 0.5f - 0.5f) * hFov, 0f);
                 aimGoal = Vector2.ClampMagnitude(aimGoal, TurnAimMost);
                 Place(aimGoal, 0f);
                 if (!PanKeeps(before, wordsBefore))
