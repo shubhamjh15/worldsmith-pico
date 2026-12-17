@@ -106,6 +106,7 @@ namespace Worldsmith.Book
         private float _inkScaleSet = -1f, _inkLineScaleSet = -1f, _inkRevealSet = -1f, _inkDrySet = -1f;
         private float _thinkingInk;      // how far the ink had spread while thinking: creation carries on from there
         private int _thinkingLetters;    // how much of the sentence was already written while thinking
+        private float _thinkingUnseen;   // seconds of the thinking spent with the words held under a new page's leaf
         private IslandBuilder _island;
         private Transform _leafPivot;
         private float _turn = -1f;       // seconds into a page turn, or < 0 when no page is turning
@@ -512,6 +513,7 @@ namespace Worldsmith.Book
             _left.maxVisibleCharacters = 0;
             _thinkingInk = 0f;
             _thinkingLetters = 0;
+            _thinkingUnseen = 0f;
             SetFooter("The ink is finding its shape…");
             SetReading(false);
             SetFolio("");
@@ -1227,7 +1229,10 @@ namespace Worldsmith.Book
                 var spread = 1f - Mathf.Exp(-_thinking * 0.35f);
                 SetInk(0.15f + 0.25f * spread + 0.03f * Mathf.Sin(_thinking * 3f));
                 _thinkingInk = Mathf.Max(_thinkingInk, _inkSize);
-                _thinkingLetters = Mathf.Min(_left.text.Length, (int)(_thinking / Motion.LetterStagger));
+                // The sentence starts writing itself once it can be seen: held under a new page's leaf (TurnToNewPage), it
+                // would otherwise show up a handful of letters at once as the leaf passes.
+                if (_holdingNewPage) _thinkingUnseen += dt;
+                _thinkingLetters = Mathf.Min(_left.text.Length, (int)(Mathf.Max(0f, _thinking - _thinkingUnseen) / Motion.LetterStagger));
                 _left.maxVisibleCharacters = _thinkingLetters;
             }
 
