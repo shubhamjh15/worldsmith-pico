@@ -12,7 +12,7 @@
 | --- | --- |
 | ![The paper island risen on the right page of the atlas beside its seed sentence, "A fishing village built on the slopes of a sleeping volcano", with the name "Ember Cove", the inked houses, trees, villagers and a volcano](docs/media/still-r16-03-island-risen.jpg) | ![A villager's speech slip, "What does Ilsa say about me? Typical.", over the paper village beside the volcano](docs/media/still-r16-07-whisper-reply.jpg) |
 | The island has folded up out of the page beside its sentence. | Whisper to a villager and they answer back. |
-| ![The village at night, lit by lanterns, beside the shrine to the giant hand: a villager rimmed in lantern light answers, "It's on our side. Why else a rainbow?"](docs/media/still-r16-15-faith-answer.jpg) | ![Settlers on the next surface across a paper rope bridge, its flag up and its sign "Far Table", and a villager saying "Far Table needs a well, I think."](docs/media/still-r16-12-outpost.jpg) |
+| ![The village at night, lit by lanterns, beside the shrine to the giant hand: a villager rimmed in lantern light answers, "It's on our side. Why else a rainbow?"](docs/media/still-r16-15-faith-answer.jpg) | ![A hand has pinched the red "New page" ribbon: the leaf lifts with the paper village and its volcano riding it, while the chronicle beside it keeps the days in ink, Day 1's tenet in red](docs/media/still-r17-16-leaf-turn.jpg) |
 | After rain and sun, a rainbow and a shrine to the hand; by night the villagers say what they think it means. | From day 2 the village folds a paper bridge to the next surface and names its outpost. |
 
 *In-engine render from the CI PlayMode capture of the real Unity scene, with a plain table in place of passthrough.
