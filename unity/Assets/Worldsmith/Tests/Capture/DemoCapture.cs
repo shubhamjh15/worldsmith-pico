@@ -1025,6 +1025,9 @@ namespace Worldsmith.Tests
             Debug.Log($"[DemoCapture] Chronicle: {home} villagers sent home to their doors over {ScatterFrames} unfilmed frames.");
             //     Long enough that the page is read whole before the film turns to a new page.
             Action<float> chronicleCamera = t => Orbit(-12f - 14f * t, 0.74f - 0.12f * t, 0.5f - 0.06f * t, 0.0f);
+            //     Its subject is the page's day entries: the vertical crops round them, not round the island (round 26's
+            //     cropped 4:5 round the island and let the whole chronicle go).
+            CropSubjectNext("the chronicle's day entries", t => BookView.ChronicleOpen && t.name == "Left text" && t.GetComponentInParent<BookView>() != null);
             yield return Shot(ChronicleSeconds, chronicleCamera, at: 3.5f, still: "13-chronicle", mark: "chronicle", fit: true);
 
             // 12. More worlds: the same book makes more than one. Round 13's judges saw only Ember Cove ("One world"). Two
@@ -1113,6 +1116,7 @@ namespace Worldsmith.Tests
                     float inkLum = 0f, paperLum = 0f;
                     var measureAt = Mathf.Max(2, Mathf.RoundToInt(EndNameSeconds * Fps) / 2);
                     _cropKeepText = name; // the vertical keeps the whole name in its crop (round 24 cut it to "terns of the Long")
+                    CropSubjectNext($"the name {lastWorld.Title}", t => t == name);
                     yield return Shot(EndNameSeconds, nameClose, mark: "end-name", afterFrame: i =>
                     {
                         frames++;
@@ -1161,7 +1165,11 @@ namespace Worldsmith.Tests
                         int rackWhole = 0, rackFrames = 0, islandWhole = 0;
                         var rackLeast = float.MaxValue;
                         var rackTilt = 0f;
-                        _cropKeepText = null; // the vertical crops the world round its island, the name kept or let go whole
+                        _cropKeepText = null;
+                        // The vertical keeps the name and the island in one crop if one holds both; else it follows the
+                        // name, square or 4:5 as the camera draws back and 9:16 over the hold, so the phone's last image is
+                        // the name at a readable size (round 26 letterboxed it: a band with the name 15 px tall).
+                        CropSubjectNext($"the name {lastWorld.Title}", t => t == name, follow: name, followSwitchSeconds: EndRackSeconds);
                         _plan = null;         // a plan of its own for the page's other words, as the frame widens
                         yield return Shot(EndWorldSeconds, rack, mark: "end-world", continues: true, afterFrame: k =>
                         {
@@ -1394,6 +1402,7 @@ namespace Worldsmith.Tests
                 CheckSlipMotion();
                 if (_faithWatching) NoteFaithAnswer();
                 afterFrame?.Invoke(i);
+                NoteCropFollow();
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
                 NoteCutLight();
                 NoteDeskVoid();
@@ -6870,12 +6879,14 @@ namespace Worldsmith.Tests
                 total += kv.Value;
                 sb.Append(sb.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value);
             }
-            var tall = _cropShots - _cropWide - _cropSquare - _cropPortrait;
+            var tall = _cropShots - _cropWide - _cropSquare - _cropPortrait - _cropFollowed;
             Debug.Log($"[DemoCapture] Vertical: {tall} of {_cropShots} shots cropped to 9:16 ({tall - _cropSlip - _cropSubject - _cropIsland916} " +
                       $"round all they show, {_cropSubject} round their subject, {_cropSlip} round a speech slip and its speaker, {_cropIsland916} round the island), " +
                       $"{_cropPortrait} cropped 4:5, {_cropSquare} cropped square ({_cropRoundIsland} of all these round the island, the page's prose let go whole; " +
                       $"{_cropWideHold} keeping at least {CropIslandHoldWide:P1} of a wide island, {_cropByWord} letting the page's prose go word by word), " +
+                      $"{_cropFollowed} following their subject across the frame, " +
                       $"{_cropWide} letterboxed whole (at most {VerticalMostWide} to pass); no crop cuts a word; " +
+                      $"{_cropSubjects} with a declared subject, kept whole ({_cropSubjectAlone} round it alone, the island let go); " +
                       $"{_cropIslandShots} held the island whole, and their crops kept at least {_cropIslandLeast:P0} of it " +
                       $"(at least {CropIslandKept:P0} to pass, {CropIslandKeptWide:P0} for a 4:5 or square crop).");
             if (_cropWide > VerticalMostWide)
@@ -7006,10 +7017,79 @@ namespace Worldsmith.Tests
         private readonly List<Worldsmith.Core.Design.VerticalCrop.Glyph> _cropGlyphs = new List<Worldsmith.Core.Design.VerticalCrop.Glyph>();
         private int _cropWideHold, _cropByWord;
 
+        /// <summary>
+        /// A shot's declared subject for the vertical cut: the texts its crop must keep whole, or the film fails. Round 26's
+        /// vertical cropped the chronicle 4:5 round its island and let the page's day entries go, so its 4.5 s chronicle was
+        /// an island with none of the writing the shot is for; and it letterboxed the end, its last image a band with the
+        /// name 15 px tall. A crop keeps the subject with the island where one window holds both; else round the subject
+        /// alone, the island let go; else, for a subject the camera carries across the frame (<see cref="Follow"/>: the end's
+        /// name as the camera draws back), a window that follows it frame by frame (VerticalCrop.TryFollow), one tier (9:16,
+        /// 4:5 or square, the tightest that holds it) over the first <see cref="FollowSwitch"/> frames, the camera moving,
+        /// and one over the rest, the camera still; else the shot is letterboxed whole, the subject kept.
+        /// </summary>
+        private sealed class CropSubject
+        {
+            public string What;
+            public Func<TMP_Text, bool> Is;
+            public TMP_Text Follow;
+            public int FollowSwitch = -1;
+        }
+
+        private CropSubject _cropSubjectNext, _cropSubjectNow;
+        private CropSpan _cropSubjectSpan = CropSpan.None;
+        // The followed subject frame by frame, as written: its span across the frame (nothing where it is not on show), the
+        // other texts' spans (from the last text check's texts, measured on this frame), and its line's height.
+        private readonly List<CropSpan> _cropFollowKeep = new List<CropSpan>();
+        private readonly List<IReadOnlyList<CropSpan>> _cropFollowOthers = new List<IReadOnlyList<CropSpan>>();
+        private readonly List<float> _cropFollowTall = new List<float>();
+        private int _cropSubjects, _cropSubjectAlone, _cropFollowed;
+        /// <summary>The least height, as a share of the vertical's, a followed name should stand at in its last frame.</summary>
+        private const float VerticalNameLeast = 0.03f;
+
+        /// <summary>Declares the next shot's subject for its vertical crop; the next StartCrop takes it up for that shot.</summary>
+        private void CropSubjectNext(string what, Func<TMP_Text, bool> isIt, TMP_Text follow = null, float followSwitchSeconds = -1f)
+        {
+            _cropSubjectNext = new CropSubject
+            {
+                What = what, Is = isIt, Follow = follow,
+                FollowSwitch = followSwitchSeconds < 0f ? -1 : Mathf.RoundToInt(followSwitchSeconds * Fps),
+            };
+        }
+
+        /// <summary>Notes the followed subject (and the other texts) on the frame about to be written.</summary>
+        private void NoteCropFollow()
+        {
+            var t = _cropSubjectNow != null ? _cropSubjectNow.Follow : null;
+            if (_cropStart < 0 || t == null) return;
+            var keep = CropSpan.None;
+            var tall = 0f;
+            if (Showing(t) && ScreenRect(t, out var r) && r.yMax >= 0f && r.yMin <= 1f)
+            {
+                keep = new CropSpan(r.xMin, r.xMax).InFrame();
+                tall = LineTall(t);
+            }
+            var others = new List<CropSpan>();
+            foreach (var (text, _, _) in _shown)
+            {
+                if (text == null || text == t || !Showing(text) || !ScreenRect(text, out var o) || o.yMax < 0f || o.yMin > 1f) continue;
+                var span = new CropSpan(o.xMin, o.xMax).InFrame();
+                if (!span.Empty) others.Add(span);
+            }
+            _cropFollowKeep.Add(keep);
+            _cropFollowOthers.Add(others);
+            _cropFollowTall.Add(tall);
+        }
+
         /// <summary>Ends the crop of the shot before (if any) and starts one for the shot <paramref name="label"/> from this frame.</summary>
         private void StartCrop(string label)
         {
             FinishCrop();
+            _cropSubjectNow = _cropSubjectNext;
+            _cropSubjectNext = null;
+            _cropSubjectSpan = CropSpan.None;
+            _cropFollowKeep.Clear();
+            _cropFollowOthers.Clear();
+            _cropFollowTall.Clear();
             _cropLabel = label;
             _cropStart = _frame;
             _cropMin = 0.5f - AimHalf;
@@ -7040,6 +7120,7 @@ namespace Worldsmith.Tests
                 _cropMax = Mathf.Max(_cropMax, x1);
                 var span = new CropSpan(x0, x1);
                 NoteCropPieces(text, span);
+                if (_cropSubjectNow != null && _cropSubjectNow.Is != null && _cropSubjectNow.Is(text)) _cropSubjectSpan = _cropSubjectSpan.With(span);
                 if (kind == "card") _cropCards = _cropCards.With(span);
                 else if (kind == "text" && (!OfThePage(text) || text == _cropKeepText)) _cropWorld = _cropWorld.With(span);
             }
@@ -7227,6 +7308,15 @@ namespace Worldsmith.Tests
             // The world's own words (a sign, the name the end is about, the cards) and every slip with its speaker: kept
             // whole in any crop round the island. The island in each frame that held it whole, and a rainbow held whole.
             var must = _cropWorld.With(_cropSlips).With(_cropCards);
+            // A declared subject (CropSubject) is kept whole by every choice below that keeps the island too; failing
+            // those, a crop round it alone lets the island go; failing that, a followed subject is followed.
+            var subject = _cropSubjectNow != null ? _cropSubjectSpan.InFrame() : CropSpan.None;
+            var hasSubject = !subject.Empty;
+            var subj = hasSubject ? subject : CropSpan.None;
+            if (hasSubject) { must = must.With(subject); _cropSubjects++; }
+            else if (_cropSubjectNow != null)
+                Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel}'s subject, {_cropSubjectNow.What}, was never seen in the frame to crop round.");
+            var subjectAlone = false;
             _cropHeld.Clear();
             _cropHeld.AddRange(_cropIslandSeen);
             if (!_cropArc.Empty) _cropHeld.Add(_cropArc);
@@ -7247,7 +7337,7 @@ namespace Worldsmith.Tests
                 {
                     // A close-up: round its subject (the aim, the world's own words, the cards, any slip and speaker), the
                     // page's words let go; with a slip up, round the slip and its speaker with the cards, then alone.
-                    var slips = _cropSlips.With(world);
+                    var slips = _cropSlips.With(world).With(subj);
                     if (Clean(VerticalCrop.TryCentre(slips.With(aim).With(_cropWorld).With(_cropCards), share, CropMargin, _cropOthers, out centre), centre, share))
                     {
                         why = kind ?? (_cropSlips.Empty ? "subject" : "slip");
@@ -7289,7 +7379,7 @@ namespace Worldsmith.Tests
                     var keep = step < 3 ? CropIslandHold : CropIslandHoldWide;
                     if (pass == 1 && step < 3 && !_cropBook)
                     {
-                        var slips = _cropSlips.With(world);
+                        var slips = _cropSlips.With(world).With(subj);
                         if (Clean(VerticalCrop.TryCentre(slips.With(aim).With(_cropWorld).With(_cropCards), share, CropMargin, pieces, out centre), centre, share, pieces)
                             || !_cropSlips.Empty && (Clean(VerticalCrop.TryCentre(slips.With(_cropCards), share, CropMargin, pieces, out centre), centre, share, pieces)
                                                      || Clean(VerticalCrop.TryCentre(slips, share, CropMargin, pieces, out centre), centre, share, pieces)))
@@ -7308,13 +7398,40 @@ namespace Worldsmith.Tests
                     byWord = pass == 1;
                 }
             }
+            // Round 26 let the chronicle's day entries go for its island. A shot with a declared subject that no crop above
+            // holds with the island is cropped round the subject alone, the island let go: with the world's own words and
+            // slips where a window holds them too, then with its slips, then alone; tightest first; every other word kept
+            // whole or left out whole, the page's prose word by word if it must.
+            for (var k = 0; k < 3 && why == null && hasSubject; k++)
+            {
+                var keep = k == 0 ? subject.With(_cropWorld).With(_cropSlips) : k == 1 ? subject.With(_cropSlips) : subject;
+                for (var tier = 0; tier < 3 && why == null; tier++)
+                {
+                    share = tier == 0 ? CropShare : tier == 1 ? PortraitShare : SquareShare;
+                    for (var pass = 0; pass < 2; pass++)
+                    {
+                        var pieces = pass == 0 ? _cropOthers : _cropWordOthers;
+                        if (!Clean(VerticalCrop.TryCentre(keep, share, CropMargin, pieces, out centre), centre, share, pieces)) continue;
+                        why = tier == 0 ? "subject" : tier == 1 ? "portrait" : "square";
+                        others = pieces;
+                        byWord = pass == 1;
+                        subjectAlone = true;
+                        _cropSubjectAlone++;
+                        break;
+                    }
+                }
+            }
+            // Still nothing: a subject the camera carries across the frame is followed frame by frame (the end's name).
+            if (why == null && hasSubject && FollowCrop(start)) return;
             if (why != null && hold < CropIslandHold) _cropWideHold++;
             if (why != null && byWord) _cropByWord++;
             if (why == null) centre = 0.5f;
             var half = share * 0.5f;
             // The gate: a crop keeps at least CropIslandKept of the island's box in every frame that held it whole
             // (CropIslandKeptWide for a 4:5 or square crop).
-            if (_cropIslandSeen.Count > 0)
+            if (_cropIslandSeen.Count > 0 && subjectAlone)
+                Debug.Log($"[DemoCapture] Vertical: {_cropLabel} lets its island go for its subject, {_cropSubjectNow.What}: no one crop holds both.");
+            else if (_cropIslandSeen.Count > 0)
             {
                 _cropIslandShots++;
                 var least = 1f;
@@ -7329,6 +7446,13 @@ namespace Worldsmith.Tests
                     Debug.LogWarning($"[DemoCapture] {what}.");
                     _subjectFailures.Add(what);
                 }
+            }
+            // The subject gate: a crop that lets its shot's declared subject go fails the film (round 26's chronicle).
+            if (hasSubject && why != null && !VerticalCrop.Whole(subject, centre, half))
+            {
+                var what = $"vertical: {_cropLabel}'s crop at {centre:F2} lets its subject go, {_cropSubjectNow.What} ({subject.Min:F2} to {subject.Max:F2})";
+                Debug.LogWarning($"[DemoCapture] {what}.");
+                _subjectFailures.Add(what);
             }
             // And none cuts a word: TryCentre and TryHold were held to that, so this only reports a slip in the sums.
             var cuts = why == null ? 0 : VerticalCrop.Cuts(centre, half, others);
@@ -7350,11 +7474,14 @@ namespace Worldsmith.Tests
                 : why == "square" || why == "portrait" ? $"{_cropLabel} {start} {_frame} {why} {at}"
                 : $"{_cropLabel} {start} {_frame} crop {at} {why}";
             File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "crops.txt"), line + "\n");
-            var kept = world.Empty ? "" : $", the island ({world.Min:F2} to {world.Max:F2}) kept{(hold < CropIslandHold ? $", at least {hold:P1} of it in every frame" : "")}";
+            var kept = subjectAlone ? $", round its subject, {_cropSubjectNow.What} ({subject.Min:F2} to {subject.Max:F2}), the island let go"
+                : world.Empty ? "" : $", the island ({world.Min:F2} to {world.Max:F2}) kept{(hold < CropIslandHold ? $", at least {hold:P1} of it in every frame" : "")}";
             var prose = byWord ? ", the page's prose let go word by word (each word whole or out whole)" : ", the page's words kept or let go whole";
             if (why == "slip" || why == "subject")
             {
-                var round = why == "slip" ? $"its speech slip and speaker ({_cropSlips.Min:F2} to {_cropSlips.Max:F2})" : "its aim, the world's words and the cards";
+                var round = why == "slip" ? $"its speech slip and speaker ({_cropSlips.Min:F2} to {_cropSlips.Max:F2})"
+                    : subjectAlone ? $"its subject, {_cropSubjectNow.What} ({subject.Min:F2} to {subject.Max:F2}), the island let go"
+                    : "its aim, the world's words and the cards";
                 Debug.Log($"[DemoCapture] Vertical: {_cropLabel} shows {_cropMin:F2} to {_cropMax:F2} across the frame; cropped at {centre:F2} round {round}{(byWord ? prose : "")}, no word cut.");
             }
             else if (why == "island")
@@ -7364,7 +7491,96 @@ namespace Worldsmith.Tests
                 Debug.Log($"[DemoCapture] Vertical: {_cropLabel} keeps {_cropMin:F2} to {_cropMax:F2} across the frame, wider than a 9:16 crop; " +
                           $"cropped {(why == "square" ? "square" : "4:5")} at {centre:F2}{kept}{WorldWords(must)}{(byWord ? prose : "")}, no word cut.");
             else if (why == null)
-                Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel} letterboxed: {LetterboxReason(must, world, view)}.");
+                Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel} letterboxed: {LetterboxReason(must, world, view)}" +
+                                 $"{(hasSubject ? $"; its subject, {_cropSubjectNow.What} ({subject.Min:F2} to {subject.Max:F2}), fits no crop of its own and is kept whole" : "")}.");
+        }
+
+        /// <summary>
+        /// Crops a shot whose declared subject no one window holds by following it (CropSubject.Follow): a window per frame
+        /// round the subject (VerticalCrop.TryFollow), no other word cut, at the tightest tier that holds it on every frame
+        /// up to CropSubject.FollowSwitch (the camera moving) and, separately, on every frame after (the camera still), so
+        /// the window changes size at most once, as the move ends. Writes one crops.txt line for each run of frames that
+        /// share a tier and a centre. False (nothing written) when there is nothing to follow or no tier holds it.
+        /// </summary>
+        private bool FollowCrop(int start)
+        {
+            var subject = _cropSubjectNow;
+            var n = _frame - start;
+            if (subject == null || subject.Follow == null || n <= 0) return false;
+            if (_cropFollowKeep.Count != n)
+            {
+                Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel} noted {_cropFollowKeep.Count} frames of {subject.What} to follow, not its {n}; not followed.");
+                return false;
+            }
+            var split = subject.FollowSwitch < 0 ? n : Mathf.Clamp(subject.FollowSwitch, 0, n);
+            var centres = new float[n];
+            var shares = new float[2];
+            var tiers = new[] { CropShare, PortraitShare, SquareShare };
+            for (var part = 0; part < 2; part++)
+            {
+                var a = part == 0 ? 0 : split;
+                var b = part == 0 ? split : n;
+                shares[part] = -1f;
+                if (b <= a) continue;
+                var keep = _cropFollowKeep.GetRange(a, b - a);
+                var any = false;
+                foreach (var k in keep) any |= !k.InFrame().Empty;
+                if (!any) continue; // nothing on show here: it takes the other part's window
+                var others = _cropFollowOthers.GetRange(a, b - a);
+                var got = new float[b - a];
+                foreach (var tier in tiers)
+                {
+                    if (!VerticalCrop.TryFollow(keep, others, tier, CropMargin, got)) continue;
+                    shares[part] = tier;
+                    Array.Copy(got, 0, centres, a, b - a);
+                    break;
+                }
+                if (shares[part] < 0f)
+                {
+                    Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel}: no window follows {subject.What} over frames {start + a} to {start + b} without cutting a word.");
+                    return false;
+                }
+            }
+            if (shares[0] < 0f && shares[1] < 0f) return false;
+            if (shares[0] < 0f)
+            {
+                shares[0] = shares[1];
+                for (var i = 0; i < split; i++) centres[i] = centres[split];
+            }
+            if (shares[1] < 0f)
+            {
+                shares[1] = shares[0];
+                for (var i = split; i < n; i++) centres[i] = centres[split - 1];
+            }
+            Func<float, string> tierName = sh => sh == CropShare ? "9:16" : sh == PortraitShare ? "4:5" : "square";
+            var path = Path.Combine(Path.GetDirectoryName(_frames), "crops.txt");
+            var lines = new System.Text.StringBuilder();
+            var runs = 0;
+            var from = 0;
+            for (var i = 1; i <= n; i++)
+            {
+                var sh = shares[from < split ? 0 : 1];
+                var at = centres[from].ToString("F4", System.Globalization.CultureInfo.InvariantCulture);
+                if (i < n && (i < split) == (from < split) && centres[i].ToString("F4", System.Globalization.CultureInfo.InvariantCulture) == at) continue;
+                lines.Append(sh == CropShare ? $"{_cropLabel} {start + from} {start + i} crop {at} subject"
+                             : $"{_cropLabel} {start + from} {start + i} {(sh == PortraitShare ? "portrait" : "square")} {at}").Append('\n');
+                runs++;
+                from = i;
+            }
+            File.AppendAllText(path, lines.ToString());
+            _cropShots++;
+            _cropFollowed++;
+            // How tall the followed text stands on the phone: where the move starts and in the last frame.
+            float tallFirst = 0f, tallLast = 0f;
+            for (var i = 0; i < n && tallFirst <= 0f; i++) tallFirst = VerticalCrop.TallInVertical(_cropFollowTall[i], shares[i < split ? 0 : 1], FrameW / (float)FrameH);
+            for (var i = n - 1; i >= 0 && tallLast <= 0f; i--) tallLast = VerticalCrop.TallInVertical(_cropFollowTall[i], shares[i < split ? 0 : 1], FrameW / (float)FrameH);
+            Debug.Log($"[DemoCapture] Vertical: {_cropLabel}: no one crop holds its subject, {subject.What}, with the island; followed it frame by frame, " +
+                      $"{tierName(shares[0])} over the first {split} frames and {tierName(shares[1])} over the last {n - split} ({runs} crops), no word cut, " +
+                      $"the island let go; it stands {tallFirst:P1} of the vertical's height as the shot starts and {tallLast:P1} at its end " +
+                      $"(at least {VerticalNameLeast:P0} wanted).");
+            if (tallLast < VerticalNameLeast)
+                Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel}'s last frame shows {subject.What} {tallLast:P1} of the vertical's height, under {VerticalNameLeast:P0}.");
+            return true;
         }
 
         /// <summary>Whether a crop was found and cuts no word in half (a word is kept whole or left out whole).</summary>
