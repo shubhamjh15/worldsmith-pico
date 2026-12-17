@@ -267,5 +267,41 @@ namespace Worldsmith.Tests
             Assert.AreEqual(0.024f * 81f / 256f, VerticalCrop.TallInVertical(0.024f, 1f, aspect), 1e-5);
             Assert.AreEqual(0f, VerticalCrop.TallInVertical(0.04f, 0f, aspect));
         }
+
+        [Test]
+        public void ABuildingIsShownCutWhenAWindowOrTheFrameTakesPartOfIt()
+        {
+            var houses = new List<Span> { new Span(0.30f, 0.40f), new Span(-0.05f, 0.08f) };
+            Assert.AreEqual(0, VerticalCrop.ShownCut(0.65f, 0.2f, houses), "both out of a window from 0.45 to 0.85");
+            Assert.AreEqual(1, VerticalCrop.ShownCut(0.55f, 0.2f, houses), "the first cut by a window from 0.35");
+            Assert.AreEqual(0, VerticalCrop.ShownCut(0.4f, 0.15f, new List<Span> { houses[0] }), "held whole");
+            // One the film's own frame cuts at its left: any window that reaches the frame's left edge shows it cut.
+            Assert.AreEqual(1, VerticalCrop.ShownCut(0.2f, 0.2f, new List<Span> { houses[1] }));
+            Assert.AreEqual(0, VerticalCrop.ShownCut(0.3f, 0.2f, new List<Span> { houses[1] }), "a window from 0.1 leaves it out");
+            Assert.AreEqual(0, VerticalCrop.ShownCut(0.5f, 0.2f, null));
+        }
+
+        [Test]
+        public void ACropIsNudgedOffTheHousesItCutsWhereItStillHoldsWhatItMust()
+        {
+            // Round 30's bridge: a 4:5 window round a slip and speaker (0.10 to 0.38), the island's houses at its edges.
+            const float portrait = 0.45f;
+            var keep = new Span(0.10f, 0.38f);
+            var houses = new List<Span> { new Span(-0.04f, 0.06f), new Span(0.44f, 0.52f) };
+            Assert.AreEqual(2, VerticalCrop.ShownCut(0.225f + 0.02f, portrait / 2f, houses));
+            Assert.IsTrue(VerticalCrop.Nudge(0.245f, portrait, keep, 0.01f, null, 0f, null, houses, out var better));
+            Assert.LessOrEqual(VerticalCrop.ShownCut(better, portrait / 2f, houses), 1);
+            Assert.IsTrue(VerticalCrop.Whole(keep, better, portrait / 2f), "the slip and speaker still whole");
+            // A word in the way of every better place: no nudge.
+            var word = new List<Span> { new Span(0.05f, 0.45f) };
+            Assert.IsFalse(VerticalCrop.Nudge(0.245f, portrait, keep, 0.01f, null, 0f, word, new List<Span> { houses[1] }, out _));
+            // Nothing cut: nothing to do.
+            Assert.IsFalse(VerticalCrop.Nudge(0.5f, portrait, new Span(0.4f, 0.6f), 0.01f, null, 0f, null, new List<Span> { new Span(0.45f, 0.5f) }, out var same));
+            Assert.AreEqual(0.5f, same);
+            // The island still kept as much as it must be.
+            var held = new List<Span> { new Span(0.30f, 0.70f) };
+            Assert.IsTrue(VerticalCrop.Nudge(0.5f, portrait, new Span(0.45f, 0.55f), 0.01f, held, 0.5f, null, new List<Span> { new Span(0.25f, 0.29f), new Span(0.70f, 0.74f) }, out var kept));
+            Assert.GreaterOrEqual(VerticalCrop.Kept(held[0], kept, portrait / 2f), 0.5f - 1e-4f);
+        }
     }
 }

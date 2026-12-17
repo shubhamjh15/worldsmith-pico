@@ -261,6 +261,63 @@ namespace Worldsmith.Core.Design
             if (!word.Empty) into.Add(word);
         }
 
+        /// <summary>
+        /// How many of <paramref name="things"/> (buildings, figures: each its whole span across the frame, which may run
+        /// past the frame's edge) a window centred at <paramref name="c"/> shows only part of: some of it inside the window
+        /// and the frame, and some of it past the window's edge or the frame's. A thing the film's own frame cuts is shown
+        /// cut by any window that reaches it at that edge, and whole by none.
+        /// </summary>
+        public static int ShownCut(float c, float half, IReadOnlyList<Span> things)
+        {
+            if (things == null) return 0;
+            var w0 = Math.Max(0f, c - half);
+            var w1 = Math.Min(1f, c + half);
+            var n = 0;
+            foreach (var t in things)
+            {
+                if (t.Empty || t.Width <= Hair) continue;
+                var seen = Math.Min(w1, t.Max) - Math.Max(w0, t.Min);
+                if (seen <= Hair) continue;
+                if (t.Min < w0 - Hair || t.Max > w1 + Hair) n++;
+            }
+            return n;
+        }
+
+        /// <summary>
+        /// A better place for a crop already chosen at <paramref name="centre"/>, <paramref name="share"/> of the frame wide:
+        /// of the windows that still hold <paramref name="keep"/> (with <paramref name="margin"/> where the frame has room),
+        /// keep at least <paramref name="least"/> of each of <paramref name="held"/> (none: null) and cut none of
+        /// <paramref name="others"/>, the one that shows the fewest of <paramref name="things"/> cut (ShownCut), and of those
+        /// the nearest the chosen centre. True, with it in <paramref name="better"/>, only when it shows fewer cut than the
+        /// chosen place does (round 30's bridge crop cut the island's houses at its edge).
+        /// </summary>
+        public static bool Nudge(float centre, float share, Span keep, float margin, IReadOnlyList<Span> held, float least,
+                                 IReadOnlyList<Span> others, IReadOnlyList<Span> things, out float better)
+        {
+            better = centre;
+            if (things == null || things.Count == 0 || share <= 0f || share >= 1f) return false;
+            var half = share * 0.5f;
+            var now = ShownCut(centre, half, things);
+            if (now == 0) return false;
+            var need = keep.InFrame();
+            var none = (IReadOnlyList<Span>)Array.Empty<Span>();
+            var found = false;
+            var bestCuts = now;
+            for (var i = 0; i <= HoldSteps; i++)
+            {
+                var c = half + (1f - 2f * half) * i / HoldSteps;
+                if (!Holds(c, half, need, margin, held ?? none, least, others)) continue;
+                var cuts = ShownCut(c, half, things);
+                if (cuts < bestCuts || (found && cuts == bestCuts && Math.Abs(c - centre) < Math.Abs(better - centre)))
+                {
+                    better = c;
+                    bestCuts = cuts;
+                    found = true;
+                }
+            }
+            return found && bestCuts < now;
+        }
+
         /// <summary>How many of <paramref name="others"/> a window centred at <paramref name="c"/> cuts.</summary>
         public static int Cuts(float c, float half, IReadOnlyList<Span> others)
         {
