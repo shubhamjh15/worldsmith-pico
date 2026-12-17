@@ -30,11 +30,12 @@ namespace Worldsmith.Core.Audio
         public static float Pitch(string biome) => (float)Math.Pow(2.0, Semitones(biome) / 12.0);
 
         /// <summary>
-        /// The rise's first sound, the seed's sentence written onto the page (CueKind.Write): 3 dB under the 0.5 it had.
+        /// The rise's first sound, the seed's sentence written onto the page (CueKind.Write): 6 dB under the 0.5 it had.
         /// Round 16 (A1, 0:06.17): it was the film's highest peak above 4 kHz (-6.3 dBFS), a voice the round-15 cuts to the
         /// whisper, the picked card's scratch and the ticks had missed, and it plays where the film's median is still low.
+        /// Round 17 (A2): 3 dB down it was still the top peak above 4 kHz (-7.6 dBFS, 1.8 dB over the next), so 3 dB more.
         /// </summary>
-        public const float WriteGain = 0.354f;
+        public const float WriteGain = 0.25f;
 
         /// <summary>The writing's pitch against the scratch as made (before the world's own, Pitch).</summary>
         public const float WritePitch = 1.1f;

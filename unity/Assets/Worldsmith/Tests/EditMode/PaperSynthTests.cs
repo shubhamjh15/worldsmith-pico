@@ -48,7 +48,7 @@ namespace Worldsmith.Tests
         public void TheFirstPagesWritingSwellsInOverTwoMillisecondsAsHeardAndSits3DbLower()
         {
             // Round 16 (A1, 0:06.17): the seed written onto the first page was the film's highest peak above 4 kHz.
-            Assert.AreEqual(0.5 * Math.Pow(10.0, -3.0 / 20.0), RiseTone.WriteGain, 0.002, "3 dB under the 0.5 it had");
+            Assert.AreEqual(0.5 * Math.Pow(10.0, -6.0 / 20.0), RiseTone.WriteGain, 0.002, "6 dB under the 0.5 it had (round 16 took 3, round 17 3 more)");
             var fastest = RiseTone.WritePitch * RiseTone.Pitch("crystal");
             Assert.GreaterOrEqual(RiseTone.WriteSwellSeconds / fastest, FolioSynth.TickAttackSeconds - 1e-6,
                 "the swell lasts a tick's 2 ms as heard, even on the highest-tuned world");

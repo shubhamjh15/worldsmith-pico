@@ -421,7 +421,8 @@ namespace Worldsmith.World
         /// The Glass Reef sings out (BiomeDressing.SingOut): a soft glass chime from the middle spire, the chime high and
         /// light with a quieter one a fifth over it, like a struck glass and its ring. Well under the notice chime, and held
         /// under the film mix's ceiling (FilmMix.CeilingDb) as every one-shot is. Round 12 (V6, 1:31.0): the reef's song
-        /// was neither seen nor heard.
+        /// was neither seen nor heard. Round 17 (A1): at 0.12 it came in at +3.4 dB over the film's median, under the sun
+        /// chime and the bridge's planks, though the glass is one of the two beats the mix sets on top; 0.2 (+4.4 dB).
         /// </summary>
         public void Glass(Vector3 at)
         {
@@ -430,7 +431,7 @@ namespace Worldsmith.World
         }
 
         /// <summary>The glass chime's gain (its fifth plays at under half of it), and its pitch against the village's chime.</summary>
-        public const float GlassGain = 0.12f, GlassPitch = 1.7f;
+        public const float GlassGain = 0.2f, GlassPitch = 1.7f;
 
         /// <summary>A soft owl from the edge of the island (NightCall), or false if there is no island or one just called.</summary>
         public bool NightCall() => OwlPerch(out var at) && NightCall(at);

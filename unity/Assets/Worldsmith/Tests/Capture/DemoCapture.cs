@@ -3480,6 +3480,8 @@ namespace Worldsmith.Tests
         // to spare. Round 11's dune push in looked down from high (KeepOnDesk tilted it up to 14 degrees more, toward 45):
         // the camera's pitch is held to LandmarkLeastPitch to LandmarkMostPitch on every frame, or the film fails.
         private const float MoreWorldLandmarkSeconds = 1.1f;
+        /// <summary>The landmark push's frame the Glass Reef sings out on (round 17, A1: on the cut, its ring was gone before its swell showed).</summary>
+        private const int GlassSingFrame = 6;
         private const float LandmarkFrom = 1.45f, LandmarkRise = 0.55f;
         private const float LandmarkLeastPitch = 25f, LandmarkMostPitch = 35f;
         // Round 12 (V6, 1:31.0): that band, right for the Star Stone, turned the Glass Reef's low look up its spires (round
@@ -4048,8 +4050,10 @@ namespace Worldsmith.Tests
             _deskInCap = Mathf.Min(DeskMostIn, distance * 0.5f);
             float pitchLeast = float.MaxValue, pitchMost = float.MinValue;
             var topLeast = float.MaxValue;
+            Action singNow = null;
             Action<int> pitch = i =>
             {
+                if (i + 1 >= GlassSingFrame) singNow?.Invoke();
                 GuardEdges(edges, i);
                 var p = CameraPitch();
                 pitchLeast = Mathf.Min(pitchLeast, p);
@@ -4062,15 +4066,23 @@ namespace Worldsmith.Tests
             };
             HushAllSlips();
             _eachFrame = HushAllSlips;
-            // The Glass Reef sings out on the push in's first frame, under a soft glass chime: round 12 (V6, 1:31.0) filmed
-            // its slow song moving the spires' brightness about 4%, which nobody could see (BiomeDressing.SingOut).
+            // The Glass Reef sings out under a soft glass chime: round 12 (V6, 1:31.0) filmed its slow song moving the spires'
+            // brightness about 4%, which nobody could see (BiomeDressing.SingOut). Round 17 (A1): sung on the push in's first
+            // frame, the chime rang on the cut and was gone before the swell showed; now both start GlassSingFrame frames
+            // in, once the eye has found the spire, so the swell and its ring are seen and heard together.
             var sang = false;
+            var singTried = false;
             var island = _app.director != null ? _app.director.island : null;
-            if (island != null && island.SingOut(out var songAt))
+            void Sing()
             {
+                if (singTried) return;
+                singTried = true;
+                if (island == null || !island.SingOut(out var songAt)) return;
                 sang = true;
                 if (_app.sound != null) _app.sound.Glass(songAt);
             }
+            singNow = Sing;
+            if (GlassSingFrame <= 0) Sing();
             _landmarkGuard = edges;
             try
             {

@@ -328,6 +328,16 @@ namespace Worldsmith.Tests
                       $"{BeatLevel.StepDb:0.0} dB under, the chimes and the rises' pops {BeatLevel.ChimeDb:0.0} dB under). On the mono fold-down: " +
                       $"the top beats' loudest tenth {Over(top)}; the chimes' and pops' {Over(under)}" +
                       $"{(top.count > 0 && under.count > 0 ? $"; {top.db - under.db:0.0} dB between" : "")}.");
+            // Each top beat on its own (round 17, A1: the log said "the glass and the owl at +7 dB" while the glass, measured
+            // alone, came in at +3.4, under the sun chime: the loudest of the two was the owl's).
+            var glass = LoudestOf(mastered, median, n => n == "Glass");
+            var owl = LoudestOf(mastered, median, n => n == "Owl");
+            Debug.Log($"[DemoCapture] Sound: beats by intent, each top beat alone on the mono fold-down: the glass {Over(glass)}; the owl {Over(owl)}" +
+                      $"{(under.count > 0 ? $"; the chimes and pops at most {under.db:+0.0} dB" : "")}.");
+            foreach (var beat in new[] { ("glass", glass), ("owl", owl) })
+                if (beat.Item2.count > 0 && under.count > 0 && beat.Item2.db < under.db)
+                    Debug.LogWarning($"[DemoCapture] Sound: beats by intent: the {beat.Item1} ({Over(beat.Item2)}) comes in under the chimes and pops " +
+                                     $"({Over(under)}), though it is one of the beats the mix sets on top.");
             if (top.count > 0 && under.count > 0 && top.db - under.db < BeatGapDb)
                 Debug.LogWarning($"[DemoCapture] Sound: beats by intent: the chimes and pops ({Over(under)}) stand within " +
                                  $"{BeatGapDb:0.0} dB of the glass and the owl ({Over(top)}); the film's big moments don't stand above them.");
