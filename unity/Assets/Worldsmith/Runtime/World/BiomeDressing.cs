@@ -1232,6 +1232,62 @@ namespace Worldsmith.World
             return true;
         }
 
+        // How near a passing hand's or cursor's ray must come to a spire's axis to ring it, over the spire's own half width,
+        // and whether it was over one last frame (it rings as it arrives, not while it rests there).
+        private const float RingReach = 0.004f;
+        private bool _ringOver;
+
+        /// <summary>
+        /// A hand or cursor passing over the reef rings it (round 22: "make the Glass Reef crystals ring when the hand or
+        /// cursor passes over them"): when <paramref name="pointer"/> comes over a spire after the reef has rested
+        /// (CrystalSing.Rings), the reef sings out (SingOut) and this returns true, for the caller's glass chime at SongAt.
+        /// Null, an island without crystals, or a reef not yet stood, rings nothing.
+        /// </summary>
+        public bool RingUnder(Ray? pointer)
+        {
+            var over = false;
+            if (pointer.HasValue && _live && _shards.Count > 0)
+            {
+                var ray = pointer.Value;
+                foreach (var r in _shards)
+                {
+                    if (r == null) continue;
+                    var t = r.transform;
+                    var foot = t.position;
+                    var tip = t.TransformPoint(Vector3.up);
+                    var reach = RingReach + t.TransformVector(new Vector3(0.5f, 0f, 0f)).magnitude;
+                    if (RayToSegment(ray, foot, tip) <= reach) { over = true; break; }
+                }
+            }
+            var rings = CrystalSing.Rings(_ringOver, over, Time.time - _sungAt);
+            _ringOver = over;
+            return rings && SingOut();
+        }
+
+        /// <summary>The least distance between a ray (forward of its origin) and the segment from a to b.</summary>
+        private static float RayToSegment(Ray ray, Vector3 a, Vector3 b)
+        {
+            var d1 = ray.direction;
+            var d2 = b - a;
+            var w = ray.origin - a;
+            var aa = Vector3.Dot(d1, d1);
+            var bb = Vector3.Dot(d1, d2);
+            var cc = Vector3.Dot(d2, d2);
+            var dd = Vector3.Dot(d1, w);
+            var ee = Vector3.Dot(d2, w);
+            var den = aa * cc - bb * bb;
+            float s, u;
+            if (den < 1e-10f) { s = 0f; u = cc > 1e-10f ? Mathf.Clamp01(ee / cc) : 0f; }
+            else
+            {
+                u = Mathf.Clamp01((aa * ee - bb * dd) / den);
+                s = Mathf.Max(0f, (bb * u - dd) / aa);
+                // With s held at the ray's origin, take the segment's nearest point to it again.
+                if (s <= 0f) u = cc > 1e-10f ? Mathf.Clamp01(ee / cc) : 0f;
+            }
+            return Vector3.Distance(ray.origin + d1 * s, a + d2 * u);
+        }
+
         /// <summary>The middle spire's foot, in world space, where the song starts; the bed's own place without one.</summary>
         public Vector3 SongAt => _shards.Count > 0 && _shards[0] != null ? _shards[0].transform.position : transform.position;
 

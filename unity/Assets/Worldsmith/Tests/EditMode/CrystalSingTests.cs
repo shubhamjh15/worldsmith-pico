@@ -67,5 +67,26 @@ namespace Worldsmith.Tests
             Assert.AreEqual(CrystalSing.SwellMost, CrystalSing.Light(5f, 0f, CrystalSing.SwellRise + 0.1f, 0f), 1e-5f);
             Assert.AreEqual(0f, CrystalSing.Swell(float.NaN, 0f));
         }
+
+        [Test]
+        public void AHandComingOverASpireRingsTheReefOnceItHasRested()
+        {
+            Assert.IsTrue(CrystalSing.Rings(false, true, 100f), "a hand arrives over a quiet reef");
+            Assert.IsFalse(CrystalSing.Rings(true, true, 100f), "resting over a spire rings once, not every frame");
+            Assert.IsFalse(CrystalSing.Rings(false, false, 100f), "nothing under the hand");
+            Assert.IsFalse(CrystalSing.Rings(true, false, 100f), "leaving a spire is silent");
+            Assert.IsFalse(CrystalSing.Rings(false, true, CrystalSing.RingRest - 0.01f), "the swell is still running");
+            Assert.IsTrue(CrystalSing.Rings(false, true, CrystalSing.RingRest), "rested a whole swell");
+            Assert.IsFalse(CrystalSing.Rings(false, true, float.NaN));
+            Assert.IsFalse(CrystalSing.Rings(false, true, -1f));
+        }
+
+        [Test]
+        public void TheReefRestsForAWholeSwellOutToItsFurthestSpire()
+        {
+            // A ring mid-swell would start the swell again and drop the spires' light from its height.
+            Assert.GreaterOrEqual(CrystalSing.RingRest, CrystalSing.SwellSeconds + CrystalSing.SwellSpread - 1e-5f);
+            Assert.AreEqual(0f, CrystalSing.Swell(CrystalSing.RingRest, 1f), 1e-4f, "the furthest spire's swell is over");
+        }
     }
 }

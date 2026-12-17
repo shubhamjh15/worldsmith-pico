@@ -62,6 +62,26 @@ namespace Worldsmith.Core.Design
             return song + (Math.Max(song, SwellMost) - song) * k;
         }
 
+        /// <summary>
+        /// Seconds the reef rests after it has sung out before a passing hand or cursor can ring it again: the whole swell,
+        /// out to the furthest spire, so a ring never cuts a swell short and a hand sweeping to and fro across the bed
+        /// doesn't set it chiming on every spire it crosses.
+        /// </summary>
+        public const float RingRest = SwellSeconds + SwellSpread;
+
+        /// <summary>
+        /// Whether a hand or cursor ringing the reef sings it out now: it has just come over a spire
+        /// (<paramref name="wasOver"/> false, <paramref name="isOver"/> true) and the reef last sang
+        /// <paramref name="sinceSung"/> seconds ago, at least RingRest. Resting over a spire rings once, not every frame;
+        /// a NaN or negative time since the last song never rings.
+        /// </summary>
+        public static bool Rings(bool wasOver, bool isOver, float sinceSung)
+        {
+            if (!isOver || wasOver) return false;
+            if (float.IsNaN(sinceSung) || sinceSung < 0f) return false;
+            return sinceSung >= RingRest;
+        }
+
         private static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
         private static float Smooth(float v) { v = Clamp01(v); return v * v * (3f - 2f * v); }
     }

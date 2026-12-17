@@ -43,6 +43,8 @@ namespace Worldsmith.App
         public bool noInputFallback = true;
         [Tooltip("Play the guided tour at launch: the book plays itself for about a minute, and any gesture of the player's own stops it. On a headset or emulator the launch asks for it with the intent extra \"tour\"; elsewhere with -tour.")]
         public bool tourOnStart = false;
+        [Tooltip("A hand or cursor passing over the Glass Reef's crystal spires rings them: the reef sings out under a glass chime. The film turns it off (its editor mouse points wherever it was left).")]
+        public bool ringCrystalsOnHover = true;
         [Tooltip("Camera clip planes for a tabletop world: close enough for hands, far enough for the room.")]
         public float nearClip = 0.05f;
         public float farClip = 20f;
@@ -813,8 +815,24 @@ namespace Worldsmith.App
             FollowGaze();
             WatchCreation();
             ShowDay();
+            RingCrystals();
             _coach?.Update(Time.deltaTime, Coach.Teachable(_coach.Step, Flow.State));
             if (_quill.TryTake(out var text) && Flow.State == ExperienceState.Open) Submit(text);
+        }
+
+        /// <summary>
+        /// The Glass Reef's spires ring as a hand or cursor passes over them (BiomeDressing.RingUnder): the reef sings out
+        /// from its middle spire under the glass chime, with the faintest tick in a controller. Rests a whole swell between
+        /// rings (CrystalSing.RingRest). Only while the world is open on the page.
+        /// </summary>
+        private void RingCrystals()
+        {
+            var biome = director != null && director.island != null ? director.island.Biome : null;
+            if (biome == null || !biome.Sings) return;
+            var open = Flow.State == ExperienceState.Living || Flow.State == ExperienceState.Reading;
+            if (!biome.RingUnder(ringCrystalsOnHover && open ? gestures.Pointer : null)) return;
+            if (sound != null) sound.Glass(biome.SongAt);
+            gestures.Haptic(0.12f, 0.03f);
         }
 
         // After every villager's own Update, so a slip put up this frame is down before it is drawn.

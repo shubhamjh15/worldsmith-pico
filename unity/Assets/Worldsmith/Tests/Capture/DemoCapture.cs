@@ -119,6 +119,9 @@ namespace Worldsmith.Tests
             // Frames take far longer than real time on a software renderer, and the creation watchdog counts
             // real time: give it room, or it calls a healthy creation stuck and closes the world mid-shot.
             app.creationWatchdogSeconds = 3600f;
+            // The Glass Reef rings as a hand or cursor passes over it, but the editor's mouse counts as a pointer that is
+            // always there, wherever the runner left it: off, so the film never hears a chime nobody cued.
+            app.ringCrystalsOnHover = false;
             // The villagers' brain: offline, as in CI, or the live relay when RELAY_URL is set (ChooseBrain).
             ChooseBrain(app.director);
 

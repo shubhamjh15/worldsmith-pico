@@ -79,6 +79,12 @@ namespace Worldsmith.Input
         /// <summary>What the pointer rests on now, or null.</summary>
         public HandTargetable Hovered => _hovered;
 
+        /// <summary>
+        /// The pointer's ray now (tracked hands first, then controllers, then the editor mouse), or null while hovering is
+        /// off or nothing points: what a hand or cursor passing over something touches, without a pinch.
+        /// </summary>
+        public Ray? Pointer => hover ? ActivePointer() : null;
+
         private readonly List<IHandSource> _sources = new List<IHandSource>();
         private readonly RaycastHit[] _assistHits = new RaycastHit[16];
         private HandTargetable _hovered;
