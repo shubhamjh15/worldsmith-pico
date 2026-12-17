@@ -3095,7 +3095,16 @@ namespace Worldsmith.Tests
                 }
                 setup.From = from;
                 var found = EndFraming.Solve(setup);
-                if (!found.Found) { note = found.ToString(); return null; }
+                if (!found.Found)
+                {
+                    // A framing that holds both can sit between the grid's steps when the name only just reaches
+                    // EndWideNameLeast with the island whole: the search again at half the steps before giving up.
+                    setup.PlaceStep *= 0.5;
+                    setup.PitchStep *= 0.5;
+                    var finer = EndFraming.Solve(setup);
+                    if (!finer.Found) { note = $"{found}; at half the steps, {finer}"; return null; }
+                    found = finer;
+                }
                 var to = found.Framing;
                 // Measured again with the film's own camera, as the film's gates will measure it.
                 Place(EndFraming.PoseOf(to, words, page, lens));
@@ -7817,6 +7826,7 @@ namespace Worldsmith.Tests
             var shares = new float[2];
             var tiers = new[] { CropShare, PortraitShare, SquareShare };
             var holdWithIsland = false;
+            var holdIslandAlone = false;
             for (var part = 0; part < 2; part++)
             {
                 var a = part == 0 ? 0 : split;
@@ -7856,6 +7866,34 @@ namespace Worldsmith.Tests
                         Array.Copy(got, 0, centres, a, b - a);
                         holdWithIsland = true;
                         break;
+                    }
+                    // Round 30's vertical ended on the name alone on a blank page: no one window holds the name with the
+                    // island, which stand apart across the landscape frame. Then the hold is framed round the island whole,
+                    // the world (as the end page's 9:16 crop frames it), the name let go whole: it was read big in the close
+                    // and followed through the draw back.
+                    if (shares[part] < 0f && whole)
+                    {
+                        var isles = new List<CropSpan>(b - a);
+                        var notName = new List<IReadOnlyList<CropSpan>>(b - a);
+                        for (var i = a; i < b; i++)
+                        {
+                            isles.Add(_cropFollowIsland[i]);
+                            var o = new List<CropSpan>(_cropFollowOthers[i]);
+                            if (!_cropFollowKeep[i].Empty) o.Add(_cropFollowKeep[i]);
+                            notName.Add(o);
+                        }
+                        foreach (var tier in tiers)
+                        {
+                            if (!VerticalCrop.TryFollow(isles, notName, tier, CropMargin, got)) continue;
+                            var holds = true;
+                            for (var i = a; i < b && holds; i++)
+                                holds = _cropFollowIsland[i].Empty || VerticalCrop.Whole(_cropFollowIsland[i], got[i - a], tier * 0.5f);
+                            if (!holds) continue;
+                            shares[part] = tier;
+                            Array.Copy(got, 0, centres, a, b - a);
+                            holdIslandAlone = true;
+                            break;
+                        }
                     }
                     if (shares[part] < 0f)
                         foreach (var tier in tiers)
@@ -7909,16 +7947,24 @@ namespace Worldsmith.Tests
             File.AppendAllText(path, lines.ToString());
             _cropShots++;
             _cropFollowed++;
-            // How tall the followed text stands on the phone: where the move starts and in the last frame.
+            // How tall the followed text stands on the phone: where the move starts and in its last frame in the window
+            // (the move's last, where the hold is framed round the island alone).
             float tallFirst = 0f, tallLast = 0f;
+            var lastIn = holdIslandAlone ? split : n;
             for (var i = 0; i < n && tallFirst <= 0f; i++) tallFirst = VerticalCrop.TallInVertical(_cropFollowTall[i], shares[i < split ? 0 : 1], FrameW / (float)FrameH);
-            for (var i = n - 1; i >= 0 && tallLast <= 0f; i--) tallLast = VerticalCrop.TallInVertical(_cropFollowTall[i], shares[i < split ? 0 : 1], FrameW / (float)FrameH);
+            for (var i = lastIn - 1; i >= 0 && tallLast <= 0f; i--) tallLast = VerticalCrop.TallInVertical(_cropFollowTall[i], shares[i < split ? 0 : 1], FrameW / (float)FrameH);
+            var hold = holdWithIsland ? "the island whole with it over the hold"
+                : holdIslandAlone ? "the hold framed round the island whole (the world), the name let go whole: no window holds both"
+                : "the island let go";
             Debug.Log($"[DemoCapture] Vertical: {_cropLabel}: no one crop holds its subject, {subject.What}, with the island; followed it frame by frame, " +
                       $"{tierName(shares[0])} over the first {split} frames and {tierName(shares[1])} over the last {n - split} ({runs} crops), no word cut, " +
-                      $"{(holdWithIsland ? "the island whole with it over the hold" : "the island let go")}; it stands {tallFirst:P1} of the vertical's height as the shot starts and {tallLast:P1} at its end " +
-                      $"(at least {VerticalNameLeast:P0} wanted).");
+                      $"{hold}; it stands {tallFirst:P1} of the vertical's height as the shot starts and {tallLast:P1} " +
+                      $"{(holdIslandAlone ? "as the move ends" : "at its end")} (at least {VerticalNameLeast:P0} wanted).");
             if (tallLast < VerticalNameLeast)
-                Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel}'s last frame shows {subject.What} {tallLast:P1} of the vertical's height, under {VerticalNameLeast:P0}.");
+                Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel}'s last frame with {subject.What} shows it {tallLast:P1} of the vertical's height, under {VerticalNameLeast:P0}.");
+            // The vertical's last image holds the world (round 30's ended on the name alone on a blank page).
+            if (subject.FollowSwitch >= 0 && !holdWithIsland && !holdIslandAlone)
+                Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel}'s hold holds no island: no window holds it whole without cutting a word, so the vertical ends on {subject.What} alone.");
             return true;
         }
 
