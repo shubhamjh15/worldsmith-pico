@@ -105,9 +105,12 @@ namespace Worldsmith.Core.Audio
         /// Starts a one-shot: mono samples at their own rate, played back faster for pitch above 1, at the given
         /// gain and pan (-1 left, 0 centre, 1 right, equal-power). It is held to the ceiling: if its loudest moment would
         /// be heard more than CeilingDb over the beds of the last second, or more than MedianCeilingDb over the mix's
-        /// median across the film so far (MixMedian), it plays that much quieter.
+        /// median across the film so far (MixMedian), it plays that much quieter. A sound given <paramref name="underDb"/>
+        /// is held that much under both ceilings: lowering the gain of a sound the ceilings hold changes nothing heard (round
+        /// 14, A3: the bridge's plank knocks were taken down 3 dB and stood exactly where they were, held to the median's
+        /// ceiling either way), so a sound meant to sit lower in the film says so here as well.
         /// </summary>
-        public void Play(float[] samples, int rate, float gain, float pitch, float pan)
+        public void Play(float[] samples, int rate, float gain, float pitch, float pan, double underDb = 0.0)
         {
             if (samples == null || samples.Length == 0 || rate <= 0 || gain <= 0f || pitch <= 0f) return;
             var (l, r) = Pan(pan, gain);
@@ -118,6 +121,7 @@ namespace Worldsmith.Core.Audio
                 var ceiling = bed * Math.Pow(10.0, CeilingDb / 20.0);
                 var median = MixMedian;
                 if (median > QuietBed) ceiling = Math.Min(ceiling, median * Math.Pow(10.0, MedianCeilingDb / 20.0));
+                if (underDb > 0.0 && !double.IsInfinity(underDb)) ceiling *= Math.Pow(10.0, -underDb / 20.0);
                 if (heard > ceiling)
                 {
                     var hold = (float)(ceiling / heard);

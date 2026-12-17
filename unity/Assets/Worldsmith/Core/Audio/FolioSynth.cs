@@ -164,7 +164,8 @@ namespace Worldsmith.Core.Audio
 
         /// <summary>
         /// A soft wooden tick, 70 ms: two quickly damped resonances and a soft breath of noise at the start (a raised-cosine
-        /// swell over 2.5 ms, never a bare click), rolled off above TickTop (two two-pole low-passes).
+        /// swell over 2.5 ms, never a bare click), rolled off above TickTop (two two-pole low-passes), the whole swelling in
+        /// over TickAttackSeconds.
         /// </summary>
         public static float[] Tick(int seed)
         {
@@ -185,10 +186,24 @@ namespace Worldsmith.Core.Audio
             }
             LowPass(s, rate, TickTop);
             LowPass(s, rate, TickTop);
-            Fade(s, rate, 0.0008f, 0.01f);
-            Normalize(s, 0.5f);
+            // The whole tick swells in over TickAttackSeconds on a raised cosine: round 14 (A4) still had the card fan's and
+            // the ribbon pinch's ticks as the film's highest peaks above 4 kHz, from a body struck at full level on its first
+            // sample.
+            var swell = Math.Max(1, (int)(TickAttackSeconds * rate));
+            for (var i = 0; i < swell && i < n; i++) s[i] *= 0.5f - 0.5f * (float)Math.Cos(Math.PI * i / swell);
+            Fade(s, rate, 0f, 0.01f);
+            Normalize(s, TickPeak);
             return s;
         }
+
+        /// <summary>Seconds the tick swells in over (A4: about 2 ms, where it was struck in 0.8).</summary>
+        public const float TickAttackSeconds = 0.002f;
+
+        /// <summary>
+        /// The tick's peak once made: 3 dB under round 14's 0.5 (A4). The softer attack alone takes little off its top
+        /// band once the tick is normalised back to its peak, so it is lowered as well.
+        /// </summary>
+        public const float TickPeak = 0.354f;
 
         /// <summary>A two-pole (Butterworth) low-pass in place, from silence.</summary>
         public static void LowPass(float[] s, int rate, float cutoff)
