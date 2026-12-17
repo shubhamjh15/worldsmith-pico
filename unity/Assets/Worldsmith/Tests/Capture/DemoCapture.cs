@@ -4534,6 +4534,7 @@ namespace Worldsmith.Tests
 
             _faithAim = aim0;
             _faithAimVel = Vector3.zero;
+            _rimFrames.Clear();
             _faithPull = _faithPullVel = _faithPullMost = 0f;
             _faithSlipTallest = 0f;
             _keepSlip = asked;
@@ -4567,6 +4568,7 @@ namespace Worldsmith.Tests
                 if (!_faithAskedInClose) FaithAskInClose(asker);
                 FaithPull(asker, asked);
                 OrbitFaith(_faithAim, yaw, d + _faithPull);
+                LightTheSpeaker(asker, asked);
             };
             Action<int> watch = _ =>
             {
@@ -4594,12 +4596,131 @@ namespace Worldsmith.Tests
             _keepSlip = null;
             _keepSlipToo = null;
             _eachFrame = null;
+            PutOutRims();
             FaithReleaseVillage();
             Debug.Log($"[DemoCapture] Faith: the close ran {frames / (float)Fps:F1} s, drawn back at most {_faithPullMost:F2} m; " +
                       $"the question was seen whole for {_faithQuestionSeen / (float)Fps:F1} s; " +
                       $"the answer's slip stood at most {_faithSlipTallest:P0} of the frame high.");
             if (_faithAnswerer != null && _faithSlipTallest < FaithSlipLeast)
                 Debug.LogWarning($"[DemoCapture] Faith: the answer's slip stood at most {_faithSlipTallest:P0} of the frame high, under {FaithSlipLeast:P0}.");
+        }
+
+        // Round 14 (V11): who speaks in the faith close was read from the slip's tail, not the figure. The one speaking is
+        // rimmed in lantern light: past each piece's ink line (PaperDoll.InkRim) a warm band of RimWidth ink lines, in the
+        // lanterns' glow (FolioPalette.Glow, lit as a lantern at night), that grows in over RimFrames as they start and
+        // goes again as their slip comes down. Built for the close and taken down after it.
+        private const float RimWidth = 1.1f;
+        private const int RimFrames = 6;
+        private const string RimName = "Lantern rim";
+
+        private sealed class LanternRim
+        {
+            public readonly List<Transform> Shells = new List<Transform>();
+            public readonly List<Vector3> Sizes = new List<Vector3>();
+            public readonly List<Vector3> Centres = new List<Vector3>();
+            public float On;
+        }
+
+        private readonly Dictionary<VillagerView, LanternRim> _rims = new Dictionary<VillagerView, LanternRim>();
+        private readonly Dictionary<string, int> _rimFrames = new Dictionary<string, int>();
+        private static readonly int RimGlowId = Shader.PropertyToID("_Glow");
+        private static readonly int RimColourId = Shader.PropertyToID("_BaseColor");
+
+        /// <summary>Rims the one of the two who is speaking now (the answer once it is up, else the question) and lets the other's go.</summary>
+        private void LightTheSpeaker(VillagerView asker, VillagerView asked)
+        {
+            VillagerView speaker = null;
+            if (FaithAnswerUp && (_faithAnswerer == asker || _faithAnswerer == asked)) speaker = _faithAnswerer;
+            else if (asker != null && asker.Speaking) speaker = asker;
+            else if (asked != null && asked.Speaking) speaker = asked;
+            foreach (var v in new[] { asker, asked })
+            {
+                if (v == null) continue;
+                var on = v == speaker;
+                if (!_rims.TryGetValue(v, out var rim))
+                {
+                    if (!on) continue;
+                    rim = BuildRim(v);
+                    _rims[v] = rim;
+                }
+                rim.On = Mathf.Clamp01(rim.On + (on ? 1f : -1f) / RimFrames);
+                PlaceRim(rim);
+                if (on)
+                {
+                    _rimFrames.TryGetValue(v.name, out var n);
+                    _rimFrames[v.name] = n + 1;
+                }
+            }
+        }
+
+        private LanternRim BuildRim(VillagerView v)
+        {
+            var rim = new LanternRim();
+            var material = FolioMaterials.BackFaces;
+            if (material == null) return rim;
+            var block = new MaterialPropertyBlock();
+            block.SetColor(RimColourId, FolioPalette.Glow);
+            block.SetFloat(RimGlowId, 1f);
+            foreach (var f in v.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (f == null || f.sharedMesh == null || f.name == PaperDoll.OutlineShellName || f.name == RimName) continue;
+                if (f.GetComponentInParent<TMP_Text>(true) != null) continue; // the slip and its words
+                // Only the pieces that carry an ink line (the body and the costume worth one): no rim round a thread or a rod.
+                var inked = false;
+                for (var i = 0; i < f.transform.childCount && !inked; i++) inked = f.transform.GetChild(i).name == PaperDoll.OutlineShellName;
+                if (!inked) continue;
+                var shell = new GameObject(RimName);
+                shell.transform.SetParent(f.transform, false);
+                shell.AddComponent<MeshFilter>().sharedMesh = f.sharedMesh;
+                var r = shell.AddComponent<MeshRenderer>();
+                r.sharedMaterial = material;
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                r.receiveShadows = false;
+                r.SetPropertyBlock(block);
+                shell.SetActive(false);
+                rim.Shells.Add(shell.transform);
+                rim.Sizes.Add(Vector3.Scale(f.sharedMesh.bounds.size, f.transform.localScale));
+                rim.Centres.Add(f.sharedMesh.bounds.center);
+            }
+            Debug.Log($"[DemoCapture] Faith: a lantern rim made for {v.name} round {rim.Shells.Count} pieces" +
+                      $"{(rim.Shells.Count == 0 ? " (none carried an ink line, so it shows nothing)" : "")}.");
+            return rim;
+        }
+
+        /// <summary>Grows each shell of the rim to its share of the band (none, hidden, at 0).</summary>
+        private static void PlaceRim(LanternRim rim)
+        {
+            var e = rim.On * rim.On * (3f - 2f * rim.On);
+            // From just past the ink line (a hidden band would fight it for depth) out to its whole width.
+            var width = PaperDoll.InkLine * (1f + RimWidth * Mathf.Lerp(0.3f, 1f, e));
+            for (var i = 0; i < rim.Shells.Count; i++)
+            {
+                var shell = rim.Shells[i];
+                if (shell == null) continue;
+                var show = rim.On > 0f;
+                if (shell.gameObject.activeSelf != show) shell.gameObject.SetActive(show);
+                if (!show) continue;
+                var size = rim.Sizes[i];
+                var grow = new Vector3(RimGrow(size.x, width), RimGrow(size.y, width), RimGrow(size.z, width));
+                shell.localScale = grow;
+                shell.localPosition = rim.Centres[i] - Vector3.Scale(rim.Centres[i], grow);
+            }
+        }
+
+        private static float RimGrow(float size, float width) => size > 1e-4f ? 1f + 2f * width / size : 1f;
+
+        /// <summary>Takes every lantern rim down after the close, and says whom it lit and for how long.</summary>
+        private void PutOutRims()
+        {
+            foreach (var rim in _rims.Values)
+                foreach (var shell in rim.Shells)
+                    if (shell != null) UnityEngine.Object.Destroy(shell.gameObject);
+            _rims.Clear();
+            var lit = new List<string>();
+            foreach (var kv in _rimFrames) lit.Add($"{kv.Key} for {kv.Value / (float)Fps:F1} s");
+            if (lit.Count > 0) Debug.Log($"[DemoCapture] Faith: the one speaking was rimmed in lantern light ({string.Join(", ", lit)}).");
+            else Debug.LogWarning("[DemoCapture] Faith: nobody was rimmed in lantern light in the close (nobody spoke in it).");
+            _rimFrames.Clear();
         }
 
         /// <summary>
