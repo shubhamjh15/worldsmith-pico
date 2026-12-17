@@ -122,6 +122,9 @@ namespace Worldsmith.Tests
             // The Glass Reef rings as a hand or cursor passes over it, but the editor's mouse counts as a pointer that is
             // always there, wherever the runner left it: off, so the film never hears a chime nobody cued.
             app.ringCrystalsOnHover = false;
+            // The dune town's caravan sets out on the film's cue (FilmCaravan), not as the village clock passes its hour,
+            // which would send it off unfilmed during the rise.
+            BiomeDressing.CaravanOnCue = true;
             // The villagers' brain: offline, as in CI, or the live relay when RELAY_URL is set (ChooseBrain).
             ChooseBrain(app.director);
 
@@ -1088,6 +1091,7 @@ namespace Worldsmith.Tests
                       $"{_crowdLasting.Count} pairs lasted more than {Worldsmith.Core.Design.Crowding.HeadOverlapFrames} frames" +
                       $"{(_crowdLasting.Count > 0 ? ": " + string.Join("; ", _crowdLasting) : "")}.");
             VillagerView.SlipCamera = null;
+            BiomeDressing.CaravanOnCue = false;
             GhostHand.ViewCamera = null;
             Time.captureFramerate = 0;
             Time.timeScale = 1f;
@@ -2731,7 +2735,8 @@ namespace Worldsmith.Tests
         /// card gives it. The turn is filmed until the next frame
         /// would show the ink start to bleed (CreationSequence.InkBleedStart); from there the blot runs unfilmed to
         /// MoreWorldCutInto past its end. The rise, wide on <paramref name="camera"/> until the name has been whole in the
-        /// frame MoreWorldNameSeconds. Then a push in on the world's landmark (FilmLandmark), with no line up.
+        /// frame MoreWorldNameSeconds. Then a push in on the world's landmark (FilmLandmark), with no line up, and in the
+        /// dune town its caravan setting out (FilmCaravan).
         /// A world whose seed is nocturnal is lit at night (NightHour) from the cut into its rise, so its lanterns show.
         /// </summary>
         private IEnumerator FilmAnotherWorld(MoreWorld w, MethodInfo submit, MethodInfo newPage, Action<float> turnCamera,
@@ -2933,6 +2938,7 @@ namespace Worldsmith.Tests
                       $"{w.NameShown / (float)Fps:F1} s; the wide shot ran {wide / (float)Fps:F1} s.");
 
             yield return FilmLandmark(w);
+            yield return FilmCaravan(w);
         }
 
         // ---- the New page leaf: the old world goes over on it ----------------------------------------------------------
@@ -3148,6 +3154,142 @@ namespace Worldsmith.Tests
             if (pitchLeast < leastPitch - 0.5f || pitchMost > mostPitch + 0.5f)
                 _subjectFailures.Add($"{w.Mark}: the push in on {what} pitched {pitchLeast:F1} to {pitchMost:F1} degrees down, " +
                                      $"not {leastPitch:F0} to {mostPitch:F0}");
+        }
+
+        // ---- the dune town's caravan -----------------------------------------------------------------------------------
+        // Round 22's judges: "The extra worlds share one kit". The dune world (Lanterns of the Long Dune) has a caravan of
+        // its own (BiomeDressing, Core Caravan): folded camels, the lead with a lit lantern, that set out across the dunes
+        // once a day and leave a short trail of footprints. The push in is on the Star Stone, so the caravan gets a brief
+        // shot of its own after it: cut to side on to its route from the reader's side at the push in's rise (about 29
+        // degrees down), the whole route in the frame, drawing in a little; it sets out on the shot's first frame
+        // (BiomeDressing.CaravanOnCue keeps it waiting till then) and walks on through the end page and the fade. No line is
+        // up and no sound is added. The frames with the caravan in the frame (CaravanInside of its box, at least
+        // CaravanLeast of the frame's height) are counted and logged; too few is a warning, not a failure.
+        private const float CaravanSeconds = 2.4f;
+        private const float CaravanNearest = 0.13f, CaravanFarthest = 0.3f, CaravanFrom = 1.08f;
+        private const float CaravanInside = 0.9f, CaravanLeast = 0.03f, CaravanSeenShare = 0.6f;
+        private const float CaravanSafe = 0.12f;        // the route's ends this far inside the frame's edges
+        private const float CaravanAimAlong = 0.4f;     // where along the route the camera aims: the camels' first stretch
+        private const float CaravanTall = 0.03f;        // a camel with its lantern up on the highest dune sheet, the island's metres
+
+        /// <summary>
+        /// The dune town's caravan sets out on camera: see the section's note. Nothing on an island without a caravan.
+        /// </summary>
+        private IEnumerator FilmCaravan(MoreWorld w)
+        {
+            var island = _app.director != null ? _app.director.island : null;
+            var biome = island != null ? island.Biome : null;
+            if (biome == null || !biome.HasCaravan) yield break;
+            if (!biome.CaravanRoute(out var from, out var to))
+            {
+                Debug.LogWarning($"[DemoCapture] Caravan: {w.Title} has a caravan but no route to film.");
+                yield break;
+            }
+            var up = _anchor.up;
+            var route = Vector3.ProjectOnPlane(to - from, up);
+            if (route.sqrMagnitude < 1e-8f) yield break;
+            var heading = route.normalized;
+            var tall = CaravanTall * Mathf.Max(1e-4f, island.transform.lossyScale.y);
+            var aim = Vector3.Lerp(from, to, CaravanAimAlong) + up * (tall * 0.5f);
+            // Side on to the route, from the side of it nearer the reader (yaw 0 looks from the anchor's -z side).
+            var side = Vector3.Cross(up, heading);
+            if (Vector3.Dot(side, -_anchor.forward) < 0f) side = -side;
+            var sideYaw = Vector3.SignedAngle(-_anchor.forward, side, up);
+
+            var rise = _landmarkRise;
+            _landmarkRise = LandmarkRise;
+            Physics.SyncTransforms();
+            var turns = new[] { 0f, 15f, -15f, 30f, -30f, 45f, -45f };
+            var yaw = sideYaw;
+            var distance = CaravanDistance(aim, from, to, sideYaw, tall);
+            var clear = false;
+            var onDesk = false;
+            for (var pass = 0; pass < 2 && !clear; pass++)
+                foreach (var turn in turns)
+                {
+                    var y = sideYaw + turn;
+                    var d = CaravanDistance(aim, from, to, y, tall);
+                    if (!LandmarkSeen(LandmarkPlace(aim, y, d), aim, 0.01f, tall) ||
+                        !LandmarkSeen(LandmarkPlace(aim, y, d * CaravanFrom), aim, 0.01f, tall)) continue;
+                    var desk = LandmarkOnDesk(aim, y, d) && LandmarkOnDesk(aim, y, d * CaravanFrom);
+                    if (pass == 0 && !desk) continue;
+                    yaw = y;
+                    distance = d;
+                    clear = true;
+                    onDesk = desk;
+                    break;
+                }
+            DropSightColliders();
+            var caravanRise = _landmarkRise;
+            var start = distance * CaravanFrom;
+            var setOut = false;
+            // The camera alone (what the shot's label plan plays through), and the shot's move, which also sends the caravan
+            // out on its first frame, before the app's: the departure is filmed from its very start.
+            Action<float> place = t =>
+            {
+                var d = Mathf.Lerp(start, distance, Ease(t));
+                OrbitAt(aim, yaw, d, d * caravanRise);
+            };
+            Action<float> move = t =>
+            {
+                place(t);
+                if (!setOut) setOut = biome.SetOut();
+            };
+            _deskTiltCap = Mathf.Max(0f, LandmarkMostPitch - Mathf.Atan(caravanRise) * Mathf.Rad2Deg);
+            _deskInCap = Mathf.Min(DeskMostIn, distance * 0.5f);
+            HushAllSlips();
+            _eachFrame = HushAllSlips;
+            var frames = 0;
+            var seen = 0;
+            var tallest = 0f;
+            var points = new List<Vector3>();
+            Action<int> watch = _ =>
+            {
+                frames++;
+                if (!biome.CaravanBox(out var box)) return;
+                points.Clear();
+                AddCorners(box, points);
+                if (!ViewportBox(points, out var rect)) return;
+                tallest = Mathf.Max(tallest, rect.height);
+                if (InsideShare(rect) >= CaravanInside && rect.height >= CaravanLeast) seen++;
+            };
+            try
+            {
+                yield return Shot(CaravanSeconds, move, mark: "caravan", plan: new ShotPath().Then(CaravanSeconds, place), afterFrame: watch);
+            }
+            finally
+            {
+                _deskTiltCap = DeskMostTilt;
+                _deskInCap = DeskMostIn;
+                _landmarkRise = rise;
+            }
+            w.Closing = _ => place(1f);
+            w.ClosingFit = false;
+            var age = biome.CaravanAge;
+            Debug.Log($"[DemoCapture] Caravan: {w.Title}'s caravan {(setOut ? "set out across the dunes on the shot's first frame" : "did NOT set out (already out, or the dunes not yet stood)")}, " +
+                      $"filmed side on from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; side on")}{(clear && !onDesk ? ", no clear turn kept on the desk" : "")}), " +
+                      $"from {start:F2} m to {distance:F2} m; seen whole in the frame on {seen} of {frames} frames (at most {tallest:P0} of the frame's height), " +
+                      $"{(age >= 0f ? $"{age:F1} s out" : "waiting")}, its lantern lit, {biome.CaravanPrints} footprints left behind it.");
+            if (!setOut || seen < Mathf.RoundToInt(frames * CaravanSeenShare))
+                Debug.LogWarning($"[DemoCapture] Caravan: the caravan was seen on only {seen} of {frames} frames{(setOut ? "" : " and never set out")}.");
+        }
+
+        /// <summary>
+        /// How far out the caravan's shot ends at this yaw: as near as CaravanNearest, drawn back as far as the whole route,
+        /// a camel's height over it, needs to sit CaravanSafe inside the frame; at most CaravanFarthest. Moves the camera.
+        /// </summary>
+        private float CaravanDistance(Vector3 aim, Vector3 from, Vector3 to, float yaw, float tall)
+        {
+            OrbitAt(aim, yaw, CaravanNearest, CaravanNearest * _landmarkRise);
+            var up = _anchor.up * tall;
+            _pullPoints.Clear();
+            _pullPoints.Add(from);
+            _pullPoints.Add(to);
+            _pullPoints.Add(from + up);
+            _pullPoints.Add(to + up);
+            var pull = PullNeeded(_pullPoints, CaravanSafe);
+            var along = Mathf.Sqrt(1f + _landmarkRise * _landmarkRise);
+            return Mathf.Clamp(CaravanNearest + pull / along, CaravanNearest, CaravanFarthest);
         }
 
         /// <summary>Whether the push in's pose at this yaw and distance keeps every corner of the frame on the desk (or the room isn't open). Moves the camera.</summary>

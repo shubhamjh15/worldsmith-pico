@@ -667,6 +667,23 @@ namespace Worldsmith.World
             return true;
         }
 
+        /// <summary>
+        /// While set, every caravan waits at the town's edge for SetOut and does not go by the village clock: the film sends
+        /// it out on its own cue, so its departure is on camera rather than wherever the clock happened to pass its hour.
+        /// </summary>
+        public static bool CaravanOnCue;
+
+        /// <summary>The footprints the caravan has left in the sand that still show.</summary>
+        public int CaravanPrints
+        {
+            get
+            {
+                var n = 0;
+                for (var i = 0; i < TrailPrints; i++) if (_prints[i] != null && _printAt[i] >= 0f) n++;
+                return n;
+            }
+        }
+
         /// <summary>Whether this island has a caravan (the dune world's).</summary>
         public bool HasCaravan => _camels.Count > 0;
 
@@ -719,7 +736,7 @@ namespace Worldsmith.World
             if (sim != null)
             {
                 var hour = sim.Hour;
-                if (_lastHour >= 0f && sim.Day != _setOutDay && Caravan.Departs(_lastHour, hour, _nightTown)) SetOut();
+                if (!CaravanOnCue && _lastHour >= 0f && sim.Day != _setOutDay && Caravan.Departs(_lastHour, hour, _nightTown)) SetOut();
                 _lastHour = hour;
             }
             var age = CaravanAge;
