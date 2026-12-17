@@ -35,7 +35,7 @@ no passthrough" or "screen recording".
 | 8 | 1:32 to 1:45 | Pinch the Chronicle ribbon. The chronicle: day headings, your deeds in red ink, a line that begins "It is written" | "They write their own history, and their faith in you." |
 | 9 | 1:45 to 2:05 | **Needs relay deployed.** Pinch the quill, type a new sentence, and a world Claude designed rises. Caption the sentence on screen. Without a relay, replace with: pinch the New page ribbon twice and pick "Islands of singing crystal where people trade in echoes" (The Glass Reef), captioned "bundled Showcase world" | "Any sentence, a new world." (relay) or "Turn the page for a different world." (fallback) |
 | 10 | 2:05 to 2:29 | The agentic build, about 24 seconds: Claude Code in a terminal running the setup and the tests; `docs/AI_WORKFLOW.md` scrolling; green core-ci and relay-ci runs; the Build PICO APKs run finishing and the release page with `Worldsmith.apk` | "Built by one person directing Claude Code with the PICO CLI: setup, code, tests, the cloud APK build, all logged." |
-| 11 | 2:29 to 2:43 | Diagram ([media/architecture.svg](media/architecture.svg)): headset, relay, Claude, validator, simulation, offline brain. Then "524 + 47 tests in CI" | "Claude proposes, the simulation decides. Keys stay off the headset, and it runs offline." |
+| 11 | 2:29 to 2:43 | Diagram ([media/architecture.svg](media/architecture.svg)): headset, relay, Claude, validator, simulation, offline brain. Then "534 + 47 tests in CI" | "Claude proposes, the simulation decides. Keys stay off the headset, and it runs offline." |
 | 12 | 2:43 to 2:55 | The island at dusk, lanterns glowing through paper, a villager waves. End card: repo link and #PICOSpaceProgram | "Worldsmith. Open source on GitHub." |
 
 ## In-engine inserts (not a replacement for emulator footage)
@@ -45,7 +45,7 @@ a few seconds long and labelled. If the app still can't be captured in the PICO 
 does not meet the rules yet: keep working on the emulator (or a headset) rather than submitting renders alone.
 
 1. Run the **Film in-engine footage** workflow (`.github/workflows/capture.yml`) from the Actions tab. It plays the
-   real scene in a PlayMode test (about 105.6 seconds of film) and outputs a 1080p landscape cut, a vertical cut and 4K
+   real scene in a PlayMode test (about 106.8 seconds of film) and outputs a 1080p landscape cut, a vertical cut and 4K
    stills: the open atlas, the island folding up, the living village, a villager turning to the viewer's gaze, the
    whisper cards and the villager's reply, rain over a building, sun, night with lanterns, the paper bridge on day 2,
    the outpost on day 3 (where a villager says "Far Table needs a well, I think.") and the chronicle. After the
@@ -56,13 +56,13 @@ does not meet the rules yet: keep working on the emulator (or a headset) rather 
    `caravan`, about 2.4 s). The film ends on the last world's named page, held 1.5 s (shot `end-page`), then cuts in on
    its name for 1.5 s (shot `end-name`), then draws back over 1.2 s to the name with its lit island, held 0.8 s (shot `end-world`), under the closing fade. Pinches and palms go in through the same input path as a tracked hand; no hands are drawn. Sun after
    rain now draws the rainbow the villagers call out, and the cuts carry the app's own sound, recorded in step with
-   the frames (`capture/audio.wav`). This version has been filmed in CI (Dec 17: a 105.6 second film with sound and
-   19 stills, in the Unity editor, not on a headset).
+   the frames (`capture/audio.wav`). This version has been filmed in CI (Dec 17: a 106.8 second film with sound and
+   23 stills, in the Unity editor, not on a headset).
 2. Cut short close-ups from it for shots 1 to 8 (shot 4 without the held thought) and 12, next to the emulator
    footage of the same moment. Caption each one "in-engine render, no passthrough".
 3. The capture shows what the gestures do, not the hands doing them. If that reads unclearly, cut in the gestures
    diagram ([media/gestures.svg](media/gestures.svg)) for a second before shots 4, 5 and 7. The longer capture last ran
-   in CI on Dec 17 (a 105.6 second film with sound and 19 stills); film it again from `main` before cutting, for the
+   in CI on Dec 17 (a 106.8 second film with sound and 23 stills); film it again from `main` before cutting, for the
    latest fixes to the sound and the slips.
 4. Shot 9 uses the fallback line unless the relay is deployed. Shots 10 and 11 are screen recordings and don't
    change.

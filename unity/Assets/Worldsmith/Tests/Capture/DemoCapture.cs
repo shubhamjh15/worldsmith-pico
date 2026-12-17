@@ -27,6 +27,8 @@ using SafeTop = Worldsmith.Core.Design.SafeTop;
 using Contrast = Worldsmith.Core.Design.Contrast;
 using EndFraming = Worldsmith.Core.Design.EndFraming;
 using Point3D = Worldsmith.Core.Design.Point3D;
+using SpeakerNudge = Worldsmith.Core.Design.SpeakerNudge;
+using SlipSide = Worldsmith.Core.Design.SlipSide;
 
 namespace Worldsmith.Tests
 {
@@ -5412,12 +5414,19 @@ namespace Worldsmith.Tests
                 .Then(FaithCloseMostSeconds - FaithPushSeconds, _ => OrbitFaith(aim0, yaw, distance));
             foreach (var offset in new[] { drift, -drift, lift, -lift })
                 plan.Then(0.2f, t => OrbitFaith(aim0 + offset, yaw, Mathf.Lerp(farFrom, distance, t)));
+            // ... and turned as far as it may turn for the one speaking to be seen whole (FaithNudge), either way.
+            foreach (var turn in new[] { SpeakerNudge.MostDegrees, -SpeakerNudge.MostDegrees })
+                plan.Then(0.2f, t => OrbitFaith(aim0, yaw + turn * t, distance));
 
             _faithAim = aim0;
             _faithAimVel = Vector3.zero;
             _rimFrames.Clear();
             _faithPull = _faithPullVel = _faithPullMost = 0f;
             _faithSlipTallest = 0f;
+            _faithNudge = _faithNudgeVel = _faithNudgeGoal = 0f;
+            _faithNudgeFor = null;
+            _faithAnswerHiddenMost = 0f;
+            _faithAnswerHiddenFrames = 0;
             _keepSlip = asked;
             _keepSlipToo = asker;
             _faithAskedInClose = false;
@@ -5444,12 +5453,16 @@ namespace Worldsmith.Tests
                 goal = aim0 + Vector3.ClampMagnitude(goal - aim0, FaithAimDrift);
                 _faithAim = Vector3.SmoothDamp(_faithAim, goal, ref _faithAimVel, 0.8f, Mathf.Infinity, 1f / Fps);
                 var d = Mathf.Lerp(farFrom, distance, Ease(t));
-                OrbitFaith(_faithAim, yaw, d);
+                OrbitFaith(_faithAim, yaw + _faithNudge, d);
                 // The question, on the close's first frame: said from this frame's camera, so its slip is placed for it.
                 if (!_faithAskedInClose) FaithAskInClose(asker);
                 FaithPull(asker, asked);
-                OrbitFaith(_faithAim, yaw, d + _faithPull);
+                OrbitFaith(_faithAim, yaw + _faithNudge, d + _faithPull);
                 LightTheSpeaker(asker, asked);
+                // Round 16 (V6): turned a little, while one of them is rimmed, until that one is seen whole.
+                FaithNudge(asker, asked, yaw, d + _faithPull);
+                OrbitFaith(_faithAim, yaw + _faithNudge, d + _faithPull);
+                NoteFaithAnswerHidden();
             };
             Action<int> watch = _ =>
             {
@@ -5479,6 +5492,14 @@ namespace Worldsmith.Tests
             _eachFrame = null;
             PutOutRims();
             FaithReleaseVillage();
+            if (_faithAnswerer != null && _faithAnswerHiddenFrames > 0)
+            {
+                var hiddenLine = $"[DemoCapture] Faith: {_faithAnswerer.name}, rimmed for the answer, was at most {_faithAnswerHiddenMost:P0} hidden by " +
+                           $"anyone nearer the camera once the close had turned for them (turned {_faithNudgeGoal:+0;-0;0} degrees; " +
+                           $"clear at {SpeakerNudge.ClearMost:P0} or less).";
+                if (_faithAnswerHiddenMost > SpeakerNudge.ClearMost) Debug.LogWarning(hiddenLine);
+                else Debug.Log(hiddenLine);
+            }
             Debug.Log($"[DemoCapture] Faith: the close ran {frames / (float)Fps:F1} s, drawn back at most {_faithPullMost:F2} m; " +
                       $"the question was seen whole for {_faithQuestionSeen / (float)Fps:F1} s; " +
                       $"the answer's slip stood at most {_faithSlipTallest:P0} of the frame high.");
@@ -5532,6 +5553,164 @@ namespace Worldsmith.Tests
                     _rimFrames[v.name] = n + 1;
                 }
             }
+        }
+
+        // The faith close's turn for the one speaking (SpeakerNudge): where it is, how fast it moves, where it is going, and
+        // for whom it was worked out; and how hidden the answerer was at most, once the turn had settled.
+        private float _faithNudge, _faithNudgeVel, _faithNudgeGoal;
+        private VillagerView _faithNudgeFor;
+        private float _faithAnswerHiddenMost;
+        private int _faithAnswerHiddenFrames;
+        private const float FaithNudgeSmooth = 0.25f;
+        private readonly List<(SlipSide.Box box, float depth)> _bodyPieces = new List<(SlipSide.Box, float)>();
+        private readonly List<SlipSide.Occluder> _bodyCover = new List<SlipSide.Occluder>();
+
+        /// <summary>
+        /// Whom the close turns for: the one rimmed now (as LightTheSpeaker picks: the answer's speaker once it is up, else
+        /// whoever speaks), except that once the question has been read the one asked comes first, so the close turns for
+        /// them before their slip goes up and holds still while it is read.
+        /// </summary>
+        private VillagerView FaithSpeaker(VillagerView asker, VillagerView asked)
+        {
+            if (FaithAnswerUp && (_faithAnswerer == asker || _faithAnswerer == asked)) return _faithAnswerer;
+            if (asked != null && _faithAskedInClose && FaithQuestionRead && (_faithPending == asked || _faithAnswerer == asked)) return asked;
+            if (asker != null && asker.Speaking) return asker;
+            if (asked != null && asked.Speaking) return asked;
+            return null;
+        }
+
+        /// <summary>
+        /// Round 16 (V6, 1:08.4): Tobin, rimmed while answering, stood half behind another villager nearer the camera; the
+        /// close's yaw was fixed before anyone spoke. When the rimmed speaker changes, the close works out (SpeakerNudge) the
+        /// nearest turn, at most SpeakerNudge.MostDegrees from its own yaw, from which that speaker's body is at most
+        /// SpeakerNudge.ClearMost hidden by the other villagers and their slip still hangs inside the frame, and eases there
+        /// (a spring of FaithNudgeSmooth); with nobody speaking it holds where it is. Moves the camera while it searches (the
+        /// caller places it again).
+        /// </summary>
+        private void FaithNudge(VillagerView asker, VillagerView asked, float yaw, float distance)
+        {
+            var speaker = FaithSpeaker(asker, asked);
+            if (speaker != null && speaker != _faithNudgeFor)
+            {
+                _faithNudgeFor = speaker;
+                var was = _faithNudgeGoal;
+                var hiddenNow = 0f;
+                _faithNudgeGoal = SpeakerNudge.Choose(off =>
+                {
+                    OrbitFaith(_faithAim, yaw + off, distance);
+                    var h = BodyHidden(speaker);
+                    if (Mathf.Approximately(off, was)) hiddenNow = h;
+                    return h;
+                }, off =>
+                {
+                    OrbitFaith(_faithAim, yaw + off, distance);
+                    return FaithSlipsInFrame(asker, asked);
+                }, was);
+                OrbitFaith(_faithAim, yaw + _faithNudgeGoal, distance);
+                var after = BodyHidden(speaker);
+                if (!Mathf.Approximately(_faithNudgeGoal, was))
+                    Debug.Log($"[DemoCapture] Faith: {speaker.name}, rimmed, stood {hiddenNow:P0} hidden by those nearer the camera; " +
+                              $"the close turns {_faithNudgeGoal - was:+0;-0} degrees (to {yaw + _faithNudgeGoal:F0}), where {after:P0} is hidden " +
+                              $"(frame {_frame}).");
+                else if (hiddenNow > SpeakerNudge.ClearMost)
+                    Debug.Log($"[DemoCapture] Faith: {speaker.name}, rimmed, stands {hiddenNow:P0} hidden and no turn within " +
+                              $"{SpeakerNudge.MostDegrees:0} degrees that keeps their slip in the frame does better (frame {_frame}).");
+            }
+            _faithNudge = Mathf.SmoothDamp(_faithNudge, _faithNudgeGoal, ref _faithNudgeVel, FaithNudgeSmooth, Mathf.Infinity, 1f / Fps);
+        }
+
+        /// <summary>
+        /// Whether, from the camera as it stands, every slip of the two that is up hangs inside the frame (3% in), and the
+        /// answer's too, read with nothing shown, while it is still to come.
+        /// </summary>
+        private bool FaithSlipsInFrame(VillagerView asker, VillagerView asked)
+        {
+            foreach (var v in new[] { asker, asked })
+            {
+                if (v == null) continue;
+                if (v.Speaking)
+                {
+                    if (v.TrySlipCorners(_slipCorners) && !CornersInFrame(_slipCorners, 0.03f)) return false;
+                }
+                else if (v == asked && !FaithAnswerUp)
+                {
+                    var words = FaithStandIn(asked);
+                    if (words != null && v.TryPreviewSlip(words, _slipCorners) && !CornersInFrame(_slipCorners, 0.03f)) return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>Once the turn for the answerer has settled, how hidden they are this frame (the close's log).</summary>
+        private void NoteFaithAnswerHidden()
+        {
+            if (!FaithAnswerUp || _faithAnswerer == null || _faithNudgeFor != _faithAnswerer) return;
+            if (Mathf.Abs(_faithNudge - _faithNudgeGoal) > 0.5f) return;
+            _faithAnswerHiddenMost = Mathf.Max(_faithAnswerHiddenMost, BodyHidden(_faithAnswerer));
+            _faithAnswerHiddenFrames++;
+        }
+
+        /// <summary>
+        /// How much of a villager's body (its inked pieces: the body and the costume worth an ink line) stands behind another
+        /// villager's nearer the camera, as the camera stands now: each piece's bounds as a rectangle in the view, against
+        /// every other villager's pieces (SpeakerNudge.Hidden).
+        /// </summary>
+        private float BodyHidden(VillagerView who)
+        {
+            if (who == null || _cam == null || _faithDirector == null) return 0f;
+            _bodyPieces.Clear();
+            _bodyCover.Clear();
+            foreach (var r in InkedPieces(who))
+                if (PieceInView(r.bounds, out var box, out var near, out var middle)) _bodyPieces.Add((box, middle));
+            foreach (var other in _faithDirector.Villagers)
+            {
+                if (other == null || other == who) continue;
+                foreach (var r in InkedPieces(other))
+                    if (PieceInView(r.bounds, out var box, out var near, out _)) _bodyCover.Add(new SlipSide.Occluder(box, near));
+            }
+            return SpeakerNudge.Hidden(_bodyPieces, _bodyCover);
+        }
+
+        private readonly List<Renderer> _inked = new List<Renderer>();
+
+        /// <summary>A villager's pieces that carry an ink line (as BuildRim rims), shown now; not their slip, words or rim.</summary>
+        private List<Renderer> InkedPieces(VillagerView v)
+        {
+            _inked.Clear();
+            foreach (var f in v.GetComponentsInChildren<MeshFilter>(false))
+            {
+                if (f == null || f.name == PaperDoll.OutlineShellName || f.name == RimName) continue;
+                if (f.GetComponentInParent<TMP_Text>(true) != null) continue;
+                var inked = false;
+                for (var i = 0; i < f.transform.childCount && !inked; i++) inked = f.transform.GetChild(i).name == PaperDoll.OutlineShellName;
+                var r = inked ? f.GetComponent<Renderer>() : null;
+                if (r != null && r.enabled) _inked.Add(r);
+            }
+            return new List<Renderer>(_inked);
+        }
+
+        /// <summary>
+        /// A world box as a rectangle in the film camera's view (viewport units), with its nearest and middle depths from
+        /// the eye. False if any of it is behind the camera.
+        /// </summary>
+        private bool PieceInView(Bounds b, out SlipSide.Box box, out float near, out float middle)
+        {
+            box = default;
+            near = float.MaxValue;
+            middle = 0f;
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            for (var i = 0; i < 8; i++)
+            {
+                var corner = new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z);
+                var p = _cam.WorldToViewportPoint(corner);
+                if (p.z <= _cam.nearClipPlane) return false;
+                x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x);
+                y0 = Mathf.Min(y0, p.y); y1 = Mathf.Max(y1, p.y);
+                near = Mathf.Min(near, p.z);
+            }
+            middle = _cam.WorldToViewportPoint(b.center).z;
+            box = new SlipSide.Box(x0, y0, x1, y1);
+            return true;
         }
 
         private LanternRim BuildRim(VillagerView v)

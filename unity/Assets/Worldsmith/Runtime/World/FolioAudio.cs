@@ -167,6 +167,7 @@ namespace Worldsmith.World
         private AudioClip[] _bird;
         private AudioClip[] _shimmer;
         private AudioClip[] _owl;
+        private AudioClip[] _write;
         private float _nextOwl = -1f;
         private float _lastOwl = -100f;
         private int _risen;              // worlds that began to rise before the one rising now
@@ -211,6 +212,9 @@ namespace Worldsmith.World
             _bird = Takes(FolioSound.Bird, "Bird");
             _shimmer = new[] { Clip("Rainbow", FolioSynth.Shimmer()) };
             _owl = Takes(FolioSound.Owl, "Owl");
+            // The seed's sentence written onto the page: the scratch, swelled in so it comes in round at any world's pitch.
+            _write = new AudioClip[3];
+            for (var i = 0; i < _write.Length; i++) _write[i] = Clip($"Write {i + 1}", PaperSynth.Writing(i + 1));
             // Around the book, but never a point you can walk away from.
             // Each bed twice, from other noise, hard left and hard right: wide, not a point between the ears.
             _ambienceBed = NewBedPair("Ambience", Clip("Ambience L", FolioSynth.Ambience(0)), Clip("Ambience R", FolioSynth.Ambience(1)), BedTrim, 1);
@@ -286,7 +290,9 @@ namespace Worldsmith.World
             float g = _riseGain, p = _risePitch;
             switch (cue.Kind)
             {
-                case CueKind.Write: PlayAt(PaperSound.Scratch, centre, 0.5f * g, 1.1f * p); break;
+                // The first sound of a rise, 3 dB under where it was and held TickUnderDb under the film's ceilings, which
+                // would otherwise put the 3 dB back (round 16, A1: at 0:06.17 the film's highest peak above 4 kHz).
+                case CueKind.Write: PlayClip(_write, centre, RiseTone.WriteGain * g, RiseTone.WritePitch * p, TickUnderDb, "Write"); break;
                 case CueKind.Bleed: PlayAt(PaperSound.Scratch, centre, 0.35f * g, 0.7f * p); break;
                 case CueKind.Fold: PlayAt(PaperSound.Fold, centre, 0.8f * g, (0.9f + 0.1f * cue.Index) * p); break;
                 case CueKind.Pop:

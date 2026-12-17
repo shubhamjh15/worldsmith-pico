@@ -81,7 +81,16 @@ namespace Worldsmith.Core.Audio
         /// cancels) is not held. Returns how many measured windows were over at first (0 leaves the samples exactly as
         /// they were).
         /// </summary>
-        public static int Trim(float[] interleaved, int channels, int sampleRate, double overDb = OverDb)
+        public static int Trim(float[] interleaved, int channels, int sampleRate, double overDb = OverDb) =>
+            Trim(interleaved, channels, sampleRate, null, overDb);
+
+        /// <summary>
+        /// Trim with a line of each window's own: <paramref name="underDb"/>, given a window's first frame (windows of
+        /// WindowSeconds), says how far under <paramref name="overDb"/> that window is held (0 or less, or no function,
+        /// holds it at overDb as Trim does). The medians are measured once, before anything is lowered, so lowering one
+        /// window never moves another's line. BeatLevel.Hold uses it to set the film's beats by intent under the ceiling.
+        /// </summary>
+        public static int Trim(float[] interleaved, int channels, int sampleRate, Func<int, double> underDb, double overDb = OverDb)
         {
             if (interleaved == null || channels < 1 || sampleRate <= 0) return 0;
             var frames = interleaved.Length / channels;
@@ -116,10 +125,12 @@ namespace Worldsmith.Core.Audio
                     // of a trimmed window gets its need or less, so one pass lands every measured window under both lines;
                     // the next pass only confirms it.
                     var g = 1.0;
+                    var under = underDb != null ? underDb(s) : 0.0;
+                    var lower = under > 0.0 && !double.IsNaN(under) && !double.IsInfinity(under) ? Math.Pow(10.0, -under / 20.0) : 1.0;
                     for (var m = 0; m < meters.Length; m++)
                     {
                         var level = Level(sums[m], s, w, channels, meters[m]);
-                        if (level > lines[m]) g = Math.Min(g, limits[m] / level);
+                        if (level > lines[m] * lower) g = Math.Min(g, limits[m] * lower / level);
                     }
                     if (g >= 1.0) continue;
                     over++;

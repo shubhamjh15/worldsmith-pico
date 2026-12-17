@@ -27,8 +27,9 @@ namespace Worldsmith.Tests
     /// engine's recording, which has neither the ceilings nor the ramps at a cut: its rises stood +9.2 dB over the median
     /// and the third world's still came in with a 0.31 step (A1, A2). Either way DC is taken out, it is faded in and
     /// out over 30 ms, brought to about -16 LUFS with a gentle true-peak limiter at -3 dBTP (FilmMaster), faded out over
-    /// the film's last FilmFade.FadeOutSeconds with the picture, any tenth of a second over +7 dB against the whole film's
-    /// median trimmed back under it (MixCeiling; round 14, A2), and written as 16-bit WAV beside the frames. Every cut is
+    /// the film's last FilmFade.FadeOutSeconds with the picture, its story beats set by intent (BeatLevel; round 16, A2: the
+    /// glass and the owl at the ceiling, the chimes and the rises' pops under them), any tenth of a second still over +7 dB
+    /// against the whole film's median trimmed back under it (MixCeiling; round 14, A2), and written as 16-bit WAV beside the frames. Every cut is
     /// then checked for a click (FilmSplice.Click) and the loudest tenths are reported with the sounds in them by name;
     /// a click or a tenth over +7.5 dB fails the film. Bad sound
     /// fails the capture rather than ship: when neither recording is sound, or
@@ -248,9 +249,15 @@ namespace Worldsmith.Tests
             // The ceiling on the finished mix: no tenth of a second more than MixCeiling.OverDb over the whole film's median,
             // on stereo power or on the mono fold-down, each against its own median (round 14, A2: +9.1 dB at 1:34.4; round
             // 15, A1: +6.3 dB on stereo power was still +8.2 dB on the fold-down a phone plays).
-            var trimmedFrom = MixCeiling.Worst(mastered, 2, _rate);
+            // The story beats first, by intent (BeatLevel; round 16, A2: the stare chime, the owl, the rises and the glass
+            // all stood at +6.4 to +6.8 dB, flattened to one height by the ceiling): every tenth of a second over its beat's
+            // line comes down to it, the glass and the owl at the ceiling, the chimes and the rises' pops under them. Then
+            // the ceiling, which is left to catch what no beat accounts for.
+            var beatsFrom = MixCeiling.Worst(mastered, 2, _rate);
+            var beats = BeatLevel.Hold(mastered, 2, _rate, _shots);
+            var trimmedFrom = beats > 0 ? MixCeiling.Worst(mastered, 2, _rate) : beatsFrom;
             var trimmed = MixCeiling.Trim(mastered, 2, _rate);
-            var final = trimmed > 0 ? Loudness.Integrated(mastered, 2, _rate) : after;
+            var final = trimmed > 0 || beats > 0 ? Loudness.Integrated(mastered, 2, _rate) : after;
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllBytes(path, Wav.Pcm16(mastered, 2, _rate));
             Debug.Log($"[DemoCapture] Sound: wrote {path} from the {(useEngine ? "engine's recording" : "frame-locked mix")}, " +
@@ -260,6 +267,7 @@ namespace Worldsmith.Tests
             // floats is silence (round 5's half-second hole hid there), and every flaw is listed, not just the first.
             var left = FilmMaster.Flaw(FilmMaster.Quantise16(mastered), 2, _rate);
             if (left != null) Debug.LogWarning($"[DemoCapture] Sound: the written soundtrack has a flaw ({left}).");
+            ReportBeats(mastered, beats, beatsFrom);
             var loudestOver = ReportLoudness(mastered, trimmed, trimmedFrom);
             var clicks = ReportSplices(mastered);
             if (!useEngine && mixFlaw != null)
@@ -300,6 +308,59 @@ namespace Worldsmith.Tests
             ReportNamed(mastered, median, "Plank", $"the bridge's plank knocks (gain {FolioAudio.PlankGain:0.000}, held " +
                                                    $"{FolioAudio.PlankUnderDb:0} dB under the film's ceilings)");
             return MixCeiling.Worst(mastered, 2, _rate);
+        }
+
+        /// <summary>
+        /// The beats' report (BeatLevel): how many tenths of a second came down to their beat's line, and the loudest tenth
+        /// on the mono fold-down (what a phone plays, and what the judges measure) among the top beats (the glass, the owl)
+        /// and among those set under them (the chimes, the rises' writing, folds and pops), with the gap between. A warning,
+        /// never a failure, when the chimes and pops stand within BeatGapDb of the top beats: the order is a matter of taste
+        /// the ceiling's gate doesn't judge.
+        /// </summary>
+        private void ReportBeats(float[] mastered, int held, (double db, int frame, MixCeiling.Meter meter) before)
+        {
+            var median = MixCeiling.Median(mastered, 2, _rate, MixCeiling.Meter.Mono);
+            var top = LoudestOf(mastered, median, n => BeatLevel.Under(n) == BeatLevel.TopDb);
+            var under = LoudestOf(mastered, median, n => BeatLevel.Under(n) == BeatLevel.ChimeDb);
+            var was = before.db > 0.0 ? $"{before.db:+0.0} dB {MeterName(before.meter)} at {Clock(before.frame)}" : "nothing";
+            Debug.Log($"[DemoCapture] Sound: beats by intent: the loudest before was {was}; {held} windows over their beat's line " +
+                      $"lowered to it (the glass and the owl at +{MixCeiling.OverDb - BeatLevel.TopDb:0} dB, the rainbow " +
+                      $"{BeatLevel.StepDb:0.0} dB under, the chimes and the rises' pops {BeatLevel.ChimeDb:0.0} dB under). On the mono fold-down: " +
+                      $"the top beats' loudest tenth {Over(top)}; the chimes' and pops' {Over(under)}" +
+                      $"{(top.count > 0 && under.count > 0 ? $"; {top.db - under.db:0.0} dB between" : "")}.");
+            if (top.count > 0 && under.count > 0 && top.db - under.db < BeatGapDb)
+                Debug.LogWarning($"[DemoCapture] Sound: beats by intent: the chimes and pops ({Over(under)}) stand within " +
+                                 $"{BeatGapDb:0.0} dB of the glass and the owl ({Over(top)}); the film's big moments don't stand above them.");
+        }
+
+        /// <summary>How far under the top beats the chimes and pops should be heard at least (dB), for ReportBeats' warning.</summary>
+        private const double BeatGapDb = 1.5;
+
+        private string Over((double db, int frame, int count, string name) w) =>
+            w.count == 0 ? "none played" : $"{w.db:+0.0} dB at {Clock(w.frame)} ({w.name}, of {w.count})";
+
+        /// <summary>
+        /// The loudest tenth of a second, on the mono fold-down against <paramref name="median"/>, in which one of the named
+        /// one-shots sounds, each measured over its own span: (dB, first frame, how many played, the one it was).
+        /// </summary>
+        private (double db, int frame, int count, string name) LoudestOf(float[] mastered, double median, System.Func<string, bool> which)
+        {
+            var best = (db: double.NegativeInfinity, frame: 0, count: 0, name: "");
+            var frames = mastered.Length / 2;
+            foreach (var (start, length, name) in _shots)
+            {
+                if (!which(name)) continue;
+                best.count++;
+                var from = Mathf.Clamp(start, 0, frames);
+                var to = Mathf.Clamp(start + Mathf.Max(length, Tenth), from, frames);
+                if (to - from < Tenth) continue;
+                var span = new float[(to - from) * 2];
+                System.Array.Copy(mastered, from * 2, span, 0, span.Length);
+                var loudest = MixCeiling.Loudest(span, 2, _rate, median, MixCeiling.Meter.Mono, 1);
+                if (loudest.Count > 0 && loudest[0].db > best.db) best = (loudest[0].db, from + loudest[0].frame, best.count, name);
+            }
+            if (double.IsNegativeInfinity(best.db)) best.db = 0.0;
+            return best;
         }
 
         private static string MeterName(MixCeiling.Meter meter) =>
