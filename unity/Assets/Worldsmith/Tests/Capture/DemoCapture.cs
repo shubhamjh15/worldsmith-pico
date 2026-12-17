@@ -1931,9 +1931,10 @@ namespace Worldsmith.Tests
             }
             var ghost = GhostHand.Current;
             if (_ghostOn || (ghost != null && ghost.Gesture != GhostGesture.None)) HideGhost();
-            // Once faded the hand is switched off: the app acts out a new hint's gesture even with the coach's view down
-            // (WorldsmithApp.ShowHint calls Demonstrate), and a hand that ran its frame before the film hid it would be seen.
-            if (ghost != null && ghost.Shown < 0.01f && ghost.gameObject.activeSelf)
+            // The hand is switched off at once, not left to fade: round 22's film showed it fading on the end page's first 4
+            // frames. Off, it also can't act out a new hint's gesture with the coach's view down (WorldsmithApp.ShowHint
+            // calls Demonstrate), which a hand that ran its frame before the film hid would show.
+            if (ghost != null && ghost.gameObject.activeSelf)
             {
                 ghost.gameObject.SetActive(false);
                 _endGhostOff = true;
