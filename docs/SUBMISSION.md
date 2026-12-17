@@ -74,16 +74,17 @@ on real tables and floors from PICO's scene capture, or on paper plateaus beside
 ## Status
 > **Verified**
 > - The v0.2.0 APK (arm64, 47 MB) builds in the cloud from a clean checkout and is published as a GitHub release.
-> - 492 Core tests and 47 relay tests pass; CI runs them on every push that touches them.
+> - 504 Core tests and 47 relay tests pass; CI runs them on every push that touches them.
 > - An early build launched in the PICO Emulator on the developer's laptop on Dec 13. Its screenshots showed text
 >   errors and layout problems, which were fixed.
 > - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough. The longer capture passed
->   in CI on Dec 15: a 66 second film and 13 stills with a gaze, a whisper, rain, sun, night, the bridge on day 2,
->   the outpost on day 3 and the chronicle.
+>   in CI on Dec 17: a 105.6 second film with its own sound and 19 stills, with a gaze, a whisper, rain, a rainbow,
+>   night, the bridge on day 2, the outpost on day 3, the chronicle and two more worlds rising. It ran in the Unity
+>   editor, not on a headset.
 >
 > **Not verified yet**
-> - The capture now also records its sound in step with the frames and lays it under the video, and it films the
->   drawn rainbow and the cooler night grade. That version has not run yet, so no footage with sound exists.
+> - The capture now crossfades every cut in its soundtrack, trims the loudest moments of the mix and saves four
+>   more stills. That version has not run yet.
 > - Since that first run, a pico-cli 1.0.0 bug has kept the emulator from starting, so no later build, v0.2.0
 >   included, has run in the emulator, and no build has run on a headset. Passthrough, hand, eye, controller and
 >   room input are untested on PICO.
@@ -102,7 +103,7 @@ table that have a life of their own. We wanted both, in paper.
 
 ![Worldsmith architecture: headset app, Core simulation, offline brain, optional relay to Claude, CI](media/architecture.svg)
 
-**Worldsmith.Core.** Plain C# with no Unity references, so its 492 tests run in Unity and on .NET 8 in CI: the
+**Worldsmith.Core.** Plain C# with no Unity references, so its 504 tests run in Unity and on .NET 8 in CI: the
 simulation and village story, the ink-to-island timeline, gestures, the room expansion, faith and gaze. **The AI
 proposes, the simulation decides:** Claude says *"Mara walks to the Long Pier"*; the simulation checks the pier
 exists, plans the path and runs the clock. Bad output is repaired or dropped, never fatal.
@@ -146,7 +147,7 @@ In the app, Claude Sonnet (worlds) and Claude Haiku (village turns) run through 
 ## Accomplishments that we're proud of
 - The ink-to-island moment: a sentence becomes a place in about nine seconds, picture and sound on one timeline.
 - A village that acts on your whispers, leaves the book and turns what you do into scripture.
-- No art pipeline: every mesh, the shader and every sound come from code, and 539 tests cover the logic.
+- No art pipeline: every mesh, the shader and every sound come from code, and 551 tests cover the logic.
 
 ## What we learned
 - Give a frontier model a strict schema and a simulation the last word, and it can drive something live safely.
