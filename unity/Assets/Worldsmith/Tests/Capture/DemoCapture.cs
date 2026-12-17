@@ -7140,13 +7140,22 @@ namespace Worldsmith.Tests
             var rot = _cam.transform.rotation;
             try
             {
-                foreach (var s in OutpostSpots)
+                // The push in's end drawn back by each of OutpostBacks in turn, nearest first, until a spot's line fits
+                // (round 24: at 0.25 m no spot did, and the line said at the latest was cut by the frame's edge at once).
+                foreach (var back in OutpostBacks)
                 {
-                    who.StandAt(at + right * s.x + facing * s.y);
-                    if (!OutpostLineFits(who, line, 1f)) continue;
-                    spot = s;
-                    return who;
+                    _outpostBack = back;
+                    foreach (var s in OutpostSpots)
+                    {
+                        who.StandAt(at + right * s.x + facing * s.y);
+                        if (!OutpostLineFits(who, line, 1f)) continue;
+                        spot = s;
+                        Debug.Log($"[DemoCapture] Outpost: the line fits from spot ({s.x:F3}, {s.y:F3}) with the push in's end drawn back {back:F2}x.");
+                        return who;
+                    }
                 }
+                _outpostBack = OutpostBacks[OutpostBacks.Length - 1];
+                Debug.LogWarning("[DemoCapture] Outpost: no spot lets the line hang whole in the frame, even drawn back the most.");
             }
             finally
             {
@@ -7193,6 +7202,10 @@ namespace Worldsmith.Tests
         /// </summary>
         private const float OutpostPitch = 7f;
 
+        /// <summary>How far the outpost push in ends from its aim, as a multiple of its nearest (StandAtOutpost picks it).</summary>
+        private float _outpostBack = 1f;
+        private static readonly float[] OutpostBacks = { 1f, 1.2f, 1.4f, 1.65f };
+
         /// <summary>The close push-in on the outpost at t: where the camera stands and what it looks at.</summary>
         private void PushInPose(float t, out Vector3 position, out Vector3 aim)
         {
@@ -7211,8 +7224,8 @@ namespace Worldsmith.Tests
             var reader = Vector3.ProjectOnPlane(-_anchor.forward, up).normalized;
             var angle = Mathf.Lerp(62f, 38f, Ease(t)) * Mathf.Deg2Rad;
             var dir = (-facing * Mathf.Cos(angle) + reader * Mathf.Sin(angle)).normalized;
-            var distance = Mathf.Lerp(0.42f, 0.25f, Ease(t));
-            position = aim + dir * distance + up * Mathf.Lerp(0.13f, 0.075f, Ease(t));
+            var distance = Mathf.Lerp(0.42f, 0.25f * _outpostBack, Ease(t));
+            position = aim + dir * distance + up * Mathf.Lerp(0.13f, 0.075f * _outpostBack, Ease(t));
         }
 
         /// <summary>What the film is listening to: the island's top while there is one, else the atlas.</summary>
