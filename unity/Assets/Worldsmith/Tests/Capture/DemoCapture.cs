@@ -6846,7 +6846,8 @@ namespace Worldsmith.Tests
                 PushInOnOutpost(t);
                 if (saidAt < 0 && t >= OutpostSayFrom)
                 {
-                    ready = OutpostLineFits(speaker, line, t);
+                    // A line still being read on screen (the bridge shot's) is not taken down for it before OutpostSayLatest.
+                    ready = OutpostLineFits(speaker, line, t) && !_holdForReading;
                     if (ready || t >= OutpostSayLatest)
                     {
                         HushAllBut(speaker, null);
@@ -6882,7 +6883,7 @@ namespace Worldsmith.Tests
             director.Running = wasRunning;
             var need = ReadingTime.Frames(line, Fps);
             Debug.Log($"[DemoCapture] Outpost: {speaker.name} stood at the outpost ({spot.x:F3}, {spot.y:F3} in its frame) and said \"{line}\" " +
-                      $"{(saidAt >= 0 ? $"{saidAt / (float)Fps:F1} s into the push in ({(ready ? "its slip clear in the frame" : "at the latest, its slip not shown clear")})" : "NEVER")}; " +
+                      $"{(saidAt >= 0 ? $"{saidAt / (float)Fps:F1} s into the push in ({(ready ? "its slip clear in the frame" : "at the latest: its slip not shown clear, or a line still being read")})" : "NEVER")}; " +
                       $"whole on screen {whole / (float)Fps:F1} s of the {need / (float)Fps:F1} s its {ReadingTime.Words(line)} words need; " +
                       $"the shot ran on {runOn / (float)Fps:F1} s at its last pose.");
             // Round 13 passed a silent outpost on a warning: a line not said, or not read whole, now fails the film.
