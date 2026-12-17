@@ -1236,6 +1236,7 @@ namespace Worldsmith.Tests
                       $"{_deskVoidFrames} frames checked for floor past the desk's edge in a corner, at worst {_deskVoidWorst:P1} of the frame" +
                       $"{(_deskVoidWorstShot != null ? $" ({_deskVoidWorstShot})" : "")}.");
             LogDeskFloor();
+            LogTurnBook();
             Debug.Log($"[DemoCapture] Void: {_voidFrames} frames checked for empty black in the top band and the corners, at worst {_voidWorst:P1} of the frame" +
                       $"{(_voidWorstShot != null ? $" ({_voidWorstShot})" : "")}; {_voidFailed.Count} shots over {FrameVoid.MostShare:P1}.");
 
@@ -1400,6 +1401,7 @@ namespace Worldsmith.Tests
                 if (fit) FitBook(snap: i == 0 && !continues);
                 else LetGoOfFit();
                 KeepOnDesk(snap: i == 0 && !continues);
+                PushInOnBook(snap: i == 0 && !continues);
                 PanOntoDesk(snap: i == 0 && !continues);
                 Follow();
                 // On a cut the slips on show pick their spots afresh for the new frame, rather than keep the spot they had
@@ -3628,7 +3630,7 @@ namespace Worldsmith.Tests
                     var r = label != null ? label.GetComponent<Renderer>() : null;
                     tabWhole = label != null && r != null && r.enabled && LabelUp(label, out var rect) && Inside(rect, 0f);
                 };
-                Action<int> afterTurnFrame = k => { tabCheck(k); WatchLeaf(leaf); };
+                Action<int> afterTurnFrame = k => { tabCheck(k); WatchLeaf(leaf); NoteTurnBook(); };
                 yield return Shot(1f / Fps, move, mark: i == 0 ? w.Mark : null, fit: true, plan: i == 0 ? turnPlan : null,
                                   continues: i > 0, afterFrame: afterTurnFrame);
                 turnFrames++;
@@ -8064,6 +8066,60 @@ namespace Worldsmith.Tests
                 _subjectFailures.Add(what);
             }
         }
+
+        // Round 16 (V1): the floor was gone from the turn shots, and so was their subject: the book 52% of the frame's width,
+        // off to the right. Beside the floor, the book itself is now measured on every frame of the turn shots (its pages'
+        // box on screen, as filmed): at least TurnFrame.LeastWidth of the frame's width and its middle near the frame's
+        // (TurnFrame.Centred). The push in (PushInOnBook) aims to meet it; a shot short of it on more than TurnFrame.MissMost
+        // frames, which the push could not reach without cutting what the turn must keep whole, fails the film.
+        private sealed class TurnBook
+        {
+            public int Frames, Missed, FirstMiss = -1;
+            public float LeastWidth = float.MaxValue, MostWidth, WorstAcross, WorstUp;
+        }
+        private readonly Dictionary<string, TurnBook> _turnBooks = new Dictionary<string, TurnBook>();
+
+        /// <summary>Measures the book in the turn shot's frame about to be written (as filmed), for LogTurnBook.</summary>
+        private void NoteTurnBook()
+        {
+            if (!_fitLeafSweep || _app == null || _app.book == null || !BookRect(out var r)) return;
+            var shot = _shotName ?? "";
+            if (!_turnBooks.TryGetValue(shot, out var b)) _turnBooks[shot] = b = new TurnBook();
+            b.Frames++;
+            var width = Worldsmith.Core.Design.TurnFrame.Width(r.xMin, r.xMax);
+            var across = Worldsmith.Core.Design.TurnFrame.OffCentre(r.xMin, r.xMax);
+            var up = Worldsmith.Core.Design.TurnFrame.OffCentre(r.yMin, r.yMax);
+            b.LeastWidth = Mathf.Min(b.LeastWidth, width);
+            b.MostWidth = Mathf.Max(b.MostWidth, width);
+            if (Mathf.Abs(across) > Mathf.Abs(b.WorstAcross)) b.WorstAcross = across;
+            if (Mathf.Abs(up) > Mathf.Abs(b.WorstUp)) b.WorstUp = up;
+            if (Worldsmith.Core.Design.TurnFrame.Meets(r.xMin, r.xMax, r.yMin, r.yMax)) return;
+            b.Missed++;
+            if (b.FirstMiss < 0) b.FirstMiss = _frame;
+        }
+
+        /// <summary>Logs the book's size and place in each turn shot, failing the film for one that missed on too many frames.</summary>
+        private void LogTurnBook()
+        {
+            foreach (var kv in _turnBooks)
+            {
+                var b = kv.Value;
+                var line = $"{kv.Key}: the book filled {b.LeastWidth:P0} to {b.MostWidth:P0} of the frame's width, its middle at worst " +
+                           $"{b.WorstAcross:+0.00;-0.00} across and {b.WorstUp:+0.00;-0.00} up of the frame's middle, on {b.Frames} frames; " +
+                           $"{b.Missed} under {Worldsmith.Core.Design.TurnFrame.LeastWidth:P0} wide or off centre (more than " +
+                           $"{Worldsmith.Core.Design.TurnFrame.CentreMostAcross:F2} across or {Worldsmith.Core.Design.TurnFrame.CentreMostUp:F2} up)" +
+                           $"{(b.FirstMiss >= 0 ? $", the first at frame {b.FirstMiss}" : "")} (at most {Worldsmith.Core.Design.TurnFrame.MissMost} to pass)";
+                if (!Worldsmith.Core.Design.TurnFrame.Fails(b.Missed))
+                {
+                    Debug.Log($"[DemoCapture] Turn book: {line}.");
+                    continue;
+                }
+                Debug.LogWarning($"[DemoCapture] Turn book: {line}; the push in could not bring it there without cutting what the turn keeps whole.");
+                _subjectFailures.Add($"turn book: {line}");
+            }
+            Debug.Log($"[DemoCapture] Turn book: pushed in on {_turnPushFrames} frames (at most {_turnPushMost:F2} m, turned at most {_turnAimMost:F1} degrees toward the book's middle); " +
+                      $"on {_turnPushShort} held short of {Worldsmith.Core.Design.TurnFrame.AimWidth:P0} wide or centred by what the turn keeps whole.");
+        }
         private bool _roomOpen;
         private float _deskIn, _deskInMost, _deskVoidWorst, _deskTilt, _deskTiltMost;
         private int _deskInFrames, _deskVoidFrames, _deskTiltFrames;
@@ -8228,6 +8284,171 @@ namespace Worldsmith.Tests
             }
         }
 
+        // ---- the turn shots push in on the book ------------------------------------------------------------------------
+        // Round 16 (V1, 1:27.5 and 1:31.9): the turn shots showed a small book adrift on an empty desk, 52% of the frame's
+        // width and 41% to 93% across: FitBook only draws back (for the leaf's sweep, the tab, the page's words) and the pan
+        // onto the desk carried the book to the right. Now, before that pan, the turn is turned toward the book (its middle
+        // across, and the middle of all the turn keeps whole up and down, the leaf's sweep over the book included, so the
+        // leaf keeps its room above) and pushed in along its line of sight until the book's pages fill TurnFrame.AimWidth of
+        // the frame's width, and on, a centimetre at a time, while the frame still shows floor past the desk along its edges
+        // (DeskFloorSeen over DeskPanAim): as far as cuts nothing the pan may not cut (PanItems: FitBook's items, the book's
+        // pages, the world's words) any more than FitBook's frame did. Eased like FitBook's pull: in quickly, out slowly;
+        // settled on a cut. The pan onto the desk then keeps the book's middle within TurnFrame.CentreMostAcross (PanKeeps).
+        private const float TurnPushMost = 0.45f;   // metres the turn may be pushed in
+        private const float TurnAimMost = 15f;      // degrees it may be turned toward the book's middle
+        private const float TurnPushStep = 0.01f;   // metres a step further in, for the floor
+        private float _turnPush, _turnPushMost, _turnAimMost;
+        private float _panBookOff = -1f; // how far off the middle across the book was as the pan began; -1 when not held to it
+        private Vector2 _turnAim;
+        private int _turnPushFrames, _turnPushShort;
+        private bool _turnPushOn;
+        private readonly List<Vector3> _bookPoints = new List<Vector3>();
+
+        /// <summary>The book's pages' box on screen now (viewport, 0 to 1). False without a book or with a corner behind the camera.</summary>
+        private bool BookRect(out Rect rect)
+        {
+            rect = default;
+            var book = _app != null ? _app.book : null;
+            if (book == null) return false;
+            _bookPoints.Clear();
+            AddCorners(new Bounds(new Vector3(0f, 0.01f, 0f), new Vector3(2f * book.pageWidth, 0.02f, book.pageDepth)), book.transform, _bookPoints);
+            return ViewRect(_bookPoints, out rect);
+        }
+
+        /// <summary>The box on screen round every item the pan keeps (PanItems), or false when none is in front of the camera.</summary>
+        private bool PanItemsRect(out Rect rect)
+        {
+            rect = default;
+            var any = false;
+            foreach (var item in _panItems)
+            {
+                if (!ViewRect(item, out var r)) continue;
+                rect = any ? Rect.MinMaxRect(Mathf.Min(rect.xMin, r.xMin), Mathf.Min(rect.yMin, r.yMin), Mathf.Max(rect.xMax, r.xMax), Mathf.Max(rect.yMax, r.yMax)) : r;
+                any = true;
+            }
+            return any;
+        }
+
+        private float BookWidthNow() => BookRect(out var r) ? Worldsmith.Core.Design.TurnFrame.Width(r.xMin, r.xMax) : 0f;
+
+        private void PushInOnBook(bool snap)
+        {
+            _turnPushOn = false;
+            _panBookOff = -1f;
+            if (_moreNow == null || !_fitLeafSweep || !_fitThisFrame || _app == null || _app.book == null)
+            {
+                _turnPush = 0f;
+                _turnAim = Vector2.zero;
+                return;
+            }
+            var t = _cam.transform;
+            var pos = t.position;
+            var rot = t.rotation;
+            var up = _anchor.up;
+            PanItems();
+            var before = new float[_panItems.Count];
+            for (var k = 0; k < _panItems.Count; k++) before[k] = PullNeeded(_panItems[k], _panSafes[k]);
+            var wordsBefore = new float[_panWords.Count];
+            for (var k = 0; k < _panWords.Count; k++) wordsBefore[k] = OutOfSafe(_panWords[k]);
+            void Place(Vector2 aim, float push)
+            {
+                t.rotation = Quaternion.AngleAxis(aim.x, up) * Quaternion.AngleAxis(aim.y, rot * Vector3.right) * rot;
+                t.position = pos + t.forward * push;
+            }
+
+            // The turn: the book's middle across, the middle of everything kept up and down; as much of it as keeps them.
+            var aimGoal = Vector2.zero;
+            var short_ = false;
+            if (BookRect(out var book) && PanItemsRect(out var all))
+            {
+                var hFov = Camera.VerticalToHorizontalFieldOfView(_cam.fieldOfView, _cam.aspect);
+                var midUp = (Mathf.Min(book.yMin, all.yMin) + Mathf.Max(book.yMax, all.yMax)) * 0.5f;
+                aimGoal = new Vector2(((book.xMin + book.xMax) * 0.5f - 0.5f) * hFov, -(midUp - 0.5f) * _cam.fieldOfView);
+                aimGoal = Vector2.ClampMagnitude(aimGoal, TurnAimMost);
+                Place(aimGoal, 0f);
+                if (!PanKeeps(before, wordsBefore))
+                {
+                    float lo = 0f, hi = 1f;
+                    for (var k = 0; k < 8; k++)
+                    {
+                        var mid = (lo + hi) * 0.5f;
+                        Place(aimGoal * mid, 0f);
+                        if (PanKeeps(before, wordsBefore)) lo = mid;
+                        else hi = mid;
+                    }
+                    aimGoal *= lo;
+                    short_ = true;
+                }
+            }
+
+            // The push: to AimWidth, then on while floor shows along the edges; never past what keeps them.
+            Place(aimGoal, 0f);
+            var pushGoal = 0f;
+            if (BookWidthNow() < Worldsmith.Core.Design.TurnFrame.AimWidth)
+            {
+                float keep;
+                Place(aimGoal, TurnPushMost);
+                if (PanKeeps(before, wordsBefore)) keep = TurnPushMost;
+                else
+                {
+                    float lo = 0f, hi = TurnPushMost;
+                    for (var k = 0; k < 10; k++)
+                    {
+                        var mid = (lo + hi) * 0.5f;
+                        Place(aimGoal, mid);
+                        if (PanKeeps(before, wordsBefore)) lo = mid;
+                        else hi = mid;
+                    }
+                    keep = lo;
+                }
+                float wide;
+                Place(aimGoal, keep);
+                if (BookWidthNow() < Worldsmith.Core.Design.TurnFrame.AimWidth) { wide = keep; short_ = true; }
+                else
+                {
+                    float lo = 0f, hi = keep;
+                    for (var k = 0; k < 10; k++)
+                    {
+                        var mid = (lo + hi) * 0.5f;
+                        Place(aimGoal, mid);
+                        if (BookWidthNow() >= Worldsmith.Core.Design.TurnFrame.AimWidth) hi = mid;
+                        else lo = mid;
+                    }
+                    wide = hi;
+                }
+                pushGoal = wide;
+                Place(aimGoal, pushGoal);
+                if (_roomOpen && _table != null && DeskFloorSeen() > DeskPanAim)
+                    for (var d = pushGoal + TurnPushStep; d <= keep + 1e-4f; d += TurnPushStep)
+                    {
+                        Place(aimGoal, d);
+                        if (DeskFloorSeen() > DeskPanAim) continue;
+                        pushGoal = d;
+                        break;
+                    }
+            }
+            if (short_) _turnPushShort++;
+
+            // Eased: in quickly, back slowly; the eased frame must keep them too, or it settles where the goal is.
+            var aim = snap ? aimGoal : Vector2.Lerp(_turnAim, aimGoal, 0.25f);
+            var push = snap ? pushGoal : Mathf.Lerp(_turnPush, pushGoal, pushGoal > _turnPush ? 0.35f : 0.08f);
+            if (!snap)
+            {
+                Place(aim, push);
+                if (!PanKeeps(before, wordsBefore)) { aim = aimGoal; push = pushGoal; }
+            }
+            _turnAim = aim;
+            _turnPush = push;
+            Place(aim, push);
+            _turnPushOn = true;
+            if (push > 1e-4f || aim.sqrMagnitude > 1e-6f)
+            {
+                _turnPushFrames++;
+                _turnPushMost = Mathf.Max(_turnPushMost, push);
+                _turnAimMost = Mathf.Max(_turnAimMost, aim.magnitude);
+            }
+        }
+
         // ---- the turn shots pan onto the desk ---------------------------------------------------------------------------
         // Round 25 (2655, 2785): the more worlds' turn shots showed 12.7% and 13.3% of the frame in dark floor past the desk's
         // right edge. KeepOnDesk has been off since round 22 (KeepFrameOnDesk: its tilt sat the book on the frame's bottom edge
@@ -8266,6 +8487,7 @@ namespace Worldsmith.Tests
                 for (var k = 0; k < _panItems.Count; k++) before[k] = PullNeeded(_panItems[k], _panSafes[k]);
                 var wordsBefore = new float[_panWords.Count];
                 for (var k = 0; k < _panWords.Count; k++) wordsBefore[k] = OutOfSafe(_panWords[k]);
+                _panBookOff = _turnPushOn && BookRect(out var bookNow) ? Mathf.Abs(Worldsmith.Core.Design.TurnFrame.OffCentre(bookNow.xMin, bookNow.xMax)) : -1f;
                 var best = floor;
                 foreach (var side in new[] { 1f, -1f })
                     for (var a = DeskPanStep; a <= DeskPanMost + 1e-3f; a += DeskPanStep)
@@ -8286,6 +8508,7 @@ namespace Worldsmith.Tests
                     if (!PanKeeps(before, wordsBefore)) eased = goal;
                     t.rotation = rot;
                 }
+                _panBookOff = -1f;
                 _deskPan = eased;
             }
             else _deskPan = snap ? 0f : Mathf.Lerp(_deskPan, 0f, 0.08f);
@@ -8345,6 +8568,11 @@ namespace Worldsmith.Tests
                 if (PullNeeded(_panItems[k], _panSafes[k]) > before[k] + 1e-4f) return false;
             for (var k = 0; k < _panWords.Count; k++)
                 if (OutOfSafe(_panWords[k]) > wordsBefore[k] + 1e-4f) return false;
+            // After the push in (PushInOnBook), the pan keeps the book's middle within TurnFrame.CentreMostAcross of the
+            // frame's, or no further off than it was.
+            if (_panBookOff >= 0f && BookRect(out var book) &&
+                Mathf.Abs(Worldsmith.Core.Design.TurnFrame.OffCentre(book.xMin, book.xMax)) >
+                Mathf.Max(Worldsmith.Core.Design.TurnFrame.CentreMostAcross, _panBookOff) + 1e-4f) return false;
             return true;
         }
 
