@@ -149,6 +149,25 @@ namespace Worldsmith.World
             }
         }
 
+        private static readonly System.Collections.Generic.Dictionary<Material, Material> _fadingPaper =
+            new System.Collections.Generic.Dictionary<Material, Material>();
+
+        /// <summary>
+        /// The see-through twin of a slip's words paper (AboveWeather), in the same queue and order, for the last of its
+        /// roll, when the paper fades out with its words gone (SlipRoll.Paper): alpha-blended from its tint's alpha, no
+        /// depth write. One copy per material, shared by every slip.
+        /// </summary>
+        public static Material FadingWordsPaper(Material solid)
+        {
+            if (solid == null) return null;
+            if (_fadingPaper.TryGetValue(solid, out var copy) && copy != null) return copy;
+            copy = new Material(solid) { name = $"{solid.name} (fading)" };
+            MakeSeeThrough(copy);
+            copy.renderQueue = WordsQueue;
+            _fadingPaper[solid] = copy;
+            return copy;
+        }
+
         private static Material WordsCopy(Material source, int queue, System.Collections.Generic.Dictionary<Material, Material> made, string what)
         {
             if (source == null) return null;

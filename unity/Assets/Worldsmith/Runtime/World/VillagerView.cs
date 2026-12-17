@@ -98,6 +98,10 @@ namespace Worldsmith.World
         private Transform _body;
         private TextMeshPro _caption;
         private Transform _slip;
+        private Renderer _slipRenderer;      // the slip's paper: solid while whole, its see-through twin while it fades (SlipRoll.Paper)
+        private Material _slipSolid, _slipFading;
+        private float _paperSet = 1f;
+        private MaterialPropertyBlock _paperBlock;
         private Transform _thread;
         private Vector3 _slipSize;
         private float _slipBottom;     // the slip's lower edge, in the caption's space
@@ -211,6 +215,9 @@ namespace Worldsmith.World
             // Drawn after the rain and every other see-through thing, so no drop, ash or wash is ever drawn over the paper
             // or its words (round 12's film striped two slips with rain for 4 s); solid paper in front still hides it.
             FolioMaterials.AboveWeather(slipRenderer, caption);
+            view._slipRenderer = slipRenderer;
+            view._slipSolid = slipRenderer.sharedMaterial;
+            view._slipFading = FolioMaterials.FadingWordsPaper(slipRenderer.sharedMaterial);
 
             // The slip is tied to the top of the head by a 1 mm ink thread.
             var thread = new GameObject("Thread");
@@ -645,6 +652,9 @@ namespace Worldsmith.World
         /// <summary>True while a caption is on show.</summary>
         public bool Speaking => _captionShown && _caption != null;
 
+        /// <summary>Whether its slip is mid-roll, opening or closing: neither whole nor gone (SlipRoll.Shape.Rolling).</summary>
+        public bool SlipRolling => Speaking && _roll.Rolling;
+
         /// <summary>Every villager on show (the ghost hand keeps off their speech slips).</summary>
         public static System.Collections.Generic.IReadOnlyList<VillagerView> Live => All;
 
@@ -726,6 +736,7 @@ namespace Worldsmith.World
             _roll = SlipRoll.At(0f);
             _caption.alpha = 0f;
             _alphaSet = 0f;
+            SetPaper(0f);
             ShowCaption(true);
             var cam = SlipView;
             LayOutSlip(words, cam, false);
@@ -912,6 +923,27 @@ namespace Worldsmith.World
             _thread.localScale = new Vector3(0.001f * scale, length * scale, 0.001f * scale);
         }
 
+        /// <summary>
+        /// How opaque the slip's paper is (SlipRoll.Paper): whole, it is the solid words paper; fading, its see-through twin
+        /// with the tint's alpha, so a slip whose words have gone leaves no bare card behind (round 14, V9).
+        /// </summary>
+        private void SetPaper(float paper)
+        {
+            if (_slipRenderer == null) return;
+            paper = Mathf.Clamp01(paper);
+            if (Mathf.Abs(paper - _paperSet) <= 0.004f && !(paper >= 1f && _paperSet < 1f) && !(paper <= 0f && _paperSet > 0f)) return;
+            _paperSet = paper;
+            var fading = paper < 1f && _slipFading != null;
+            var wanted = fading ? _slipFading : _slipSolid;
+            if (wanted != null && _slipRenderer.sharedMaterial != wanted) _slipRenderer.sharedMaterial = wanted;
+            if (_paperBlock == null) _paperBlock = new MaterialPropertyBlock();
+            _slipRenderer.GetPropertyBlock(_paperBlock);
+            var c = FolioPalette.Paper;
+            c.a = fading ? paper : 1f;
+            _paperBlock.SetColor("_BaseColor", c);
+            _slipRenderer.SetPropertyBlock(_paperBlock);
+        }
+
         private static readonly System.Collections.Generic.List<Renderer> RoofRenderers = new System.Collections.Generic.List<Renderer>();
 
         /// <summary>
@@ -1095,6 +1127,7 @@ namespace Worldsmith.World
             // whole on most of the paper and gone before it is half rolled (SlipRoll), so it never shows as a bare card.
             _roll = SlipRoll.At(SlipRoll.Roll(Time.time - _speechStarted, until));
             var words = _roll.Words;
+            SetPaper(_roll.Paper);
             if (Mathf.Abs(words - _alphaSet) > 0.004f || (words >= 1f && _alphaSet < 1f) || (words <= 0f && _alphaSet > 0f))
             {
                 _caption.alpha = words;
