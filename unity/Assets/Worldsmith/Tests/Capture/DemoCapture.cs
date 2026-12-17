@@ -1077,6 +1077,7 @@ namespace Worldsmith.Tests
                 {
                     int whole = 0, frames = 0;
                     var least = float.MaxValue;
+                    _cropKeepText = name; // the vertical keeps the whole name in its crop (round 24 cut it to "terns of the Long")
                     yield return Shot(EndNameSeconds, nameClose, mark: "end-name", afterFrame: _ =>
                     {
                         frames++;
@@ -6022,6 +6023,9 @@ namespace Worldsmith.Tests
         }
 
         /// <summary>Widens the shot's spans by every text on show this check (the part of it inside the frame) and every slip up.</summary>
+        /// <summary>A page's own words a shot is about (the end's close on the name), kept whole in its crop like the world's.</summary>
+        private TMP_Text _cropKeepText;
+
         private void NoteCrop()
         {
             if (_cropStart < 0) return;
@@ -6035,7 +6039,7 @@ namespace Worldsmith.Tests
                 var span = new CropSpan(x0, x1);
                 _cropTexts[text] = _cropTexts.TryGetValue(text, out var was) ? was.With(span) : span;
                 if (kind == "card") _cropCards = _cropCards.With(span);
-                else if (kind == "text" && !OfThePage(text)) _cropWorld = _cropWorld.With(span);
+                else if (kind == "text" && (!OfThePage(text) || text == _cropKeepText)) _cropWorld = _cropWorld.With(span);
             }
             // Each slip up and at least partly in the frame, whole (TrySlipCorners: where it stands whole, also while it
             // rolls), and its speaker's figure.
