@@ -18,10 +18,12 @@ namespace Worldsmith.Tests
     ///   with no sound card);
     /// - its own mix of every sound FolioAudio plays (FolioAudio.Played and its beds), placed by distance and side
     ///   relative to this listener the way the engine's roll-off and panning place them (FilmMix), which needs no
-    ///   audio device at all. It holds every one-shot to FilmMix's ceiling over the beds, and on the first kept frame
+    ///   audio device at all. It holds every one-shot to FilmMix's ceilings over the beds, and on the first kept frame
     ///   after unkept ones (a moment cut into past its lead-in) ramps whatever is already sounding back in (FilmMix.Cut).
-    /// At the end the engine's recording is used if it came out whole, not silent and free of flaws (a clip, a stuck
-    /// value, a dropout or an offset: FilmMaster.Flaw), otherwise the mix; either way DC is taken out, it is faded in and
+    /// At the end the mix is used if it is free of flaws (a clip, a stuck value, a dropout or an offset: FilmMaster.Flaw),
+    /// otherwise the engine's recording if that came out whole, not silent and free of flaws. Round 13's film used the
+    /// engine's recording, which has neither the ceilings nor the ramps at a cut: its rises stood +9.2 dB over the median
+    /// and the third world's still came in with a 0.31 step (A1, A2). Either way DC is taken out, it is faded in and
     /// out over 30 ms, brought to about -16 LUFS with a gentle true-peak limiter at -3 dBTP (FilmMaster), faded out over
     /// the film's last FilmFade.FadeOutSeconds with the picture, and written as 16-bit WAV beside the frames. Bad sound
     /// fails the capture rather than ship: when neither recording is sound, or
@@ -175,14 +177,16 @@ namespace Worldsmith.Tests
                 : Mathf.Abs(heard.Length - kept) > kept * 0.02f ? $"{heard.Length / 2} samples where {kept / 2} were kept"
                 : heardPeak <= 1e-3f ? "silent"
                 : FilmMaster.Flaw(heard, 2, _rate);
-            var useEngine = engineFlaw == null;
             var mixFlaw = FilmMaster.Flaw(mixed, 2, _rate);
-            Debug.Log($"[DemoCapture] Sound: {_kept} frames kept, {_played} one-shots mixed ({_mix.Held} held to the ceiling of " +
-                      $"{FilmMix.CeilingDb:0} dB over the beds), {_cuts} cuts past unheard frames faded in. Engine recording {heard.Length / 2} samples " +
+            var useEngine = mixFlaw != null && engineFlaw == null;
+            Debug.Log($"[DemoCapture] Sound: {_kept} frames kept, {_played} one-shots mixed ({_mix.Held} held to the ceilings of " +
+                      $"{FilmMix.CeilingDb:0} dB over the beds and {FilmMix.MedianCeilingDb:0} dB over their median), {_cuts} cuts past unheard frames " +
+                      $"faded in. Engine recording {heard.Length / 2} samples " +
                       $"(peak {heardPeak:F4}, true peak {FilmMaster.TruePeak(heard, 2):F4}), frame-locked mix {mixed.Length / 2} samples " +
                       $"(peak {Loudness.Peak(mixed):F4}), expected {expected / 2}.");
-            if (engine && !useEngine) Debug.LogWarning($"[DemoCapture] Sound: the engine's recording is refused ({engineFlaw}); using the frame-locked mix.");
-            if (mixFlaw != null) Debug.LogWarning($"[DemoCapture] Sound: the frame-locked mix has a flaw too ({mixFlaw}).");
+            if (mixFlaw != null)
+                Debug.LogWarning($"[DemoCapture] Sound: the frame-locked mix has a flaw ({mixFlaw}); " +
+                                 $"{(useEngine ? "using the engine's recording, which has no ceilings or ramps at a cut" : $"the engine's recording has one too ({engineFlaw})")}.");
             var raw = useEngine ? heard : mixed;
             if (raw.Length != expected)
             {
