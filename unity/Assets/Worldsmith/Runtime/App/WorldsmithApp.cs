@@ -360,20 +360,25 @@ namespace Worldsmith.App
                 return;
             }
             var day = director.Simulation != null ? director.Simulation.Day : 1;
-            PageSound();
             // The old page goes over on the leaf: the world is lifted off it whole, and the book keeps its words, before
             // the page clears. Round 12 (V5): the world blinked off a frame before the leaf lifted, so a blank leaf turned.
             book.LiftOldPage(director.LiftOffPage());
             director.Clear();
             Chronicle.Add(day, "The page turned.", byPlayer: true);
             // The leaf lifts off the old world's page, carrying it, and folds over, onto the new one, with a soft slide of
-            // paper under the page's rustle.
+            // paper. The slide is the turn's sound: round 13 (A4, 1:28.6, 1:33.0) heard the page's rustle over it, its
+            // crackle the highest peak above 4 kHz, so the rustle plays only when no leaf turns.
             if (Flow.NewWorld())
             {
                 book.TurnToNewPage();
-                if (book.NewPageTurning && sound != null) sound.LeafSlide(book.transform.position);
+                if (!book.NewPageTurning) PageSound();
+                else if (sound != null) sound.LeafSlide(book.transform.position);
             }
-            else book.DropOldPage();
+            else
+            {
+                book.DropOldPage();
+                PageSound();
+            }
             _coach?.Observe(CoachStep.NewPage);
             SaveLearned();
         }

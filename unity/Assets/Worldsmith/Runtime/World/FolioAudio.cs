@@ -318,13 +318,13 @@ namespace Worldsmith.World
 
         /// <summary>
         /// A new page's leaf sliding over the spine (BookView.TurnToNewPage): a soft hush of paper on paper that swells and
-        /// ebbs with the leaf, under the page turn's rustle, at LeafSlideGain.
+        /// ebbs with the leaf, at LeafSlideGain. It is the turn's sound: the page's rustle doesn't play with it.
         /// </summary>
         public void LeafSlide(Vector3 at) => PlayClip(_leafSlide, at, LeafSlideGain, Random.Range(0.97f, 1.03f));
 
         /// <summary>
-        /// The leaf slide's gain: about 9 dB under the page turn it plays beneath (0.7, and a louder clip), so it is felt
-        /// more than heard; the film's mix still holds it to FilmMix.CeilingDb over the beds.
+        /// The leaf slide's gain: about 9 dB under a page turn (0.7, and a louder clip), a hush rather than a rustle; the
+        /// film's mix still holds it to FilmMix's ceilings.
         /// </summary>
         public const float LeafSlideGain = 0.3f;
 
