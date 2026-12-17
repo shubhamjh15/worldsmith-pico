@@ -3430,6 +3430,7 @@ namespace Worldsmith.Tests
         }
         private const float MoreWorldPinchAt = 0.75f;
         private const int MoreWorldLetGoFrames = 4;         // the hand lets go this many frames after the page turns
+        private const int MoreWorldPinchAfterCut = 4;       // the pinch (and the leaf's lift) this many frames after the turn's cut
         // The rise is cut into once the ink has bled (its grey blot, the same for every world, played once, for the first
         // world) and the island's first layer is up: CreationSequence.InkBleedEnd and one layer's stagger more, about 60%
         // through the creation. The frames before it run unfilmed and unheard, at most MoreWorldSkipMost.
@@ -3556,7 +3557,17 @@ namespace Worldsmith.Tests
             _fitLeafSweep = true;
             _fitLeafLoad = app.book.LeafLoad(out var leafLoad) ? leafLoad : (Bounds?)null;
             var leaf = new LeafWatch();
-            var pinchFrame = Mathf.RoundToInt(MoreWorldPinchAt * Fps);
+            // Round 16 (V1, 2627 to 2647 and 2759 to 2779): the turn opened on 0.7 s of a still book while the hand reached
+            // in for the ribbon. The hand now reaches in unfilmed (and unheard) before the cut, the camera already where the
+            // turn starts, so its pinch, and the leaf with it, comes MoreWorldPinchAfterCut frames into the shot.
+            var reachFrames = Mathf.Max(0, Mathf.RoundToInt(MoreWorldPinchAt * Fps) - MoreWorldPinchAfterCut);
+            for (var k = 0; k < reachFrames; k++)
+            {
+                turnCamera(0f);
+                HushAllSlips();
+                yield return null;
+            }
+            var pinchFrame = Mathf.RoundToInt(MoreWorldPinchAt * Fps) - reachFrames;
             var mostFrames = Mathf.RoundToInt(MoreWorldTurnMost * Fps);
             var turnPlan = new ShotPath().Then(MoreWorldTurnMost, turnCamera, true);
             var turnedAt = -1;
@@ -3718,7 +3729,8 @@ namespace Worldsmith.Tests
             if (!w.StillTaken) { w.StillTaken = true; Still(w.Still); }
             var rose = landed >= 0 ? $"stood and was named {(landed - start) / (float)Fps:F1} s into the wide shot" : "never finished rising";
             Debug.Log($"[DemoCapture] {w.Mark}: {w.Title} (\"{w.Seed}\"){(nocturnal ? ", a night town, lit at night" : "")}: the page turned by " +
-                      $"{turnedBy}, on camera, the New page tab {(tabWhole ? "whole" : "NOT whole")} in the frame at the pinch; {leafNote}; " +
+                      $"{turnedBy}, on camera, {turnedAt} frames after the cut (the hand's reach run unfilmed for {reachFrames} frames before it), " +
+                      $"the New page tab {(tabWhole ? "whole" : "NOT whole")} in the frame at the pinch; {leafNote}; " +
                       $"the turn shot ran {turnFrames / (float)Fps:F2} s and ended {turnEnd}; " +
                       $"the rise cut into {cutAt:P0} through ({skipped} frames unfilmed); it {rose}, its name whole " +
                       $"{w.NameShown / (float)Fps:F1} s; the wide shot ran {wide / (float)Fps:F1} s.");
