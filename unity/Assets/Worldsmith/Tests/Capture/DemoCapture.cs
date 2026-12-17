@@ -1589,8 +1589,10 @@ namespace Worldsmith.Tests
         private int _glassFrame = -1;   // the frame the Glass Reef sang on (its glass struck), or -1
         /// <summary>Seconds the faith answer must have stood whole before its still.</summary>
         private const float FaithStillAfter = 1.5f;
-        /// <summary>How far through the new page's turn the leaf's still is taken (the leaf about 55 degrees up).</summary>
-        private const float LeafStillAt = 0.3f, LeafStillUntil = 0.7f;
+        /// <summary>How far through the new page's turn the leaf's still is taken: the leaf 50 to 77 degrees up, the old island
+        /// on it and seen, never upright (round 15, V4: still 16 was saved at 2653 on the upright leaf, the island hidden). A
+        /// frame a little short of the window is taken when the next would already be past it (LeafStillEarly).</summary>
+        private const float LeafStillAt = 0.28f, LeafStillUntil = 0.43f, LeafStillEarly = 0.15f;
         /// <summary>Seconds after the glass is struck that the reef's sing is at its height (CrystalSing's swell).</summary>
         private static readonly float ReefStillAfter = Worldsmith.Core.Design.CrystalSing.SwellRise +
                                                        0.5f * (Worldsmith.Core.Design.CrystalSing.SwellHold + Worldsmith.Core.Design.CrystalSing.SwellSpread);
@@ -1610,8 +1612,7 @@ namespace Worldsmith.Tests
             var book = _app.book;
             // The leaf's still first: the turn lasts a dozen frames and the old world's villagers ride the leaf, so a slip
             // still rolling on them is part of the picture, not a blank card (round 25's film never saved this one).
-            Want("16-leaf-turn", book != null && book.NewPageTurning && book.OldWorldOnLeaf != null &&
-                                 book.NewPageTurn >= LeafStillAt && book.NewPageTurn < LeafStillUntil);
+            Want("16-leaf-turn", book != null && book.NewPageTurning && book.OldWorldOnLeaf != null && LeafStillNow(book));
             if (SlipsRolling()) return;
             var written = _frame - 1;
             Want("15-faith-answer", _faithClosing && FaithAnswerUp && _faithAnswerer != null && SlipWhole(_faithAnswerer) &&
@@ -1620,6 +1621,17 @@ namespace Worldsmith.Tests
             Want("17-reef-sing", _glassFrame >= 0 && written >= reefAt && written <= reefAt + Fps / 2);
             var caravanAt = _markFrame + Mathf.RoundToInt(CaravanStillAt * Fps);
             Want("18-caravan", _shotName == "caravan" && written >= caravanAt && written <= caravanAt + Fps);
+        }
+
+        /// <summary>Whether the frame just written is the leaf's still: in the window, or a little short of it when the next
+        /// frame (one film frame on, at the leaf's own pace) would already be past it.</summary>
+        private static bool LeafStillNow(Worldsmith.Book.BookView book)
+        {
+            var e = book.NewPageTurn;
+            if (e >= LeafStillAt && e < LeafStillUntil) return true;
+            if (e < LeafStillEarly || e >= LeafStillAt) return false;
+            var step = Mathf.Min(Mathf.Max(Time.timeScale, 1f) / Fps, Worldsmith.Core.Design.Motion.MaxDeltaTime);
+            return book.NewPageTurnAfter(step) >= LeafStillUntil;
         }
 
         private void Want(string name, bool ready)
