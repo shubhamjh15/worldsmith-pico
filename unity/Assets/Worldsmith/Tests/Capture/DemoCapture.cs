@@ -3306,21 +3306,44 @@ namespace Worldsmith.Tests
             var landmarkRise = _landmarkRise;
             DropSightColliders();
             var from = distance * LandmarkFrom;
+            // Round 14 (V4, 1:32.0): the push in ended with the reef's tallest spire's tip out of the top of the frame, and the
+            // foreground villager halved at the left edge. The landmark's box measures a stand of crystals far shorter than its
+            // middle spire, so the push's end is now set from the landmark's real top (LandmarkTops): tilted up as it needs
+            // (SafeTop), at most as far as keeps the pitch band, to keep the top LandmarkTopSafe below the frame's top, and
+            // drawn back as far as the top then needs (LandmarkTopEnd); then further back, a little at a time, until no
+            // villager is cut by the frame's left or right edge (LandmarkClearOfEdges).
+            var tops = LandmarkTops(centre, height);
+            var liftMost = Mathf.Clamp(Mathf.Atan(landmarkRise) * Mathf.Rad2Deg - leastPitch - 0.75f, 0f, LandmarkLiftMost);
+            var pushedTo = distance;
+            var topEnd = LandmarkTopEnd(aim, yaw, distance, tops, liftMost, out var topFits);
+            distance = LandmarkClearOfEdges(aim, yaw, topEnd, tops, liftMost, out var cutAtEdge);
+            from = Mathf.Max(from, distance * LandmarkFromLeast);
+            var liftUsed = 0f;
             Action<float> move = t =>
             {
                 var d = Mathf.Lerp(from, distance, Ease(t));
                 OrbitAt(aim, yaw, d, d * landmarkRise);
+                var lift = Mathf.Min(liftMost, LandmarkTopLift(tops));
+                if (lift <= 0f) return;
+                _cam.transform.rotation = Quaternion.AngleAxis(-lift, _cam.transform.right) * _cam.transform.rotation;
+                liftUsed = Mathf.Max(liftUsed, lift);
             };
             // KeepOnDesk may tilt it only as far as the band's most, and draw it in at most half its nearest distance.
             var rise = Mathf.Atan(landmarkRise) * Mathf.Rad2Deg;
             _deskTiltCap = Mathf.Max(0f, mostPitch - rise);
             _deskInCap = Mathf.Min(DeskMostIn, distance * 0.5f);
             float pitchLeast = float.MaxValue, pitchMost = float.MinValue;
+            var topLeast = float.MaxValue;
             Action<int> pitch = _ =>
             {
                 var p = CameraPitch();
                 pitchLeast = Mathf.Min(pitchLeast, p);
                 pitchMost = Mathf.Max(pitchMost, p);
+                foreach (var top in tops)
+                {
+                    var v = _cam.WorldToViewportPoint(top);
+                    if (v.z > _cam.nearClipPlane) topLeast = Mathf.Min(topLeast, 1f - v.y);
+                }
             };
             HushAllSlips();
             _eachFrame = HushAllSlips;
@@ -3348,6 +3371,13 @@ namespace Worldsmith.Tests
             Debug.Log($"[DemoCapture] {w.Mark}: pushed in on {what} from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; straight on")}" +
                       $"{(clear && !onDesk && lower <= 0f ? ", no clear turn kept on the desk" : "")}{low}), from {from:F2} m to {distance:F2} m, " +
                       $"pitched {pitchLeast:F1} to {pitchMost:F1} degrees down{(sang ? $"; its crystals sang out to {Worldsmith.Core.Design.CrystalSing.SwellMost:F1} over {Worldsmith.Core.Design.CrystalSing.SwellRise:F1} s under a glass chime" : "")}.");
+            var topNote = $"{w.Mark}: the top of {what} stood at least {topLeast:P1} below the frame's top (tilted up at most {liftUsed:F1} of {liftMost:F1} degrees); " +
+                          $"the push ended at {distance:F2} m ({(topEnd > pushedTo + 1e-3f ? $"drawn back from {pushedTo:F2} m for the top" : "as the landmark's box asked")}" +
+                          $"{(distance > topEnd + 1e-3f ? $", from {topEnd:F2} m to keep the villagers clear of the frame's sides" : "")})";
+            if (!topFits || topLeast < LandmarkTopSafe - 0.01f || cutAtEdge != null)
+                Debug.LogWarning($"[DemoCapture] {topNote}{(topFits ? "" : "; even drawn back the most the top wanted more lift")}" +
+                                 $"{(cutAtEdge != null ? $"; {cutAtEdge} would still be cut by the frame's side" : "")}.");
+            else Debug.Log($"[DemoCapture] {topNote}.");
             if (pitchLeast < leastPitch - 0.5f || pitchMost > mostPitch + 0.5f)
                 _subjectFailures.Add($"{w.Mark}: the push in on {what} pitched {pitchLeast:F1} to {pitchMost:F1} degrees down, " +
                                      $"not {leastPitch:F0} to {mostPitch:F0}");
@@ -3590,6 +3620,111 @@ namespace Worldsmith.Tests
             height = radius;
             what = "the island's middle";
             return true;
+        }
+
+        // The landmark's top is kept this far below the frame's top; the push in may tilt up for it at most LandmarkLiftMost
+        // degrees (and never out of its pitch band), and starts at least LandmarkFromLeast times as far out as it ends.
+        private const float LandmarkTopSafe = 0.05f, LandmarkLiftMost = 4f, LandmarkFromLeast = 1.15f;
+        // A villager more than this share of its width past the frame's left or right edge, and not wholly out, is cut.
+        private const float LandmarkEdgeCut = 0.15f;
+
+        /// <summary>
+        /// The landmark's real top, in the world: the top of its box, and for a stand of crystals the tip of every spire
+        /// (BiomeDressing's "Spire" pieces), which the box (a low dome round the bed) leaves out.
+        /// </summary>
+        private List<Vector3> LandmarkTops(Vector3 centre, float height)
+        {
+            var tops = new List<Vector3> { centre + _anchor.up * (height * 0.5f) };
+            var biome = _app.director != null && _app.director.island != null ? _app.director.island.Biome : null;
+            if (biome == null || !biome.Sings) return tops;
+            foreach (var r in biome.GetComponentsInChildren<Renderer>())
+            {
+                if (r == null || !r.enabled || r.name != "Spire") continue;
+                var b = r.bounds;
+                tops.Add(new Vector3(b.center.x, b.max.y, b.center.z));
+            }
+            return tops;
+        }
+
+        /// <summary>Degrees the camera, as it now stands, must tilt up for every top to sit LandmarkTopSafe below the frame's top.</summary>
+        private float LandmarkTopLift(List<Vector3> tops)
+        {
+            var lift = 0f;
+            foreach (var top in tops)
+            {
+                var p = _cam.transform.InverseTransformPoint(top);
+                lift = Mathf.Max(lift, SafeTop.LiftDegrees(p.y, p.z, _cam.fieldOfView, LandmarkTopSafe));
+            }
+            return lift;
+        }
+
+        /// <summary>
+        /// Where the push in ends so its top needs at most <paramref name="liftMost"/> degrees of tilt: <paramref name="distance"/>
+        /// when that does, else the least distance out (to LandmarkFarthest) that does. False in <paramref name="fits"/> when
+        /// even LandmarkFarthest needs more. Moves the camera (the shot places it again).
+        /// </summary>
+        private float LandmarkTopEnd(Vector3 aim, float yaw, float distance, List<Vector3> tops, float liftMost, out bool fits)
+        {
+            float LiftAt(float d)
+            {
+                OrbitAt(aim, yaw, d, d * _landmarkRise);
+                return LandmarkTopLift(tops);
+            }
+            fits = true;
+            if (LiftAt(distance) <= liftMost) return distance;
+            var far = Mathf.Max(distance, LandmarkFarthest);
+            if (LiftAt(far) > liftMost) { fits = false; return far; }
+            float lo = distance, hi = far;
+            for (var k = 0; k < 12; k++)
+            {
+                var mid = (lo + hi) * 0.5f;
+                if (LiftAt(mid) > liftMost) lo = mid;
+                else hi = mid;
+            }
+            return hi;
+        }
+
+        /// <summary>
+        /// Where the push in ends so no villager is cut by the frame's left or right edge (more than LandmarkEdgeCut of its
+        /// width past it, and not wholly out), from the end pose with the top's tilt: <paramref name="distance"/>, or out a
+        /// centimetre at a time, at most to LandmarkFarthest (or a quarter further, past it). When none is clear, the
+        /// distance it was given, and who is cut there in <paramref name="cut"/>. Moves the camera.
+        /// </summary>
+        private float LandmarkClearOfEdges(Vector3 aim, float yaw, float distance, List<Vector3> tops, float liftMost, out string cut)
+        {
+            var villagers = _app.director != null ? _app.director.Villagers : null;
+            cut = null;
+            if (villagers == null) return distance;
+            string CutAt(float d)
+            {
+                OrbitAt(aim, yaw, d, d * _landmarkRise);
+                var lift = Mathf.Min(liftMost, LandmarkTopLift(tops));
+                if (lift > 0f) _cam.transform.rotation = Quaternion.AngleAxis(-lift, _cam.transform.right) * _cam.transform.rotation;
+                var right = _cam.transform.right;
+                foreach (var v in villagers)
+                {
+                    if (v == null || !v.gameObject.activeInHierarchy) continue;
+                    _landmarkPoints.Clear();
+                    var half = right * Mathf.Max(0.002f, v.FootRadius);
+                    _landmarkPoints.Add(v.transform.position - half);
+                    _landmarkPoints.Add(v.transform.position + half);
+                    _landmarkPoints.Add(v.HeadTop - half);
+                    _landmarkPoints.Add(v.HeadTop + half);
+                    if (!ViewRect(_landmarkPoints, out var r) || r.width <= 1e-5f || r.yMax < 0f || r.yMin > 1f) continue;
+                    var outLeft = Mathf.Clamp01(-r.xMin / r.width);
+                    var outRight = Mathf.Clamp01((r.xMax - 1f) / r.width);
+                    var outShare = Mathf.Max(outLeft, outRight);
+                    if (outShare > LandmarkEdgeCut && outShare < 1f) return v.name;
+                }
+                return null;
+            }
+            var first = CutAt(distance);
+            if (first == null) return distance;
+            var most = Mathf.Max(LandmarkFarthest, distance * 1.25f);
+            for (var d = distance + 0.01f; d <= most + 1e-4f; d += 0.01f)
+                if (CutAt(d) == null) return d;
+            cut = first;
+            return distance;
         }
 
         private Vector3 LandmarkPlace(Vector3 aim, float yaw, float distance) =>
