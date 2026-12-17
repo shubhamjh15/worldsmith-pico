@@ -20,6 +20,7 @@ using TextCover = Worldsmith.Core.Design.TextCover;
 using ReadingTime = Worldsmith.Core.Design.ReadingTime;
 using RainOver = Worldsmith.Core.Design.RainOver;
 using SlipMotion = Worldsmith.Core.Design.SlipMotion;
+using FrameVoid = Worldsmith.Core.Design.FrameVoid;
 
 namespace Worldsmith.Tests
 {
@@ -1066,6 +1067,8 @@ namespace Worldsmith.Tests
                       $"drawn in on {_deskInFrames} frames (at most {_deskInMost:F2} m, held short on {_deskInHeld} to keep the book framed); " +
                       $"{_deskVoidFrames} frames checked for floor past the desk's edge in a corner, at worst {_deskVoidWorst:P1} of the frame" +
                       $"{(_deskVoidWorstShot != null ? $" ({_deskVoidWorstShot})" : "")}.");
+            Debug.Log($"[DemoCapture] Void: {_voidFrames} frames checked for empty black in the top band and the corners, at worst {_voidWorst:P1} of the frame" +
+                      $"{(_voidWorstShot != null ? $" ({_voidWorstShot})" : "")}; {_voidFailed.Count} shots over {FrameVoid.MostShare:P1}.");
 
             FinishCrop();
             LogTextCheck();
@@ -1251,6 +1254,7 @@ namespace Worldsmith.Tests
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
                 NoteCutLight();
                 NoteDeskVoid();
+                NoteVoid();
                 if (_sound != null) _sound.Keep = true; // this frame's sound goes with this frame
                 if (i == stillFrame && still != null) Still(still);
                 _planAt++;
@@ -5687,7 +5691,7 @@ namespace Worldsmith.Tests
         // (KeepOnDesk). Then every frame of their shots is measured (NoteDeskVoid): near-black pixels in a corner of the frame
         // whose ray misses the desk are floor past its edge, and more than DeskVoidMost of the frame fails the film. Since
         // round 22 the floor is dark boards in a walled room, not near black, so this now catches only a black that comes
-        // back past the desk.
+        // back past the desk; the void gate (NoteVoid) holds every shot of the film to the same.
         private const float DeskMostIn = 0.25f;        // metres the camera may be drawn in to keep the frame on the desk
         private const float DeskMostTilt = 14f;        // degrees the camera may tilt up over its aim to keep the frame on the desk
         // What KeepOnDesk may tilt and draw in now: DeskMostTilt and DeskMostIn but in the landmark push in (FilmLandmark),
@@ -5922,7 +5926,50 @@ namespace Worldsmith.Tests
             _subjectFailures.Add(what);
         }
 
-        // ---- the void gate: no cut opens on an empty frame ------------------------------------------------------
+        // ---- the void gate: no shot looks into empty black ------------------------------------------------------------
+        // Round 21's bridge shot opened on 21% of the frame black and its outpost kept 7.6% in its top corners, the floor past
+        // the desk under the dawn light, which the desk gate (the more worlds only) and the cut gate (a cut's first frames,
+        // against the frames after them) both let through. Every frame of every shot but the closing fade is now sampled
+        // every VoidStep pixels (FrameVoid): the share of the frame that is essentially black in its top band or a corner
+        // over FrameVoid.MostShare fails the film, once a shot.
+        private const int VoidStep = 12;
+        private int _voidFrames;
+        private float _voidWorst;
+        private string _voidWorstShot;
+        private readonly HashSet<string> _voidFailed = new HashSet<string>();
+
+        /// <summary>Measures the frame just written for void (FrameVoid) and fails the film, once a shot, when there is too much.</summary>
+        private void NoteVoid()
+        {
+            if (_fadeLevel < 0.999f) return; // the closing fade goes to black on purpose
+            var data = _frameTex.GetRawTextureData<byte>();
+            int w = _frameTex.width, h = _frameTex.height;
+            if (data.Length < w * h * 3) return; // RGB24, rows packed, the bottom row first
+            int all = 0, black = 0;
+            for (var y = VoidStep / 2; y < h; y += VoidStep)
+                for (var x = VoidStep / 2; x < w; x += VoidStep)
+                {
+                    all++;
+                    if (!FrameVoid.Watched((x + 0.5f) / w, (y + 0.5f) / h)) continue;
+                    var i = (y * w + x) * 3;
+                    if (FrameVoid.IsVoid(data[i], data[i + 1], data[i + 2])) black++;
+                }
+            if (all == 0) return;
+            _voidFrames++;
+            var share = FrameVoid.Share(black, all);
+            if (share > _voidWorst)
+            {
+                _voidWorst = share;
+                _voidWorstShot = $"{_shotLabel}, frame {_frame - 1}";
+            }
+            if (!FrameVoid.Fails(share) || !_voidFailed.Add(_shotLabel ?? _shotName ?? "")) return;
+            var what = $"void: {_shotLabel} looked into empty black in its top band or a corner, {share:P1} of the frame at frame {_frame - 1} " +
+                       $"(over {FrameVoid.MostShare:P1}; pixels no brighter than {FrameVoid.VoidLevel} of 255)";
+            Debug.LogWarning($"[DemoCapture] {what}.");
+            _subjectFailures.Add(what);
+        }
+
+        // ---- the cut gate: no cut opens on an empty frame -------------------------------------------------------
         // Round 9's bridge cut opened on two frames of black void (the room not built yet), which the text check, looking
         // at words only, let through. Each cut's first CutFrames frames are measured (their mean luma and the share of the
         // frame darker than CutDarkLuma, sampled every CutSampleStep pixels) against the CutReferenceFrames after them. A

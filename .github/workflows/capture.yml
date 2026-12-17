@@ -228,7 +228,7 @@ jobs:
       - name: Show the end of the editor log
         if: always()
         run: |
-          grep -E "\[DemoCapture\].*(wide arc|keeps the frame on the desk)" capture/editor.log || true
+          grep -E "\[DemoCapture\].*(wide arc|keeps the frame on the desk|Void:|void:)" capture/editor.log || true
           grep -E "DemoCapture|Shader error|error CS|Exception|GfxDevice|Renderer:|OpenGL" capture/editor.log | tail -n 80 || true
           tail -n 40 capture/editor.log || true
           ls capture/stills || true
