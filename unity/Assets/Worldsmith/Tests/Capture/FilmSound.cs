@@ -267,7 +267,7 @@ namespace Worldsmith.Tests
             // floats is silence (round 5's half-second hole hid there), and every flaw is listed, not just the first.
             var left = FilmMaster.Flaw(FilmMaster.Quantise16(mastered), 2, _rate);
             if (left != null) Debug.LogWarning($"[DemoCapture] Sound: the written soundtrack has a flaw ({left}).");
-            ReportBeats(mastered, beats, beatsFrom);
+            var beatOrder = ReportBeats(mastered, beats, beatsFrom);
             var loudestOver = ReportLoudness(mastered, trimmed, trimmedFrom);
             var clicks = ReportSplices(mastered);
             if (!useEngine && mixFlaw != null)
@@ -281,6 +281,7 @@ namespace Worldsmith.Tests
             if (clicks.Count > 0)
                 Assert.Fail($"[DemoCapture] Sound: {clicks.Count} cuts click in {path}: " +
                             string.Join("; ", clicks.ConvertAll(c => $"frame {c.frame / _perFrame} ({Clock(c.frame)}): {c.why}")) + ".");
+            if (beatOrder != null) Assert.Fail($"[DemoCapture] Sound: {beatOrder}");
             return path;
         }
 
@@ -313,11 +314,11 @@ namespace Worldsmith.Tests
         /// <summary>
         /// The beats' report (BeatLevel): how many tenths of a second came down to their beat's line, and the loudest tenth
         /// on the mono fold-down (what a phone plays, and what the judges measure) among the top beats (the glass, the owl)
-        /// and among those set under them (the chimes, the rises' writing, folds and pops), with the gap between. A warning,
-        /// never a failure, when the chimes and pops stand within BeatGapDb of the top beats: the order is a matter of taste
-        /// the ceiling's gate doesn't judge.
+        /// and among those set under them (the chimes, the rises' writing, folds and pops), with the gap between. Returns
+        /// why the film fails when the chimes and pops stand within BeatGapDb of the top beats (round 17's judges: the order
+        /// only warned, and the glass came in under the sun chime), else null.
         /// </summary>
-        private void ReportBeats(float[] mastered, int held, (double db, int frame, MixCeiling.Meter meter) before)
+        private string ReportBeats(float[] mastered, int held, (double db, int frame, MixCeiling.Meter meter) before)
         {
             var median = MixCeiling.Median(mastered, 2, _rate, MixCeiling.Meter.Mono);
             var top = LoudestOf(mastered, median, n => BeatLevel.Under(n) == BeatLevel.TopDb);
@@ -339,8 +340,13 @@ namespace Worldsmith.Tests
                     Debug.LogWarning($"[DemoCapture] Sound: beats by intent: the {beat.Item1} ({Over(beat.Item2)}) comes in under the chimes and pops " +
                                      $"({Over(under)}), though it is one of the beats the mix sets on top.");
             if (top.count > 0 && under.count > 0 && top.db - under.db < BeatGapDb)
-                Debug.LogWarning($"[DemoCapture] Sound: beats by intent: the chimes and pops ({Over(under)}) stand within " +
-                                 $"{BeatGapDb:0.0} dB of the glass and the owl ({Over(top)}); the film's big moments don't stand above them.");
+            {
+                var why = $"beats by intent: the chimes and pops ({Over(under)}) stand within {BeatGapDb:0.0} dB of the glass and the owl " +
+                          $"({Over(top)}); the film's big moments don't stand above them";
+                Debug.LogWarning($"[DemoCapture] Sound: {why}.");
+                return why;
+            }
+            return null;
         }
 
         /// <summary>How far under the top beats the chimes and pops should be heard at least (dB), for ReportBeats' warning.</summary>

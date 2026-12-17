@@ -24,9 +24,11 @@ namespace Worldsmith.Core.Audio
 
         /// <summary>
         /// The chimes, a rise's sounds and the island's small life, dB under the ceiling: round 16 (A2) asked for the notice
-        /// chime and the pops 2 to 3 dB under the glass and the owl.
+        /// chime and the pops 2 to 3 dB under the glass and the owl. Round 17 measured them only 1.2 dB under on the mono
+        /// fold-down with a line 2.5 dB down (a chime over a bed of ambience reads louder than its own line), so the line
+        /// is set a dB lower, for 2 to 3 dB heard.
         /// </summary>
-        public const double ChimeDb = 2.5;
+        public const double ChimeDb = 3.5;
 
         /// <summary>
         /// How far under the ceiling a one-shot of this name belongs (dB), or null when it names no beat (its window is left
