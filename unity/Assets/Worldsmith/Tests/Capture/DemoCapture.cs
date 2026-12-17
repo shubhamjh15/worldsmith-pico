@@ -1032,7 +1032,7 @@ namespace Worldsmith.Tests
             _moreNow = null;
             JudgeCut();
             Debug.Log($"[DemoCapture] Cuts: {_cutsJudged} measured against the frames after them; {_cutVoids} opened nearly empty.");
-            Debug.Log($"[DemoCapture] Desk: the more worlds' camera tilted over its aim to stay on the desk on {_deskTiltFrames} frames (at most {_deskTiltMost:F1} degrees), " +
+            Debug.Log($"[DemoCapture] Desk: the more worlds' camera tilted over its aim to stay on the desk on {_deskTiltFrames} frames (at most {_deskTiltMost:F1} degrees, held short on {_deskTiltHeld} to keep the book framed), " +
                       $"drawn in on {_deskInFrames} frames (at most {_deskInMost:F2} m, held short on {_deskInHeld} to keep the book framed); " +
                       $"{_deskVoidFrames} frames checked for floor past the desk's edge in a corner, at worst {_deskVoidWorst:P1} of the frame" +
                       $"{(_deskVoidWorstShot != null ? $" ({_deskVoidWorstShot})" : "")}.");
@@ -1854,6 +1854,45 @@ namespace Worldsmith.Tests
         /// How far the camera, at `from` and looking where it looks now, can be drawn in (at most `most`) and still cut
         /// none of FitBook's items more than it does where it is: each item's pull needed may not grow.
         /// </summary>
+        private const float DeskFitTilt = 22f; // degrees a fitted more-world frame may tilt, past DeskMostTilt only keeping the fit
+        private int _deskTiltHeld;              // frames its tilt was held short of that to keep what FitBook framed
+
+        /// <summary>
+        /// How far past DeskMostTilt the camera (at its untilted pose) can tilt, up to `most`, and still cut none of
+        /// FitBook's items more than at DeskMostTilt. Never less than DeskMostTilt.
+        /// </summary>
+        private float TiltKeepingFit(Vector3 pos, Quaternion rot, float most)
+        {
+            var t = _cam.transform;
+            if (_fitItems.Count == 0) return most;
+            var pivot = DeskPivot(pos, rot);
+            TiltOver(pivot, pos, rot, DeskMostTilt);
+            var before = new float[_fitItems.Count];
+            for (var k = 0; k < _fitItems.Count; k++) before[k] = PullNeeded(_fitItems[k], _fitSafes[k]);
+            bool Keeps(float d)
+            {
+                TiltOver(pivot, pos, rot, d);
+                for (var k = 0; k < _fitItems.Count; k++)
+                    if (PullNeeded(_fitItems[k], _fitSafes[k]) > before[k] + 1e-4f) return false;
+                return true;
+            }
+            float result;
+            if (Keeps(most)) result = most;
+            else
+            {
+                float lo = DeskMostTilt, hi = most;
+                for (var k = 0; k < 10; k++)
+                {
+                    var mid = (lo + hi) * 0.5f;
+                    if (Keeps(mid)) lo = mid;
+                    else hi = mid;
+                }
+                result = lo;
+            }
+            t.SetPositionAndRotation(pos, rot);
+            return result;
+        }
+
         private float InKeepingFit(Vector3 from, float most)
         {
             var t = _cam.transform;
@@ -5063,14 +5102,18 @@ namespace Worldsmith.Tests
             var fromPos = t.position;
             var fromRot = t.rotation;
             var tiltNeed = 0f;
+            // A fitted frame of the more worlds may tilt further (DeskFitTilt), but past DeskMostTilt only as far as it
+            // keeps what FitBook framed (TiltKeepingFit): round 20's fourth film held every tab but showed 2.0% of floor in
+            // a corner of the dune town's turn at 14 degrees.
+            var tiltCap = _fitThisFrame && _deskTiltCap == DeskMostTilt ? DeskFitTilt : _deskTiltCap;
             if (CornersPastDesk())
             {
                 var pivot = DeskPivot();
-                TiltOver(pivot, fromPos, fromRot, _deskTiltCap);
-                if (CornersPastDesk()) tiltNeed = _deskTiltCap;
+                TiltOver(pivot, fromPos, fromRot, tiltCap);
+                if (CornersPastDesk()) tiltNeed = tiltCap;
                 else
                 {
-                    float lo = 0f, hi = _deskTiltCap;
+                    float lo = 0f, hi = tiltCap;
                     for (var k = 0; k < 10; k++)
                     {
                         var mid = (lo + hi) * 0.5f;
@@ -5082,6 +5125,11 @@ namespace Worldsmith.Tests
                 }
             }
             _deskTilt = snap ? tiltNeed : Mathf.Max(tiltNeed, Mathf.Lerp(_deskTilt, tiltNeed, 0.08f));
+            if (_deskTilt > DeskMostTilt && _deskTiltCap == DeskMostTilt)
+            {
+                var keep = TiltKeepingFit(fromPos, fromRot, _deskTilt);
+                if (keep < _deskTilt - 1e-3f) { _deskTiltHeld++; _deskTilt = keep; }
+            }
             if (_deskTilt > 1e-3f)
             {
                 TiltOver(DeskPivot(fromPos, fromRot), fromPos, fromRot, _deskTilt);
