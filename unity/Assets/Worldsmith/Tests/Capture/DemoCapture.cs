@@ -1060,6 +1060,32 @@ namespace Worldsmith.Tests
                     _subjectFailures.Add($"end: the name {lastWorld.Title} was whole {nameHeld / (float)Fps:F1} s of the {EndPageSeconds:F1} s hold on its page");
                 closing = lastWide;
                 closingFit = true;
+
+                //     Then a cut in on the name, held EndNameSeconds, and the fade over it: round 23's film ended on the name
+                //     as a grey footer about 2% of the frame high, the smallest words on its last page. The close (EndNameClose)
+                //     comes in along the line from the wide's camera to the name, so the name reads as the film's title.
+                var name = EndNameText(lastWorld.Title);
+                var nameClose = name != null ? EndNameClose(name) : null;
+                if (nameClose == null) _subjectFailures.Add($"end: no footer with the name {lastWorld.Title} to close in on");
+                else
+                {
+                    int whole = 0, frames = 0;
+                    var least = float.MaxValue;
+                    yield return Shot(EndNameSeconds, nameClose, mark: "end-name", afterFrame: _ =>
+                    {
+                        frames++;
+                        least = Mathf.Min(least, LineTall(name));
+                        if (Showing(name) && ScreenRect(name, out var rect) && Inside(rect, TextSafe)) whole++;
+                    });
+                    Debug.Log($"[DemoCapture] End: closed in on \"{lastWorld.Title}\" for {EndNameSeconds:F1} s, its line at least {least:P1} of the frame high " +
+                              $"(cap height about two thirds of it), whole in the safe area {whole / (float)Fps:F1} s of it.");
+                    if (least < EndNameTall)
+                        _subjectFailures.Add($"end: the name {lastWorld.Title} stood {least:P1} of the frame high in its close, under {EndNameTall:P1}");
+                    if (whole < Mathf.RoundToInt(frames * SubjectShare))
+                        _subjectFailures.Add($"end: the name {lastWorld.Title} was whole in its close {whole / (float)Fps:F1} s of {EndNameSeconds:F1} s");
+                    closing = _ => nameClose(1f);
+                    closingFit = false;
+                }
             }
 
             //     The film ends on a fade to black over FilmFade.FadeOutSeconds, the sound with it (FilmSound), held on the
@@ -2642,8 +2668,70 @@ namespace Worldsmith.Tests
         private const float MoreWorldTurnMost = 2.2f;
         /// <summary>How much of the wide shot's arc the turn drifts across before it, arriving where the wide shot starts.</summary>
         private const float MoreWorldTurnLead = 0.4f;
-        /// <summary>The film's last shot: the last world's named page, held this long before the fade.</summary>
+        /// <summary>The film's last shot: the last world's named page, held this long before the close on its name.</summary>
         private const float EndPageSeconds = 1.5f;
+        /// <summary>The close on the last world's name, held this long before the fade (which holds on it too).</summary>
+        private const float EndNameSeconds = 1.5f;
+        /// <summary>
+        /// The name's line (ascenders to descenders) in its close: brought to EndNameGoal of the frame high; under
+        /// EndNameTall fails the film. Its capitals stand about two thirds of the line, so at least 4% of the frame.
+        /// </summary>
+        private const float EndNameGoal = 0.075f, EndNameTall = 0.06f;
+        /// <summary>The nearest the name's close comes, metres, and how much of its distance it drifts in over the hold.</summary>
+        private const float EndNameNearest = 0.08f, EndNameDrift = 0.04f;
+
+        /// <summary>The book's footer showing the last world's name, or null.</summary>
+        private TMP_Text EndNameText(string title)
+        {
+            foreach (var t in BookTexts())
+                if (NameLine(t) && t.isActiveAndEnabled && t.text.IndexOf(title, StringComparison.Ordinal) >= 0) return t;
+            return null;
+        }
+
+        /// <summary>
+        /// The close on the name: the camera on the line from where it stands now to the middle of the name's words, at the
+        /// distance that makes the line EndNameGoal of the frame high (measured, three times, as it comes in), drifting in
+        /// EndNameDrift of that over the shot; null when the name can't be measured.
+        /// </summary>
+        private Action<float> EndNameClose(TMP_Text name)
+        {
+            var b = name.textBounds;
+            if (b.size.y <= 0f) return null;
+            var aim = name.transform.TransformPoint(b.center);
+            var line = _cam.transform.position - aim;
+            var most = line.magnitude;
+            if (most < 1e-3f) return null;
+            var dir = line / most;
+            var up = _anchor.up;
+            var distance = most;
+            for (var k = 0; k < 3; k++)
+            {
+                _cam.transform.position = aim + dir * distance;
+                _cam.transform.LookAt(aim, up);
+                var tall = LineTall(name);
+                if (tall <= 0f) return null;
+                distance = Mathf.Clamp(distance * tall / EndNameGoal, EndNameNearest, most);
+            }
+            var d = distance;
+            return t =>
+            {
+                _cam.transform.position = aim + dir * (d * (1f - EndNameDrift * Ease(t)));
+                _cam.transform.LookAt(aim, up);
+            };
+        }
+
+        /// <summary>A text's line on screen, as a share of the frame's height: its glyphs' bottom to top through their middle.</summary>
+        private float LineTall(TMP_Text t)
+        {
+            var b = t.textBounds;
+            if (b.size.y <= 0f) return 0f;
+            var p0 = _cam.WorldToViewportPoint(t.transform.TransformPoint(new Vector3(b.center.x, b.min.y, 0f)));
+            var p1 = _cam.WorldToViewportPoint(t.transform.TransformPoint(new Vector3(b.center.x, b.max.y, 0f)));
+            if (p0.z <= _cam.nearClipPlane || p1.z <= _cam.nearClipPlane) return 0f;
+            var dx = (p1.x - p0.x) * FrameW;
+            var dy = (p1.y - p0.y) * FrameH;
+            return Mathf.Sqrt(dx * dx + dy * dy) / FrameH;
+        }
         private const float MoreWorldPinchAt = 0.75f;
         private const int MoreWorldLetGoFrames = 4;         // the hand lets go this many frames after the page turns
         // The rise is cut into once the ink has bled (its grey blot, the same for every world, played once, for the first
