@@ -144,5 +144,29 @@ namespace Worldsmith.Tests
                 last = a;
             }
         }
+
+        [Test]
+        public void AShortShotSeesTheWholeCrossingAtABriskWalk()
+        {
+            // Round 13 (V4, 1:38.0): in a 2.4 s shot the caravan, at its own walk, moved a few percent of the frame.
+            var pace = Caravan.PaceToCross(2.4f);
+            Assert.AreEqual(2.5f, pace, 1e-5f);
+            Assert.AreEqual(1f, Caravan.Lead(2.4f * pace), 1e-5f, "the lead stands at the far side as the shot ends");
+            Assert.Less(Caravan.Lead(2.0f * pace), 1f, "and is still walking a moment before");
+            Assert.Greater(Caravan.Lead((2.4f - Caravan.StepDelay * (Caravan.Beasts - 1) / pace) * pace - 1e-3f), 0.95f,
+                           "the last camel is nearly across too");
+            Assert.AreEqual(1f, Caravan.PaceToCross(60f), "never slower than its own walk");
+            Assert.AreEqual(1f, Caravan.PaceToCross(0f));
+            Assert.AreEqual(1f, Caravan.PaceToCross(-2f));
+            Assert.AreEqual(1f, Caravan.PaceToCross(float.NaN));
+            Assert.AreEqual(1f, Caravan.PaceToCross(float.PositiveInfinity));
+        }
+
+        [Test]
+        public void FootprintsArePressedInNearlySolidInk()
+        {
+            // Round 13 (V4): half-ink prints in a sand colour didn't show on the night dunes.
+            Assert.That(Caravan.TrailInk, Is.InRange(0.8f, 1f));
+        }
     }
 }

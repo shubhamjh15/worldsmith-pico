@@ -28,8 +28,11 @@ namespace Worldsmith.Core.Design
         /// <summary>A walking camel's steps a second: it rises on each one (Step).</summary>
         public const float StepsPerSecond = 2.2f;
 
-        /// <summary>A footprint's ink while fresh (its see-through paper's alpha), seconds it stays so, and seconds it then fades over.</summary>
-        public const float TrailInk = 0.5f, TrailHold = 2.5f, TrailFade = 3.5f;
+        /// <summary>
+        /// A footprint's ink while fresh (its see-through paper's alpha), seconds it stays so, and seconds it then fades over.
+        /// Round 13 (V4): at half ink, in a sand colour, no one saw the prints on the night dunes; they are nearly solid ink now.
+        /// </summary>
+        public const float TrailInk = 0.85f, TrailHold = 2.5f, TrailFade = 3.5f;
 
         /// <summary>How long into the dark a night town's caravan sets out: the lanterns are lit by then.</summary>
         public const float HoursIntoTheDark = 1f;
@@ -56,6 +59,17 @@ namespace Worldsmith.Core.Design
             now = Wrap(now);
             if (before == now) return false;
             return before < now ? before < h && h <= now : h > before || h <= now;
+        }
+
+        /// <summary>
+        /// The pace to send the caravan out at (BiomeDressing.SetOut) for its lead to come to a stand at the far side
+        /// <paramref name="seconds"/> after setting out: CrossSeconds over that, never under 1 (it doesn't dawdle for a long
+        /// shot); 1 for a time that isn't a positive number. A film's short shot sees the whole crossing at a brisk walk.
+        /// </summary>
+        public static float PaceToCross(float seconds)
+        {
+            if (float.IsNaN(seconds) || seconds <= 0f || float.IsInfinity(seconds)) return 1f;
+            return Math.Max(1f, CrossSeconds / seconds);
         }
 
         /// <summary>

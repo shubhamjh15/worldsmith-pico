@@ -2813,9 +2813,10 @@ namespace Worldsmith.Tests
         private const float LandmarkLeastPitch = 25f, LandmarkMostPitch = 35f;
         // Round 12 (V6, 1:31.0): that band, right for the Star Stone, turned the Glass Reef's low look up its spires (round
         // 11) into a look down on them. A drawn landmark taller than it is wide (TallLandmark: the reef's spires, a peak) is
-        // pushed in on TallLandmarkLower degrees lower, from TallRise, its pitch held to the same band moved down as far;
-        // when no turn from there has it in plain sight with the frame on the desk, it goes back to the usual rise and band.
-        private const float TallLandmarkLower = 12f;
+        // pushed in on TallLandmarkLower degrees lower, from TallRise (about 13 degrees down, round 13's 10 to 15), its pitch
+        // held to the same band moved down as far; when no turn from there has it in plain sight, it goes back to the usual
+        // rise and band.
+        private const float TallLandmarkLower = 16f;
         private static readonly float TallRise = Mathf.Tan((Mathf.Atan(LandmarkRise) * Mathf.Rad2Deg - TallLandmarkLower) * Mathf.Deg2Rad);
         /// <summary>The push in's rise now (height over distance): LandmarkRise, or TallRise for a tall landmark.</summary>
         private float _landmarkRise = LandmarkRise;
@@ -3214,13 +3215,14 @@ namespace Worldsmith.Tests
             var distance = 0f;
             var clear = false;
             var onDesk = false;
-            // Each pass at the rise now (_landmarkRise): first the turns that keep the frame on the desk, then any in plain sight.
-            void Find(int passes)
+            // Each pass at the rise now (_landmarkRise): first the turns that keep the frame on the desk (unless
+            // deskFirst is false), then any in plain sight.
+            void Find(bool deskFirst)
             {
                 yaw = baseYaw;
                 distance = LandmarkDistance(aim, centre, radius, height, baseYaw);
                 clear = onDesk = false;
-                for (var pass = 0; pass < passes && !clear; pass++)
+                for (var pass = deskFirst ? 0 : 1; pass < 2 && !clear; pass++)
                     foreach (var turn in turns)
                     {
                         if (pass == 1 && Mathf.Abs(turn) > 45f) break;
@@ -3237,20 +3239,22 @@ namespace Worldsmith.Tests
                         break;
                     }
             }
-            // A tall landmark is looked at from lower (TallLandmarkLower), but only from a turn in plain sight that keeps the
-            // frame on the desk; otherwise from the usual rise, as every other landmark.
+            // A tall landmark is looked at from lower (TallLandmarkLower), from the first turn that has it in plain sight,
+            // with the room behind it; otherwise from the usual rise, as every other landmark. Round 13 (V6, 1:31.0): it also
+            // had to keep the frame on the desk, which no low turn did, so the reef was still looked down on; the room's
+            // walls now stand past the desk (KeepFrameOnDesk is off) and the void gate holds the shot.
             var tall = TallLandmark(what, radius, height);
             var lower = 0f;
             if (tall)
             {
                 _landmarkRise = TallRise;
-                Find(1);
-                if (clear && onDesk) lower = TallLandmarkLower;
+                Find(false);
+                if (clear) lower = TallLandmarkLower;
             }
             if (lower <= 0f)
             {
                 _landmarkRise = LandmarkRise;
-                Find(2);
+                Find(true);
             }
             var leastPitch = LandmarkLeastPitch - lower;
             var mostPitch = LandmarkMostPitch - lower;
@@ -3295,9 +3299,9 @@ namespace Worldsmith.Tests
             }
             w.Closing = _ => move(1f);
             w.ClosingFit = false;
-            var low = lower > 0f ? $", a tall landmark looked at {lower:F0} degrees lower" : tall ? ", a tall landmark but no lower turn kept the desk, so from the usual rise" : "";
+            var low = lower > 0f ? $", a tall landmark looked at {lower:F0} degrees lower" : tall ? ", a tall landmark but no lower turn had it in plain sight, so from the usual rise" : "";
             Debug.Log($"[DemoCapture] {w.Mark}: pushed in on {what} from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; straight on")}" +
-                      $"{(clear && !onDesk ? ", no clear turn kept on the desk" : "")}{low}), from {from:F2} m to {distance:F2} m, " +
+                      $"{(clear && !onDesk && lower <= 0f ? ", no clear turn kept on the desk" : "")}{low}), from {from:F2} m to {distance:F2} m, " +
                       $"pitched {pitchLeast:F1} to {pitchMost:F1} degrees down{(sang ? $"; its crystals sang out to {Worldsmith.Core.Design.CrystalSing.SwellMost:F1} over {Worldsmith.Core.Design.CrystalSing.SwellRise:F1} s under a glass chime" : "")}.");
             if (pitchLeast < leastPitch - 0.5f || pitchMost > mostPitch + 0.5f)
                 _subjectFailures.Add($"{w.Mark}: the push in on {what} pitched {pitchLeast:F1} to {pitchMost:F1} degrees down, " +
@@ -3313,12 +3317,20 @@ namespace Worldsmith.Tests
         // (BiomeDressing.CaravanOnCue keeps it waiting till then) and walks on through the end page and the fade. No line is
         // up and no sound is added. The frames with the caravan in the frame (CaravanInside of its box, at least
         // CaravanLeast of the frame's height) are counted and logged; too few is a warning, not a failure.
+        // Round 13 (V4, 1:38.0): from 0.14 m, at its own walk, the caravan drifted a few percent of the frame in 2.4 s,
+        // with the far desk over it. Now it sets out at the pace that brings its lead across in the shot
+        // (Caravan.PaceToCross), the camera stands further off (CaravanNearest; about 0.2 m along its line of sight) and is
+        // turned CaravanTurn from side on toward the route's far end, so it looks back past the camels at the lit town;
+        // it aims at the route's middle, where they walk. The share of the frame the lead walked across is logged, and
+        // under CaravanWalkLeast is a warning.
         private const float CaravanSeconds = 2.4f;
-        private const float CaravanNearest = 0.13f, CaravanFarthest = 0.3f, CaravanFrom = 1.08f;
+        private const float CaravanNearest = 0.17f, CaravanFarthest = 0.3f, CaravanFrom = 1.1f;
         private const float CaravanInside = 0.9f, CaravanLeast = 0.03f, CaravanSeenShare = 0.6f;
         private const float CaravanSafe = 0.12f;        // the route's ends this far inside the frame's edges
-        private const float CaravanAimAlong = 0.4f;     // where along the route the camera aims: the camels' first stretch
+        private const float CaravanAimAlong = 0.5f;     // where along the route the camera aims: the middle, which it crosses
         private const float CaravanTall = 0.03f;        // a camel with its lantern up on the highest dune sheet, the island's metres
+        private const float CaravanTurn = 25f;          // degrees from side on toward the route's far end: the town behind
+        private const float CaravanWalkLeast = 0.2f;    // share of the frame's width the lead should walk across
 
         /// <summary>
         /// The dune town's caravan sets out on camera: see the section's note. Nothing on an island without a caravan.
@@ -3344,29 +3356,29 @@ namespace Worldsmith.Tests
             if (Vector3.Dot(side, -_anchor.forward) < 0f) side = -side;
             var sideYaw = Vector3.SignedAngle(-_anchor.forward, side, up);
 
+            // Turned toward the route's far end: the camera stands out past the camels and looks back across them at the town.
+            var toward = Vector3.Dot(Quaternion.AngleAxis(CaravanTurn, up) * side, heading) >= 0f ? 1f : -1f;
+
             var rise = _landmarkRise;
             _landmarkRise = LandmarkRise;
             Physics.SyncTransforms();
-            var turns = new[] { 0f, 15f, -15f, 30f, -30f, 45f, -45f };
-            var yaw = sideYaw;
-            var distance = CaravanDistance(aim, from, to, sideYaw, tall);
+            // The first turn from which the route's middle is in plain sight; the room stands round the desk, so the frame
+            // needn't keep on it (KeepFrameOnDesk), and the void gate holds the shot.
+            var turns = new[] { CaravanTurn, CaravanTurn - 15f, CaravanTurn + 15f, 0f, -15f, CaravanTurn + 30f, -30f };
+            var yaw = sideYaw + toward * CaravanTurn;
+            var distance = CaravanDistance(aim, from, to, yaw, tall);
             var clear = false;
-            var onDesk = false;
-            for (var pass = 0; pass < 2 && !clear; pass++)
-                foreach (var turn in turns)
-                {
-                    var y = sideYaw + turn;
-                    var d = CaravanDistance(aim, from, to, y, tall);
-                    if (!LandmarkSeen(LandmarkPlace(aim, y, d), aim, 0.01f, tall) ||
-                        !LandmarkSeen(LandmarkPlace(aim, y, d * CaravanFrom), aim, 0.01f, tall)) continue;
-                    var desk = LandmarkOnDesk(aim, y, d) && LandmarkOnDesk(aim, y, d * CaravanFrom);
-                    if (pass == 0 && !desk) continue;
-                    yaw = y;
-                    distance = d;
-                    clear = true;
-                    onDesk = desk;
-                    break;
-                }
+            foreach (var turn in turns)
+            {
+                var y = sideYaw + toward * turn;
+                var d = CaravanDistance(aim, from, to, y, tall);
+                if (!LandmarkSeen(LandmarkPlace(aim, y, d), aim, 0.01f, tall) ||
+                    !LandmarkSeen(LandmarkPlace(aim, y, d * CaravanFrom), aim, 0.01f, tall)) continue;
+                yaw = y;
+                distance = d;
+                clear = true;
+                break;
+            }
             DropSightColliders();
             var caravanRise = _landmarkRise;
             var start = distance * CaravanFrom;
@@ -3378,10 +3390,11 @@ namespace Worldsmith.Tests
                 var d = Mathf.Lerp(start, distance, Ease(t));
                 OrbitAt(aim, yaw, d, d * caravanRise);
             };
+            var pace = Worldsmith.Core.Design.Caravan.PaceToCross(CaravanSeconds);
             Action<float> move = t =>
             {
                 place(t);
-                if (!setOut) setOut = biome.SetOut();
+                if (!setOut) setOut = biome.SetOut(pace);
             };
             _deskTiltCap = Mathf.Max(0f, LandmarkMostPitch - Mathf.Atan(caravanRise) * Mathf.Rad2Deg);
             _deskInCap = Mathf.Min(DeskMostIn, distance * 0.5f);
@@ -3391,9 +3404,16 @@ namespace Worldsmith.Tests
             var seen = 0;
             var tallest = 0f;
             var points = new List<Vector3>();
+            float walkFrom = float.NaN, walkTo = float.NaN;
             Action<int> watch = _ =>
             {
                 frames++;
+                var lead = _cam.WorldToViewportPoint(biome.LanternAt);
+                if (lead.z > 0f)
+                {
+                    if (float.IsNaN(walkFrom)) walkFrom = lead.x;
+                    walkTo = lead.x;
+                }
                 if (!biome.CaravanBox(out var box)) return;
                 points.Clear();
                 AddCorners(box, points);
@@ -3414,12 +3434,16 @@ namespace Worldsmith.Tests
             w.Closing = _ => place(1f);
             w.ClosingFit = false;
             var age = biome.CaravanAge;
-            Debug.Log($"[DemoCapture] Caravan: {w.Title}'s caravan {(setOut ? "set out across the dunes on the shot's first frame" : "did NOT set out (already out, or the dunes not yet stood)")}, " +
-                      $"filmed side on from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; side on")}{(clear && !onDesk ? ", no clear turn kept on the desk" : "")}), " +
+            var walked = float.IsNaN(walkFrom) ? 0f : Mathf.Abs(walkTo - walkFrom);
+            Debug.Log($"[DemoCapture] Caravan: {w.Title}'s caravan {(setOut ? $"set out across the dunes on the shot's first frame, at {pace:F1} times its walk" : "did NOT set out (already out, or the dunes not yet stood)")}, " +
+                      $"filmed from yaw {yaw:F0}, {Mathf.Abs(Mathf.DeltaAngle(sideYaw, yaw)):F0} degrees from side on ({(clear ? "in plain sight" : "no turn clear of the village")}), " +
                       $"from {start:F2} m to {distance:F2} m; seen whole in the frame on {seen} of {frames} frames (at most {tallest:P0} of the frame's height), " +
-                      $"{(age >= 0f ? $"{age:F1} s out" : "waiting")}, its lantern lit, {biome.CaravanPrints} footprints left behind it.");
+                      $"the lead walked {walked:P0} of the frame across, {(age >= 0f ? $"{age:F1} s out on its clock" : "waiting")}, its lantern lit, " +
+                      $"{biome.CaravanPrints} footprints left behind it.");
             if (!setOut || seen < Mathf.RoundToInt(frames * CaravanSeenShare))
                 Debug.LogWarning($"[DemoCapture] Caravan: the caravan was seen on only {seen} of {frames} frames{(setOut ? "" : " and never set out")}.");
+            if (setOut && walked < CaravanWalkLeast)
+                Debug.LogWarning($"[DemoCapture] Caravan: the lead walked only {walked:P0} of the frame across, not {CaravanWalkLeast:P0}.");
         }
 
         /// <summary>

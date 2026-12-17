@@ -330,16 +330,17 @@ namespace Worldsmith.Tests
         }
 
         [Test]
-        public void NoOneShotRisesMoreThanSevenDbOverTheBed()
+        public void NoOneShotRisesMoreThanSixDbOverASteadyBed()
         {
             // Round 11: the notice and stare chimes stood 10.5 and 10.8 dB over the film's median. A loud chime over a
-            // quiet bed is held to the ceiling, the whole sound and no more.
+            // quiet bed is held to the ceiling, the whole sound and no more: over a steady bed, the lower of the two
+            // (MedianCeilingDb over the mix's median, which is the bed's own level here).
             var chime = Sine(1800, 0.9f, 0.5, 1);
             var (added, bed, held) = OverABed(chime, 1f, 0.2f);
             Assert.Greater(bed, 0.01, "the bed is measured");
             Assert.AreEqual(1, held);
             var over = 20.0 * Math.Log10(LoudestWindow(added, FilmMix.LevelWindowSeconds) / bed);
-            Assert.AreEqual(FilmMix.CeilingDb, over, 0.3, "held to the ceiling, not under it");
+            Assert.AreEqual(Math.Min(FilmMix.CeilingDb, FilmMix.MedianCeilingDb), over, 0.3, "held to the ceiling, not under it");
 
             // A soft one under the ceiling plays as set.
             var (soft, bed2, heldSoft) = OverABed(chime, 0.02f, 0.2f);
@@ -354,6 +355,58 @@ namespace Worldsmith.Tests
             Assert.AreEqual(0.0, none, 1e-9);
             Assert.AreEqual(0, heldAlone);
             Assert.Greater(LoudestWindow(alone, 0.1), 0.4);
+        }
+
+        [Test]
+        public void WhereTheBedsSwellAOneShotIsStillHeldToSixDbOverTheFilmsMedian()
+        {
+            // Round 13 (A2): held only to the last second's beds, which swell under a rise, the rises stood +9.2 and
+            // +8.7 dB over the film's median. Ten seconds of a quiet bed, a second of it 12 dB up, then a loud chime.
+            var bed = Noise(2, 0.3f, 31).Where((v, i) => i % 2 == 0).ToArray();
+            var mix = new FilmMix(Rate);
+            var plain = new FilmMix(Rate);
+            foreach (var (level, seconds) in new[] { (0.05f, 10), (0.2f, 1) })
+                for (var frame = 0; frame < 30 * seconds; frame++)
+                    foreach (var m in new[] { mix, plain })
+                    {
+                        m.Bed("air", bed, Rate, level, 0f);
+                        m.Render(Rate / 30);
+                    }
+            var median = mix.MixMedian;
+            Assert.Greater(median, 0.0, "the median is measured");
+            Assert.Less(median, mix.BedLevel * 0.4, "the median is the quiet bed's, well under the swell");
+            var chime = Sine(1800, 0.9f, 0.5, 1);
+            mix.Play(chime, Rate, 1f, 1f, 0.3f);
+            Assert.AreEqual(1, mix.Held);
+            var added = new float[Rate * 2];
+            for (var frame = 0; frame < 30; frame++)
+            {
+                mix.Bed("air", bed, Rate, 0.2f, 0f);
+                plain.Bed("air", bed, Rate, 0.2f, 0f);
+                var a = mix.Render(Rate / 30);
+                var b = plain.Render(Rate / 30);
+                for (var i = 0; i < a.Length; i++) added[frame * a.Length + i] = a[i] - b[i];
+            }
+            var over = 20.0 * Math.Log10(LoudestWindow(added, FilmMix.LevelWindowSeconds) / median);
+            Assert.AreEqual(FilmMix.MedianCeilingDb, over, 0.3, "six dB over the median, not seven over the swell");
+            Assert.AreEqual(6.0, FilmMix.MedianCeilingDb, 1e-9);
+        }
+
+        [Test]
+        public void TheFilmsMedianIsNoMeasureUntilASecondHasSounded()
+        {
+            var bed = Noise(2, 0.3f, 31).Where((v, i) => i % 2 == 0).ToArray();
+            var mix = new FilmMix(Rate);
+            for (var frame = 0; frame < 60; frame++) mix.Render(Rate / 30);   // two seconds with no bed: not counted
+            Assert.AreEqual(0.0, mix.MixMedian);
+            for (var frame = 0; frame < 27; frame++) { mix.Bed("air", bed, Rate, 0.2f, 0f); mix.Render(Rate / 30); }
+            Assert.AreEqual(0.0, mix.MixMedian, "nine tenths of a second of bed");
+            for (var frame = 0; frame < 3; frame++) { mix.Bed("air", bed, Rate, 0.2f, 0f); mix.Render(Rate / 30); }
+            Assert.AreEqual(mix.BedLevel, mix.MixMedian, mix.BedLevel * 0.05, "a second of a steady bed: its own level");
+            // A one-shot counts toward it, as it does toward a judge's median of the film.
+            mix.Play(Sine(1800, 0.9f, 2.0, 1), Rate, 1f, 1f, 0f);
+            for (var frame = 0; frame < 60; frame++) { mix.Bed("air", bed, Rate, 0.2f, 0f); mix.Render(Rate / 30); }
+            Assert.Greater(mix.MixMedian, mix.BedLevel * 1.5, "two seconds of a chime over a second of bed");
         }
 
         [Test]
