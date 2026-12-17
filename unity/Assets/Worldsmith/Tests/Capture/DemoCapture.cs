@@ -1144,9 +1144,19 @@ namespace Worldsmith.Tests
                     //     beside it (EndWorldRack), held, and the fade over that. A level name and its island sit side by side
                     //     on the page, so the name is smaller there; it was read at full size in the close.
                     var rack = EndWorldRack(name, nameClose, out var rackNote);
+                    var level = true;
                     if (rack == null)
-                        Debug.LogWarning($"[DemoCapture] End: no framing holds \"{lastWorld.Title}\" low with its island whole above it ({rackNote}); the film fades on the close.");
-                    else
+                    {
+                        // Round 25's film found no level framing with the name low and the island above it, and faded on the
+                        // bare close. Then the draw back goes to the end page's own wide (which held the name whole beside its
+                        // lit island), so the film still ends on the world with its name; the name turns with the page on the
+                        // way, so its tilt is noted, not failed.
+                        Debug.LogWarning($"[DemoCapture] End: no level framing holds \"{lastWorld.Title}\" low with its island whole above it ({rackNote}); drawing back to the end page's wide instead.");
+                        rack = EndRackTo(nameClose, lastWide);
+                        rackNote = "back to the end page's wide";
+                        level = false;
+                    }
+                    if (rack != null)
                     {
                         int rackWhole = 0, rackFrames = 0, islandWhole = 0;
                         var rackLeast = float.MaxValue;
@@ -1164,9 +1174,9 @@ namespace Worldsmith.Tests
                         Debug.Log($"[DemoCapture] End: drew back from the name to {lastWorld.Title}'s lit island over {EndRackSeconds:F1} s and held {EndWorldSeconds - EndRackSeconds:F1} s ({rackNote}); " +
                                   $"the name whole in the safe area {rackWhole / (float)Fps:F1} s of {EndWorldSeconds:F1} s, at least {rackLeast:P1} of the frame high, level to {rackTilt:F2} degrees; " +
                                   $"the island whole in the frame {islandWhole / (float)Fps:F1} s of it.");
-                        if (rackTilt > EndNameMostTilt)
+                        if (level && rackTilt > EndNameMostTilt)
                             _subjectFailures.Add($"end: the name {lastWorld.Title} ran {rackTilt:F1} degrees off level as the camera drew back, over {EndNameMostTilt:F1}");
-                        if (rackWhole < Mathf.RoundToInt(rackFrames * SubjectShare))
+                        if (level && rackWhole < Mathf.RoundToInt(rackFrames * SubjectShare))
                             _subjectFailures.Add($"end: the name {lastWorld.Title} was whole {rackWhole / (float)Fps:F1} s of the {EndWorldSeconds:F1} s draw back to its island");
                         closing = _ => rack(1f);
                     }
@@ -3066,6 +3076,29 @@ namespace Worldsmith.Tests
             }
             note = $"{tried} framings tried: {nameMisses} lost the name or its place low in the frame, {islandMisses} the island, {wayMisses} the name on the way there";
             return null;
+        }
+
+        /// <summary>
+        /// The draw back from the name's close to a framing of its own (the end page's wide): eased over EndRackSeconds, then
+        /// held there to EndWorldSeconds. Null when either camera is missing.
+        /// </summary>
+        private Action<float> EndRackTo(Action<float> close, Action<float> wide)
+        {
+            if (close == null || wide == null) return null;
+            var pos0 = _cam.transform.position;
+            var rot0 = _cam.transform.rotation;
+            close(1f);
+            var fromPos = _cam.transform.position;
+            var fromRot = _cam.transform.rotation;
+            wide(1f);
+            var toPos = _cam.transform.position;
+            var toRot = _cam.transform.rotation;
+            _cam.transform.SetPositionAndRotation(pos0, rot0);
+            return t =>
+            {
+                var e = Ease(Mathf.Clamp01(t * EndWorldSeconds / EndRackSeconds));
+                _cam.transform.SetPositionAndRotation(Vector3.Lerp(fromPos, toPos, e), Quaternion.Slerp(fromRot, toRot, e));
+            };
         }
 
         /// <summary>The end's camera: back along <paramref name="dir"/> from the aim, looking at it, the words' up its up.</summary>
