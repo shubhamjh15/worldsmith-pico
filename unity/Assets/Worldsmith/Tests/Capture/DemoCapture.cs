@@ -152,6 +152,7 @@ namespace Worldsmith.Tests
             // The ear: one AudioListener that rides with the film camera; every frame written keeps its frame of sound.
             _sound = new GameObject("Capture ear").AddComponent<FilmSound>();
             _sound.Begin(app.sound, Fps);
+            FolioAudio.Played += NoteSoundForStills;
 
             // 1. The open atlas with its seed cards, the camera drifting in. High enough that the left page's
             //    words read and every card on the right page shows whole, and far enough back (and near enough the
@@ -557,7 +558,8 @@ namespace Worldsmith.Tests
             var crowd = Crowd(director);
             var weather = UnityEngine.Object.FindAnyObjectByType<WeatherView>();
             if (weather != null) weather.ClearRain(); // the shower has had its shot; no streaks left hanging in the close-up
-            yield return Shot(CloseSeconds, t => OrbitAt(crowd, 2f - 14f * t, 0.24f, 0.07f), at: 1f, still: "09-villagers-close", mark: "close");
+            // Its still early in the close, while the slip is whole (round 14: at 1 s it was saved on a blank rolling card).
+            yield return Shot(CloseSeconds, t => OrbitAt(crowd, 2f - 14f * t, 0.24f, 0.07f), at: 0.4f, still: "09-villagers-close", mark: "close");
             var talking = new HashSet<VillagerView>();
             foreach (var v in director.Villagers) if (v != null && v.Speaking) talking.Add(v);
 
@@ -1123,6 +1125,8 @@ namespace Worldsmith.Tests
             Debug.Log($"[DemoCapture] Crowding: heads looked at in {_crowdFrames} wide frames, overlapping in {_crowdSeen}; " +
                       $"{_crowdLasting.Count} pairs lasted more than {Worldsmith.Core.Design.Crowding.HeadOverlapFrames} frames" +
                       $"{(_crowdLasting.Count > 0 ? ": " + string.Join("; ", _crowdLasting) : "")}.");
+            LogWantedStills();
+            FolioAudio.Played -= NoteSoundForStills;
             VillagerView.SlipCamera = null;
             BiomeDressing.CaravanOnCue = false;
             GhostHand.ViewCamera = null;
@@ -1245,7 +1249,7 @@ namespace Worldsmith.Tests
             // only the marked ones (round 11's shots.txt left out five hard cuts, the night close and the coda's inner
             // shots among them). A cut with no mark of its own is named for the marked shot before it, numbered:
             // "night.1", "night.2". A marked shot that carries on the one before is still written, as before.
-            if (mark != null) { _shotName = mark; _shotPart = 0; }
+            if (mark != null) { _shotName = mark; _shotPart = 0; _markFrame = _frame; }
             if (mark != null || !continues)
             {
                 var label = mark ?? $"{_shotName}.{++_shotPart}";
@@ -1258,6 +1262,7 @@ namespace Worldsmith.Tests
             if (!continues) _shotStart = _frame; // a cut: the text check holds the next OpeningFrames frames to no problem at all
             var frames = Mathf.RoundToInt(seconds * Fps);
             var stillFrame = at >= 0f ? Mathf.RoundToInt(at * Fps) : -1;
+            var stillPending = still != null && stillFrame >= 0 && stillFrame < frames;
             if (!continues || _plan == null) PlanLabels(plan ?? new ShotPath().Then(seconds, move, fit));
             for (var i = 0; i < frames; i++)
             {
@@ -1304,9 +1309,19 @@ namespace Worldsmith.Tests
                 NoteDeskVoid();
                 NoteVoid();
                 if (_sound != null) _sound.Keep = true; // this frame's sound goes with this frame
-                if (i == stillFrame && still != null) Still(still);
+                // Never a still on a slip mid-roll (round 14 saved 09-villagers-close on a blank rolling card): it waits until
+                // every slip on show is whole or gone, as long as the shot lasts.
+                if (stillPending && i >= stillFrame && !SlipsRolling())
+                {
+                    Still(still);
+                    stillPending = false;
+                    if (i > stillFrame) Debug.Log($"[DemoCapture] Still: {still} waited {i - stillFrame} frames for a slip to finish rolling.");
+                }
+                WantedStills();
                 _planAt++;
             }
+            if (stillPending)
+                Debug.LogWarning($"[DemoCapture] Still: {still} not saved: a slip was still rolling from its frame to the shot's end.");
         }
 
         /// <summary>
@@ -1452,6 +1467,71 @@ namespace Worldsmith.Tests
             far = near + dir * SeedFarther;
         }
         private string _shotName = "opening";
+        private int _markFrame;   // the frame the last marked shot began on
+
+        // ---- stills chosen by what is on screen ----------------------------------------------------------------------
+        // Round 14's judges asked for four moments the capture never saved, each found here by what is happening rather than
+        // by a frame number, so they stay on their moment as the film around them changes: the faith close with the answer
+        // whole (about 1:10, frame 2100), the leaf mid-turn with the old island still on it (2678), the Glass Reef's push in
+        // at the height of its sing (2763) and the caravan crossing (3000). Like every still, none is saved while a slip is
+        // mid-roll.
+        private readonly HashSet<string> _wantedTaken = new HashSet<string>();
+        private int _glassFrame = -1;   // the frame the Glass Reef sang on (its glass struck), or -1
+        /// <summary>Seconds the faith answer must have stood whole before its still.</summary>
+        private const float FaithStillAfter = 1.5f;
+        /// <summary>How far through the new page's turn the leaf's still is taken (the leaf about 55 degrees up).</summary>
+        private const float LeafStillAt = 0.3f;
+        /// <summary>Seconds after the glass is struck that the reef's sing is at its height (CrystalSing's swell).</summary>
+        private static readonly float ReefStillAfter = Worldsmith.Core.Design.CrystalSing.SwellRise +
+                                                       0.5f * (Worldsmith.Core.Design.CrystalSing.SwellHold + Worldsmith.Core.Design.CrystalSing.SwellSpread);
+        /// <summary>Seconds into the caravan's shot for its still: the camels mid-dune.</summary>
+        private const float CaravanStillAt = 1.25f;
+        private static readonly string[] WantedNames = { "15-faith-answer", "16-leaf-turn", "17-reef-sing", "18-caravan" };
+
+        private void NoteSoundForStills(FolioAudio.Heard h)
+        {
+            if (h.Name == "Glass" && _glassFrame < 0) _glassFrame = _frame;
+        }
+
+        /// <summary>After each frame is written: saves any of the wanted stills whose moment it is.</summary>
+        private void WantedStills()
+        {
+            if (_app == null || SlipsRolling()) return;
+            var written = _frame - 1;
+            Want("15-faith-answer", _faithClosing && FaithAnswerUp && _faithAnswerer != null && SlipWhole(_faithAnswerer) &&
+                                    _faithSeen >= Mathf.RoundToInt(FaithStillAfter * Fps));
+            var book = _app.book;
+            Want("16-leaf-turn", book != null && book.NewPageTurning && book.OldWorldOnLeaf != null &&
+                                 book.NewPageTurn >= LeafStillAt && book.NewPageTurn < BookView.OldPageGoesAt);
+            var reefAt = _glassFrame + Mathf.RoundToInt(ReefStillAfter * Fps);
+            Want("17-reef-sing", _glassFrame >= 0 && written >= reefAt && written <= reefAt + Fps / 2);
+            var caravanAt = _markFrame + Mathf.RoundToInt(CaravanStillAt * Fps);
+            Want("18-caravan", _shotName == "caravan" && written >= caravanAt && written <= caravanAt + Fps);
+        }
+
+        private void Want(string name, bool ready)
+        {
+            if (!ready || _wantedTaken.Contains(name)) return;
+            _wantedTaken.Add(name);
+            Still(name);
+            Debug.Log($"[DemoCapture] Still: {name} at frame {_frame - 1}.");
+        }
+
+        private void LogWantedStills()
+        {
+            foreach (var name in WantedNames)
+                if (!_wantedTaken.Contains(name))
+                    Debug.LogWarning($"[DemoCapture] Still: {name} was never saved; its moment never came with no slip mid-roll.");
+        }
+
+        /// <summary>Whether any villager's slip is mid-roll, opening or closing (VillagerView.SlipRolling).</summary>
+        private bool SlipsRolling()
+        {
+            var villagers = _app != null && _app.director != null ? _app.director.Villagers : null;
+            if (villagers == null) return false;
+            foreach (var v in villagers) if (v != null && v.SlipRolling) return true;
+            return false;
+        }
         private string _shotLabel = "opening"; // the cut now filming as shots.txt names it ("night", "night.2")
 
         // ---- crowding -------------------------------------------------------------------------------------------
