@@ -18,6 +18,8 @@ using Worldsmith.Input;
 using Worldsmith.World;
 using TextCover = Worldsmith.Core.Design.TextCover;
 using ReadingTime = Worldsmith.Core.Design.ReadingTime;
+using VerticalCrop = Worldsmith.Core.Design.VerticalCrop;
+using CropSpan = Worldsmith.Core.Design.VerticalCrop.Span;
 using RainOver = Worldsmith.Core.Design.RainOver;
 using SlipMotion = Worldsmith.Core.Design.SlipMotion;
 using FrameVoid = Worldsmith.Core.Design.FrameVoid;
@@ -1245,6 +1247,7 @@ namespace Worldsmith.Tests
                 KeepLabelsToPlan();
                 if (fit) NoteSubjects();
                 if (fit) NoteCrowd();
+                if (fit) _cropBook = true;
                 CheckText();
                 NoteReading();
                 NoteHints();
@@ -5595,7 +5598,8 @@ namespace Worldsmith.Tests
                 total += kv.Value;
                 sb.Append(sb.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value);
             }
-            Debug.Log($"[DemoCapture] Vertical: {_cropShots - _cropWide} of {_cropShots} shots cropped to 9:16 round what they show, {_cropWide} letterboxed whole.");
+            Debug.Log($"[DemoCapture] Vertical: {_cropShots - _cropWide} of {_cropShots} shots cropped to 9:16 ({_cropShots - _cropWide - _cropSlip - _cropSubject} " +
+                      $"round all they show, {_cropSubject} round their subject, {_cropSlip} round a speech slip and its speaker), {_cropWide} letterboxed whole.");
             Debug.Log($"[DemoCapture] Text check: {total} problem sightings in {_textChecks} checked frames ({_textLogged.Count} distinct)" +
                       $"{(total > 0 ? ": " + sb : "")}; {_slipsHushed} cut slips taken down; labels: {_labelsPlanned} kept off for whole shots, " +
                       $"{_labelsKeptDown} kept down as they appeared, {_labelsDropped} taken down mid-shot" +
@@ -5610,19 +5614,33 @@ namespace Worldsmith.Tests
 
         // ---- the vertical cut's crop -------------------------------------------------------------------------
         // The 9:16 copy (capture.yml) is cut from the 16:9 frames shot by shot. For each cut (each line of shots.txt)
-        // crops.txt holds what the shot keeps in view across all its checked frames: the camera's aim (the middle of the
-        // frame, AimHalf either side) and every text on show, as a span across the frame. A span that fits a 9:16 crop
-        // with CropMargin to spare gets a crop centred on it ("crop" and the centre, 0 to 1 across); a wider one, a book
-        // wide or a slip far from the aim, keeps the whole frame letterboxed over a blur ("wide"), so the vertical never
-        // cuts a word the text check passed. Round 11's vertical was the 16:9 frame letterboxed for the whole film.
+        // crops.txt holds where to crop it, from what the shot keeps in view across all its checked frames, as spans
+        // across the frame (VerticalCrop). First choice, "view": the camera's aim (the middle of the frame, AimHalf either
+        // side) and every text on show. A shot that never keeps the book in frame (a close-up) and is too wide for that
+        // lets the page's words at its edges go: it is cropped round its "subject", the aim with the world's own words (a
+        // "!", a sign's name), the cards and any speech slip with its speaker; or, with a slip up, round the "slip": the
+        // slip's paper and its speaker's figure, with the cards if the window still holds them, letting the island's far
+        // side go too (round 21's vertical letterboxed 19 of 28 shots, the gaze, reply and faith closes among them). The
+        // window slides as far as it may to cut no other word in half. A shot no window holds, a book wide or a slip far
+        // from its speaker, keeps the whole frame letterboxed over a blur ("wide"). Each line: "label start end crop
+        // centre why" (centre 0 to 1 across, why "view", "subject" or "slip") or "label start end wide".
+        // Round 11's vertical was the 16:9 frame letterboxed for the whole film.
 
         /// <summary>A 9:16 crop of the full frame height, as a share of the frame's width.</summary>
         private const float CropShare = FrameH * 9f / 16f / FrameW;
         private const float CropMargin = 0.015f;
         private const float AimHalf = 0.06f;
+        /// <summary>A speaker's figure is kept this many foot radii either side of its middle (arms, a tool in hand).</summary>
+        private const float CropBodyReach = 1.6f;
         private string _cropLabel;
-        private int _cropStart = -1, _cropShots, _cropWide;
+        private int _cropStart = -1, _cropShots, _cropWide, _cropSlip, _cropSubject;
         private float _cropMin, _cropMax;
+        private bool _cropBook;   // the shot kept the book in frame (FitBook) at some point: its page words are its subject
+        // What the shot showed, as spans across the frame over all its checked frames: speech slips' paper with their
+        // speakers, the cards, every other text that is not the page's own, and each text on its own (to cut none in half).
+        private CropSpan _cropSlips, _cropCards, _cropWorld;
+        private readonly Dictionary<TMP_Text, CropSpan> _cropTexts = new Dictionary<TMP_Text, CropSpan>();
+        private readonly List<CropSpan> _cropOthers = new List<CropSpan>();
 
         /// <summary>Ends the crop of the shot before (if any) and starts one for the shot <paramref name="label"/> from this frame.</summary>
         private void StartCrop(string label)
@@ -5632,20 +5650,62 @@ namespace Worldsmith.Tests
             _cropStart = _frame;
             _cropMin = 0.5f - AimHalf;
             _cropMax = 0.5f + AimHalf;
+            _cropBook = false;
+            _cropSlips = _cropCards = _cropWorld = CropSpan.None;
+            _cropTexts.Clear();
         }
 
-        /// <summary>Widens the shot's span by every text on show this check (the part of it inside the frame).</summary>
+        /// <summary>Widens the shot's spans by every text on show this check (the part of it inside the frame) and every slip up.</summary>
         private void NoteCrop()
         {
             if (_cropStart < 0) return;
-            foreach (var (_, rect, _) in _shown)
+            foreach (var (text, rect, kind) in _shown)
             {
                 var x0 = Mathf.Clamp01(rect.xMin);
                 var x1 = Mathf.Clamp01(rect.xMax);
                 if (x1 <= x0 || rect.yMax < 0f || rect.yMin > 1f) continue;
                 _cropMin = Mathf.Min(_cropMin, x0);
                 _cropMax = Mathf.Max(_cropMax, x1);
+                var span = new CropSpan(x0, x1);
+                _cropTexts[text] = _cropTexts.TryGetValue(text, out var was) ? was.With(span) : span;
+                if (kind == "card") _cropCards = _cropCards.With(span);
+                else if (kind == "text" && !OfThePage(text)) _cropWorld = _cropWorld.With(span);
             }
+            // Each slip up and at least partly in the frame, whole (TrySlipCorners: where it stands whole, also while it
+            // rolls), and its speaker's figure.
+            foreach (var v in VillagerView.Live)
+            {
+                if (v == null || !v.Speaking || !v.TrySlipCorners(_slipCorners)) continue;
+                var slip = CropSpan.None;
+                var behind = false;
+                foreach (var c in _slipCorners)
+                {
+                    var p = _cam.WorldToViewportPoint(c);
+                    if (p.z <= _cam.nearClipPlane) { behind = true; break; }
+                    slip = slip.With(new CropSpan(p.x, p.x));
+                }
+                if (behind || slip.Max <= 0f || slip.Min >= 1f) continue;
+                _cropSlips = _cropSlips.With(slip.InFrame()).With(FigureSpan(v).InFrame());
+            }
+        }
+
+        /// <summary>Whether a text is the book's own (its page words, tabs, footer) or the coach's hint on the page.</summary>
+        private static bool OfThePage(TMP_Text t) => t.GetComponentInParent<BookView>() != null || t.GetComponentInParent<CoachView>() != null;
+
+        /// <summary>A villager's figure across the frame: feet to head, CropBodyReach foot radii either side.</summary>
+        private CropSpan FigureSpan(VillagerView v)
+        {
+            var span = CropSpan.None;
+            var reach = _cam.transform.right * (v.FootRadius * CropBodyReach);
+            var feet = v.transform.position;
+            var head = v.HeadTop;
+            for (var i = 0; i < 4; i++)
+            {
+                var p = _cam.WorldToViewportPoint((i < 2 ? feet : head) + (i % 2 == 0 ? reach : -reach));
+                if (p.z <= _cam.nearClipPlane) continue;
+                span = span.With(new CropSpan(p.x, p.x));
+            }
+            return span;
         }
 
         /// <summary>Writes the shot now ending to crops.txt: its first and last frames (the last not included) and its crop.</summary>
@@ -5655,17 +5715,41 @@ namespace Worldsmith.Tests
             var start = _cropStart;
             _cropStart = -1;
             if (_frame <= start) return;
-            var fits = _cropMax - _cropMin + 2f * CropMargin <= CropShare;
-            var half = CropShare * 0.5f;
-            var centre = Mathf.Clamp((_cropMin + _cropMax) * 0.5f, half, 1f - half);
+            _cropOthers.Clear();
+            foreach (var span in _cropTexts.Values) _cropOthers.Add(span);
+            var view = new CropSpan(_cropMin, _cropMax);
+            var aim = new CropSpan(0.5f - AimHalf, 0.5f + AimHalf);
+            string why = null;
+            if (VerticalCrop.TryCentre(view, CropShare, CropMargin, _cropOthers, out var centre)) why = "view";
+            else if (!_cropBook)
+            {
+                // A close-up: round its subject (the aim, the world's own words, the cards, any slip and speaker), the
+                // page's words let go; with a slip up, round the slip and its speaker with the cards, then alone.
+                var slips = _cropSlips;
+                if (VerticalCrop.TryCentre(slips.With(aim).With(_cropWorld).With(_cropCards), CropShare, CropMargin, _cropOthers, out centre))
+                    why = slips.Empty ? "subject" : "slip";
+                else if (!slips.Empty && (VerticalCrop.TryCentre(slips.With(_cropCards), CropShare, CropMargin, _cropOthers, out centre)
+                                          || VerticalCrop.TryCentre(slips, CropShare, CropMargin, _cropOthers, out centre)))
+                    why = "slip";
+            }
             _cropShots++;
-            if (!fits) _cropWide++;
-            var line = fits
-                ? $"{_cropLabel} {start} {_frame} crop {centre.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)}"
+            if (why == null) _cropWide++;
+            else if (why == "slip") _cropSlip++;
+            else if (why == "subject") _cropSubject++;
+            var line = why != null
+                ? $"{_cropLabel} {start} {_frame} crop {centre.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)} {why}"
                 : $"{_cropLabel} {start} {_frame} wide";
             File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "crops.txt"), line + "\n");
-            if (!fits)
-                Debug.Log($"[DemoCapture] Vertical: {_cropLabel} keeps {_cropMin:F2} to {_cropMax:F2} across the frame, wider than a 9:16 crop; letterboxed.");
+            if (why == "slip" || why == "subject")
+            {
+                var cut = VerticalCrop.Cuts(centre, CropShare * 0.5f, _cropOthers);
+                var round = why == "slip" ? $"its speech slip and speaker ({_cropSlips.Min:F2} to {_cropSlips.Max:F2})" : "its aim, the world's words and the cards";
+                Debug.Log($"[DemoCapture] Vertical: {_cropLabel} shows {_cropMin:F2} to {_cropMax:F2} across the frame; cropped at {centre:F2} round " +
+                          $"{round}{(cut > 0 ? $", {cut} other text(s) cut at the crop's edge" : "")}.");
+            }
+            else if (why == null)
+                Debug.Log($"[DemoCapture] Vertical: {_cropLabel} keeps {_cropMin:F2} to {_cropMax:F2} across the frame, wider than a 9:16 crop" +
+                          $"{(_cropBook ? " (a book wide)" : _cropSlips.Empty ? "" : $"; its slip and speaker span {_cropSlips.Min:F2} to {_cropSlips.Max:F2}")}; letterboxed.");
         }
 
         /// <summary>The chronicle shot's length (round 13's 6 s less the fade, which now closes the film after the more worlds).</summary>

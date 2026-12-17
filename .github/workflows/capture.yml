@@ -273,9 +273,11 @@ jobs:
             -vf "scale=1920:1080:flags=lanczos,format=yuv420p" -c:v libx264 -preset slow -crf 16 -movflags +faststart \
             capture/worldsmith-in-engine-1080p.mp4
           # The vertical cut, shot by shot (round 11's was the 16:9 frame letterboxed for the whole film). DemoCapture
-          # writes capture/crops.txt: for every cut, its frames and either a 9:16 crop centred on what the shot keeps in
-          # view (the camera's aim and every word on show, with a margin) or "wide" when that is wider than a 9:16 crop
-          # (a book wide, a slip far from the aim). Cropped shots fill the 1080x1920 frame; wide ones keep the whole
+          # writes capture/crops.txt: for every cut, its frames and either a 9:16 crop with its centre and why ("view":
+          # round what the shot keeps in view, the camera's aim and every word on show, with a margin; "subject": a
+          # close-up round its aim, the world's words and cards, the page's words at its edges let go; "slip": a close-up
+          # round its speech slip and speaker, the island's far side let go) or "wide" when no 9:16 window holds what
+          # matters (a book wide, a slip far from its speaker). Cropped shots fill the 1080x1920 frame; wide ones keep the whole
           # 16:9 frame, 1080 wide, across the middle of a blurred, darkened, enlarged copy of itself, so no word the text
           # checks passed is cut (round 5's blind centre crop cut "A deser" and "nbow! Over"). Without crops.txt (or with
           # one that doesn't read) the whole film is letterboxed, as before.
@@ -290,33 +292,39 @@ jobs:
               t = raw.split()
               if not t:
                   continue
+              # "label start end wide", "label start end crop centre why", or (before round 22) without the why.
               if t[-1] == "wide" and len(t) >= 4:
-                  start, end, centre = int(t[-3]), int(t[-2]), None
+                  start, end, centre, why = int(t[-3]), int(t[-2]), None, "wide"
+              elif len(t) >= 6 and t[-3] == "crop":
+                  start, end, centre, why = int(t[-5]), int(t[-4]), float(t[-2]), t[-1]
               elif len(t) >= 5 and t[-2] == "crop":
-                  start, end, centre = int(t[-4]), int(t[-3]), float(t[-1])
-                  if not 0.0 <= centre <= 1.0:
-                      sys.exit("crop centre out of range: " + raw.strip())
+                  start, end, centre, why = int(t[-4]), int(t[-3]), float(t[-1]), "view"
               else:
                   sys.exit("unreadable line: " + raw.strip())
+              if centre is not None and not 0.0 <= centre <= 1.0:
+                  sys.exit("crop centre out of range: " + raw.strip())
               if end <= start:
                   sys.exit("empty shot: " + raw.strip())
-              shots.append((start, end, centre))
+              shots.append((start, end, centre, why))
           shots.sort()
           if not shots or shots[0][0] != 0 or shots[-1][1] < frames:
               sys.exit("crops.txt does not cover frames 0 to %d" % frames)
-          for (a, b, _), (c, d, _) in zip(shots, shots[1:]):
+          for (a, b, _, _), (c, d, _, _) in zip(shots, shots[1:]):
               if c != b:
                   sys.exit("crops.txt has a gap or an overlap at frame %d" % b)
           # The crop's centre across the frame, frame by frame (n counts from 0); wide shots crop the middle, unseen.
-          centre = "+".join("between(n,%d,%d)*%.4f" % (a, b - 1, c if c is not None else 0.5) for a, b, c in shots)
-          wide = "+".join("between(n,%d,%d)" % (a, b - 1) for a, b, c in shots if c is None)
+          centre = "+".join("between(n,%d,%d)*%.4f" % (a, b - 1, c if c is not None else 0.5) for a, b, c, _ in shots)
+          wide = "+".join("between(n,%d,%d)" % (a, b - 1) for a, b, c, _ in shots if c is None)
           tall = "crop=w=trunc(ih*9/16/2)*2:h=ih:x='clip((%s)*iw-ow/2,0,iw-ow)':y=0,scale=1080:1920:flags=lanczos" % centre
           box = "[b]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=12:2,eq=brightness=-0.08:saturation=0.8,scale=1080:1920:flags=bicubic[back];[f]scale=1080:-2:flags=lanczos[front];[back][front]overlay=(W-w)/2:(H-h)/2[box]"
           if wide:
               print("[0:v]split=3[c][f][b];[c]%s[tall];%s;[tall][box]overlay=0:0:enable='%s',format=yuv420p[v]" % (tall, box, wide))
           else:
               print("[0:v]%s,format=yuv420p[v]" % tall)
-          print("%d of %d shots cropped to 9:16, %d letterboxed" % (sum(c is not None for _, _, c in shots), len(shots), sum(c is None for _, _, c in shots)), file=sys.stderr)
+          count = lambda w: sum(1 for s in shots if s[3] == w)
+          cropped = len(shots) - count("wide")
+          print("Vertical: %d of %d shots cropped to 9:16 (%d round all they show, %d round their subject, %d round a speech slip and its speaker), %d letterboxed"
+                % (cropped, len(shots), count("view"), count("subject"), count("slip"), count("wide")), file=sys.stderr)
           PY
             ); then
               graph="$shot_graph"

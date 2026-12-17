@@ -18,25 +18,51 @@ namespace Worldsmith.Tests
         }
 
         [Test]
-        public void ThePaperIsNeverSeenBare()
+        public void TheWordsAreGoneBeforeThePaperIsHalfRolled()
         {
-            // Round 11: every slip closed as an empty card for a third of a second. Now, whenever the words are faint the
-            // paper is already narrow, and once they are gone only a sliver is left.
-            for (var a = 0f; a <= 1.0001f; a += 0.01f)
+            // Round 21: the words faded only once the paper was a fifth of its width, so they were squeezed to a smear first
+            // and a bare sliver followed. Now they are whole on most of the paper and gone by WordsGoneAcross.
+            for (var a = 0f; a <= 1.0001f; a += 0.005f)
             {
                 var s = SlipRoll.At(a);
-                if (s.Words < 0.5f) Assert.LessOrEqual(s.Across, 0.4f, $"at {a:0.00} the words are faint on {s.Across:P0} of the paper");
-                if (s.Words <= 0f) Assert.LessOrEqual(s.Across * s.Up, 0.11f, $"at {a:0.00} bare paper is {s.Across * s.Up:P0} of the slip");
+                if (s.Across <= SlipRoll.WordsGoneAcross) Assert.AreEqual(0f, s.Words, 1e-6, $"at {a:0.000} words on {s.Across:P0} of the paper");
+                if (s.Across >= SlipRoll.WordsWholeAcross) Assert.AreEqual(1f, s.Words, 1e-6, $"at {a:0.000} the words fade on {s.Across:P0} of the paper");
             }
+            Assert.AreEqual(0.45f, SlipRoll.WordsGoneAcross, 0.03f, "gone at about 0.45 across");
+            var half = SlipRoll.At(0.5f);
+            Assert.AreEqual(0.5f, half.Across, 1e-4);
+            Assert.Greater(half.Words, 0f, "half way, the last of the words is still fading");
+            Assert.Less(half.Words, 0.2f);
         }
 
         [Test]
-        public void TheWordsStayWholeUntilTheCardIsNearlyHalfWidth()
+        public void TheWordsAreNeverSqueezedPastReading()
         {
-            Assert.AreEqual(1f, SlipRoll.At(SlipRoll.WordsWholeAt).Words, 1e-6);
-            var half = SlipRoll.At(0.5f);
-            Assert.AreEqual(0.5f, half.Across, 1e-4);
-            Assert.Greater(half.Words, 0.8f, "at half width the words still read");
+            for (var a = 0f; a <= 1.0001f; a += 0.005f)
+            {
+                var s = SlipRoll.At(a);
+                Assert.GreaterOrEqual(s.Glyphs, SlipRoll.GlyphsLeast - 1e-6f, $"at {a:0.000} the glyphs are at {s.Glyphs:P0} width");
+                Assert.LessOrEqual(s.Glyphs, 1f);
+                Assert.GreaterOrEqual(s.Glyphs, s.Across - 1e-6f, "never narrower than the paper");
+                // Whole words are squeezed with the paper exactly, so they never hang past it.
+                if (s.Words >= 1f) Assert.AreEqual(s.Across, s.Glyphs, 1e-6, $"at {a:0.000} whole words overhang the paper");
+                // Fading words hang a little past the narrowing paper only while they are faint.
+                if (s.Words >= 0.5f) Assert.LessOrEqual(s.Glyphs - s.Across, 0.2f, $"at {a:0.000} half-strong words overhang the paper");
+            }
+            Assert.GreaterOrEqual(SlipRoll.GlyphsLeast, 0.75f, "squeezed no further than a condensed face");
+        }
+
+        [Test]
+        public void TheBareRollIsBrief()
+        {
+            // From the words going to the paper gone: under half the close (about eight frames of the 30 fps film).
+            var frames = 0;
+            for (var f = 0; f <= 18; f++)
+            {
+                var s = SlipRoll.At(SlipRoll.Roll(4f, SlipRoll.CloseSeconds - f * Frame));
+                if (s.Words <= 0f && s.Across * s.Up > 0.01f) frames++;
+            }
+            Assert.LessOrEqual(frames, 9, $"{frames} frames of bare paper");
         }
 
         [Test]

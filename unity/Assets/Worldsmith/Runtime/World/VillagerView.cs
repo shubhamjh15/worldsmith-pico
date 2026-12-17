@@ -64,8 +64,8 @@ namespace Worldsmith.World
         // How often a slip that shows checks again where it should hang, seconds.
         private const float SpotEvery = 0.25f;
         // A slip unrolls from its thread over SlipRoll.OpenSeconds (six frames) when a line is said, and rolls back to it
-        // over SlipRoll.CloseSeconds when the line is done. Its words roll with the paper (squeezed across with it, and
-        // fading only once it is narrow), so a slip is never seen as an empty card at any size (SlipRoll, tested).
+        // over SlipRoll.CloseSeconds when the line is done. Its words roll with the paper (squeezed across with it only as
+        // far as letters still read, and gone before it is half rolled), so a slip is never seen as an empty card (SlipRoll).
         // A target a fingertip (or an eye) can find: 4 x 5 x 4 cm, whatever the figure's own size.
         private static readonly Vector3 HitSize = new Vector3(0.04f, 0.05f, 0.04f);
         // The hop when the giant is noticed: in the air, then a short squash on landing.
@@ -752,7 +752,7 @@ namespace Worldsmith.World
             _slipSize = new Vector3(Mathf.Max(0.02f, width + SlipPadX * 2f), Mathf.Max(0.014f, height + SlipPadY * 2f), 0.0008f);
             if (_slip != null)
             {
-                // The paper at its full size behind the words; the roll squeezes the caption, words and paper together.
+                // The paper at its full size behind the words; the roll narrows it (PlaceSpeech).
                 _slip.localPosition = new Vector3(b.center.x, b.center.y, 0.0015f);
                 _slip.localScale = _slipSize;
             }
@@ -878,11 +878,19 @@ namespace Worldsmith.World
             _wholeAt = eye + (at - eye) * k;
             _wholeRot = rot;
             _wholeK = k;
-            // The words and their paper are squeezed together, so the words roll with the slip and never hang over bare paper.
-            var atRolled = rolled - rot * new Vector3(_slipCentreX * across, _slipBottom * tall, 0f);
+            // The words roll with their paper, centred on it, squeezed across with it only as far as letters still read
+            // (SlipRoll.GlyphsLeast); the paper, a child of the caption, takes the rest of the squeeze itself. By the time
+            // the paper is narrower than the words they have faded (SlipRoll), so they never smear into a sliver.
+            var glyphs = Mathf.Max(across, _roll.Glyphs);
+            var atRolled = rolled - rot * new Vector3(_slipCentreX * glyphs, _slipBottom * tall, 0f);
             _caption.transform.SetPositionAndRotation(eye + (atRolled - eye) * k, rot);
-            var scaleWanted = new Vector3(k * across, k * tall, k);
+            var scaleWanted = new Vector3(k * glyphs, k * tall, k);
             if (_caption.transform.localScale != scaleWanted) _caption.transform.localScale = scaleWanted;
+            if (_slip != null)
+            {
+                var paperWanted = new Vector3(_slipSize.x * across / glyphs, _slipSize.y, _slipSize.z);
+                if (_slip.localScale != paperWanted) _slip.localScale = paperWanted;
+            }
 
             if (_thread == null) return;
             // No thread to a slip that has hardly begun to unroll (or is all but rolled away): it would hang from nothing.
@@ -1060,7 +1068,7 @@ namespace Worldsmith.World
             ShowCaption(visible);
             if (!visible) return;
             // It unrolls over its first six frames and rolls back up over its last SlipRoll.CloseSeconds, its words
-            // squeezed with the paper and fading only once it is narrow (SlipRoll), so it never shows as a bare card.
+            // whole on most of the paper and gone before it is half rolled (SlipRoll), so it never shows as a bare card.
             _roll = SlipRoll.At(SlipRoll.Roll(Time.time - _speechStarted, until));
             var words = _roll.Words;
             if (Mathf.Abs(words - _alphaSet) > 0.004f || (words >= 1f && _alphaSet < 1f) || (words <= 0f && _alphaSet > 0f))

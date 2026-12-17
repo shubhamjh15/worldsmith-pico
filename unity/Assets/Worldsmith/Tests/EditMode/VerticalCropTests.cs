@@ -1,0 +1,116 @@
+using System.Collections.Generic;
+using NUnit.Framework;
+using Worldsmith.Core.Design;
+using Span = Worldsmith.Core.Design.VerticalCrop.Span;
+
+namespace Worldsmith.Tests
+{
+    public class VerticalCropTests
+    {
+        // A 9:16 window of a 16:9 frame: 0.316 of its width.
+        private const float Share = 9f / 16f * 9f / 16f;
+        private const float Margin = 0.015f;
+        private static readonly List<Span> NoOthers = new List<Span>();
+
+        [Test]
+        public void ASpanWiderThanTheWindowDoesNotFit()
+        {
+            Assert.IsFalse(VerticalCrop.Fits(new Span(0.2f, 0.8f), Share, Margin));
+            Assert.IsFalse(VerticalCrop.TryCentre(new Span(0.2f, 0.8f), Share, Margin, NoOthers, out _));
+            Assert.IsFalse(VerticalCrop.Fits(Span.None, Share, Margin), "nothing to keep is no crop");
+            Assert.IsTrue(VerticalCrop.Fits(new Span(0.4f, 0.6f), Share, Margin));
+        }
+
+        [Test]
+        public void ItCentresOnWhatItKeeps()
+        {
+            Assert.IsTrue(VerticalCrop.TryCentre(new Span(0.6f, 0.7f), Share, Margin, NoOthers, out var c));
+            Assert.AreEqual(0.65f, c, 1e-5);
+        }
+
+        [Test]
+        public void ItStaysInsideTheFrame()
+        {
+            // A slip and its speaker hard by the left edge (the gaze close): the window rests on the edge.
+            Assert.IsTrue(VerticalCrop.TryCentre(new Span(0.01f, 0.2f), Share, Margin, NoOthers, out var c));
+            Assert.AreEqual(Share / 2f, c, 1e-5);
+            Assert.IsTrue(VerticalCrop.TryCentre(new Span(0.9f, 1.2f), Share, Margin, NoOthers, out c));
+            Assert.AreEqual(1f - Share / 2f, c, 1e-5);
+        }
+
+        [Test]
+        public void AtTheFramesEdgeTheMarginIsNotNeeded()
+        {
+            // Kept span touching the frame's edge, exactly a window wide: it fits, the frame's edge being its own margin.
+            Assert.IsTrue(VerticalCrop.Fits(new Span(0f, Share - Margin), Share, Margin));
+            Assert.IsFalse(VerticalCrop.Fits(new Span(0.1f, 0.1f + Share - Margin), Share, Margin));
+        }
+
+        [Test]
+        public void ItSlidesToKeepOtherWordsWhole()
+        {
+            // The slip at 0.40..0.55 leaves the window 0.16 of room; a page word at 0.30..0.36 would be cut by a window
+            // centred on the slip (left edge 0.317), so it slides left to take the word whole.
+            var others = new List<Span> { new Span(0.30f, 0.36f) };
+            Assert.AreEqual(1, VerticalCrop.Cuts(0.475f, Share / 2f, others));
+            Assert.IsTrue(VerticalCrop.TryCentre(new Span(0.40f, 0.55f), Share, Margin, others, out var c));
+            Assert.AreEqual(0, VerticalCrop.Cuts(c, Share / 2f, others));
+            Assert.AreEqual(0.30f + Share / 2f, c, 1e-4, "the shorter slide: its left edge laid on the word's");
+            Assert.GreaterOrEqual(c + Share / 2f, 0.55f + Margin - 1e-5f);
+            Assert.LessOrEqual(c - Share / 2f, 0.40f - Margin + 1e-5f);
+        }
+
+        [Test]
+        public void ItFindsTheBestPlaceAScanWould()
+        {
+            // Against a fine scan of every place the window may go: the fewest words cut, then the nearest the middle.
+            var cases = new[]
+            {
+                (new Span(0.42f, 0.56f), new List<Span> { new Span(0.25f, 0.34f), new Span(0.60f, 0.70f) }),
+                (new Span(0.42f, 0.56f), new List<Span> { new Span(0.20f, 0.30f), new Span(0.31f, 0.40f), new Span(0.63f, 0.80f) }),
+                (new Span(0.05f, 0.20f), new List<Span> { new Span(0.30f, 0.33f), new Span(0.34f, 0.37f) }),
+                (new Span(0.70f, 0.80f), new List<Span> { new Span(0.50f, 0.60f), new Span(0.61f, 0.69f), new Span(0.95f, 1.10f) }),
+            };
+            const float half = Share / 2f;
+            foreach (var (keep, others) in cases)
+            {
+                Assert.IsTrue(VerticalCrop.TryCentre(keep, Share, Margin, others, out var c));
+                var lo = System.Math.Max(half, keep.Max + Margin - half);
+                var hi = System.Math.Min(1f - half, keep.Min - Margin + half);
+                int bestCuts = int.MaxValue;
+                var bestSlide = float.MaxValue;
+                for (var x = lo; x <= hi + 1e-6f; x += 1e-4f)
+                {
+                    var cuts = VerticalCrop.Cuts(x, half, others);
+                    var slide = System.Math.Abs(x - keep.Middle);
+                    if (cuts < bestCuts || (cuts == bestCuts && slide < bestSlide)) { bestCuts = cuts; bestSlide = slide; }
+                }
+                Assert.AreEqual(bestCuts, VerticalCrop.Cuts(c, half, others), $"keeping {keep.Min}..{keep.Max}");
+                Assert.AreEqual(bestSlide, System.Math.Abs(c - keep.Middle), 2e-4, $"keeping {keep.Min}..{keep.Max}");
+                Assert.GreaterOrEqual(c, lo - 1e-5f);
+                Assert.LessOrEqual(c, hi + 1e-5f);
+            }
+        }
+
+        [Test]
+        public void ItNeverGivesUpWhatItKeepsForAWord()
+        {
+            // A word straddling every place the window may go is cut; the kept span is held all the same.
+            var others = new List<Span> { new Span(0.1f, 0.9f) };
+            Assert.IsTrue(VerticalCrop.TryCentre(new Span(0.45f, 0.55f), Share, Margin, others, out var c));
+            Assert.LessOrEqual(c - Share / 2f, 0.45f - Margin + 1e-5f);
+            Assert.GreaterOrEqual(c + Share / 2f, 0.55f + Margin - 1e-5f);
+        }
+
+        [Test]
+        public void SpansWidenAndClipToTheFrame()
+        {
+            var s = Span.None.With(new Span(0.3f, 0.4f)).With(new Span(-0.2f, 0.35f)).With(Span.None);
+            Assert.AreEqual(-0.2f, s.Min, 1e-6);
+            Assert.AreEqual(0.4f, s.Max, 1e-6);
+            Assert.AreEqual(0f, s.InFrame().Min, 1e-6);
+            Assert.IsTrue(Span.None.Empty);
+            Assert.AreEqual(0f, Span.None.Width);
+        }
+    }
+}
