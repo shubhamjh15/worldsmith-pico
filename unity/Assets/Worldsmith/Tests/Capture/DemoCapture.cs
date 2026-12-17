@@ -1065,7 +1065,7 @@ namespace Worldsmith.Tests
                 var (yawFrom, yawTo) = YawsOnDesk(world.Mark, MoreWorldYaws[k].start, MoreWorldYaws[k].end, worldPose);
                 Action<float> worldCamera = t => worldPose(Mathf.Lerp(yawFrom, yawTo, Ease(t)), t);
                 // The turn: from in front, looked down on as the reader looks (TurnPitch), drifting the way the wide shot will.
-                var turnAim = OnBook(0f, 0.02f, 0f);
+                var turnAim = OnBook(0f, TurnAimUp, 0f);
                 var turnSide = Mathf.Sign(yawTo - yawFrom);
                 Action<float> turnCamera = t =>
                 {
@@ -3039,8 +3039,10 @@ namespace Worldsmith.Tests
         // round to the right): the book filled 52% of the frame's width and the frame's far right corner looked past the
         // desk's edge onto the floor (8.7% and 9.0%). Looked down on, the upright leaf stands less high in the frame and
         // the frame's far corners stay on the desk, so the fit can come in. The cut into the rise now changes the angle as
-        // well as the time: a cut, not a jump cut.
-        private const float TurnPitch = 55f, TurnRange = 0.86f, TurnDrift = 6f, TurnCreep = 0.03f;
+        // well as the time: a cut, not a jump cut. Round 16's fourth film came in too far (0.86 m): the book filled 76% to
+        // 93% of the width, the rising leaf left the top of the frame (up to 43% of it) and the New page tab the bottom.
+        // From TurnRange the book fills about two thirds, aimed TurnAimUp over the page so the leaf has the frame's top.
+        private const float TurnPitch = 55f, TurnRange = 1.02f, TurnDrift = 6f, TurnCreep = 0.03f, TurnAimUp = 0.1f;
         /// <summary>The film's last shot: the last world's named page, held this long before the close on its name.</summary>
         private const float EndPageSeconds = 1.5f;
         /// <summary>The close on the last world's name, held this long before the fade (which holds on it too).</summary>
