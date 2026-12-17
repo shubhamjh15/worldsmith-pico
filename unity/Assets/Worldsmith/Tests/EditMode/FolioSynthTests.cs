@@ -134,6 +134,42 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheLeafSlideIsASoftHushThatFollowsTheLeaf()
+        {
+            // Round 22: the new page's leaf turned in silence under the page turn's rustle. Its slide is soft and low (no
+            // hiss, no crackle, no flap), swells in with the leaf and is loudest mid-turn, and is quieter than the rustle.
+            var rate = FolioSynth.SampleRate;
+            for (var seed = 1; seed <= FolioSynth.Takes(FolioSound.LeafSlide); seed++)
+            {
+                var s = FolioSynth.LeafSlide(seed);
+                var name = $"take {seed}";
+                Assert.AreEqual(FolioSynth.LeafSlideSeconds, s.Length / (double)rate, 0.01, name);
+                Assert.Less(Above(s, 5000f), 0.02, $"{name}: share of its energy above 5 kHz");
+                var peak = s.Max(Math.Abs);
+                Assert.Less(s.Take(rate / 50).Max(Math.Abs), 0.3f * peak, $"{name}: its first 20 ms swell in");
+                // Loudest while the leaf moves fastest, in the middle of the turn, not at its ends.
+                var turn = (int)(FolioSynth.LeafSlideTurnSeconds * rate);
+                var middle = Rms(s, turn * 3 / 10, turn * 7 / 10);
+                Assert.Greater(middle, 2.0 * Rms(s, 0, turn / 10), $"{name}: louder mid-turn than as it lifts");
+                Assert.Greater(middle, 4.0 * Rms(s, turn, s.Length), $"{name}: a hush after the leaf, not a flap");
+                // No needle: no sample far from the line between its neighbours, as a crackle would be.
+                for (var i = 1; i + 1 < s.Length; i++)
+                    Assert.Less(Math.Abs(s[i] - 0.5f * (s[i - 1] + s[i + 1])), 0.2f * peak, $"{name} at {i}");
+                Assert.Less(Rms(s, 0, s.Length), Rms(FolioSynth.PageTurn(seed), 0, FolioSynth.PageTurn(seed).Length),
+                            $"{name}: under the page turn's rustle");
+            }
+            CollectionAssert.AreNotEqual(FolioSynth.LeafSlide(1), FolioSynth.LeafSlide(2));
+        }
+
+        private static double Rms(float[] s, int from, int to)
+        {
+            double sum = 0;
+            var n = 0;
+            for (var i = Math.Max(0, from); i < Math.Min(s.Length, to); i++, n++) sum += (double)s[i] * s[i];
+            return n > 0 ? Math.Sqrt(sum / n) : 0;
+        }
+
+        [Test]
         public void TheTickIsRolledOffAboveSixKilohertz()
         {
             // Round 12's film: the card press snapped (its click was bare noise, bright to 20 kHz). Now hardly anything is

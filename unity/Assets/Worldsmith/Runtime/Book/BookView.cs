@@ -106,6 +106,7 @@ namespace Worldsmith.Book
         private float _inkScaleSet = -1f, _inkLineScaleSet = -1f, _inkRevealSet = -1f, _inkDrySet = -1f;
         private float _thinkingInk;      // how far the ink had spread while thinking: creation carries on from there
         private int _thinkingLetters;    // how much of the sentence was already written while thinking
+        private float _thinkingUnseen;   // seconds of the thinking spent with the words held under a new page's leaf
         private IslandBuilder _island;
         private Transform _leafPivot;
         private float _turn = -1f;       // seconds into a page turn, or < 0 when no page is turning
@@ -119,7 +120,8 @@ namespace Worldsmith.Book
         private Transform _oldPage;      // on the leaf: the world and its coast
         private Transform _oldWorld;     // the world itself, under _oldPage
         private readonly List<GameObject> _oldWords = new List<GameObject>(); // copies of the left page's words, lying where they were
-        private readonly List<GameObject> _wordsHeld = new List<GameObject>(); // the new page's own words, out of sight until then
+        private readonly List<GameObject> _wordsHeld = new List<GameObject>(); // the new page's own words and seed cards, out of sight until then
+        private bool _holdingNewPage;    // a new page's leaf is short of upright: what the new page lays out waits (_wordsHeld)
         private Transform _cover;
         private Transform _feather;
         private TextMeshPro _comfortLabel, _newPageLabel, _chronicleLabel;
@@ -459,6 +461,7 @@ namespace Worldsmith.Book
             ClearCards();
             _newLeaf = -1f;
             StopTurn();
+            DropOldPage(); // a new page's turn cut short: nothing stays held out of sight
             SetLiving(false);
             _inkKeyed = false;
             SetInk(0f);
@@ -510,6 +513,7 @@ namespace Worldsmith.Book
             _left.maxVisibleCharacters = 0;
             _thinkingInk = 0f;
             _thinkingLetters = 0;
+            _thinkingUnseen = 0f;
             SetFooter("The ink is finding its shape…");
             SetReading(false);
             SetFolio("");
@@ -635,8 +639,8 @@ namespace Worldsmith.Book
         /// the spine onto the left over NewPageTurnSeconds, easing in and out. The pages beneath already show the new page.
         /// Call it after the page has cleared (the blank page's own state drops a chronicle turn). What LiftOldPage took up
         /// before the page cleared goes over on the leaf: the last world and its inked coast stand on the leaf as it lifts,
-        /// and the left page's old words lie where they were, the new page's words out of sight, until the leaf passes
-        /// upright (OldPageGoesAt), when all of it clears and the new page shows. Round 12 (V5, 1:28.4 and 1:32.8): the
+        /// and the left page's old words lie where they were, the new page's words and seed cards out of sight, until the
+        /// leaf passes upright (OldPageGoesAt), when all of it clears and the new page shows. Round 12 (V5, 1:28.4 and 1:32.8): the
         /// world blinked off a frame before the leaf lifted, so the film turned a blank sheet.
         /// </summary>
         public void TurnToNewPage()
@@ -652,12 +656,21 @@ namespace Worldsmith.Book
                 _oldPage.position += _oldPage.up * OldPageLift;
                 _oldPage.SetParent(_leafPivot, true);
             }
-            if (_oldWords.Count > 0)
-            {
-                // The new page's words wait under the old ones until the leaf is upright, so the two never lie over each other.
-                foreach (var t in LeftWords)
-                    if (t != null && t.gameObject.activeSelf) { t.gameObject.SetActive(false); _wordsHeld.Add(t.gameObject); }
-            }
+            // The new page's words wait (under the old ones, if the old page had any) until the leaf is upright, so the two
+            // never lie over each other; and its seed cards, which stand on the right page under the lifting leaf, wait with
+            // them, so none shows through or under the leaf before it has passed (round 22). DropOldPage shows them.
+            _holdingNewPage = true;
+            foreach (var t in LeftWords)
+                if (t != null && t.gameObject.activeSelf) { t.gameObject.SetActive(false); _wordsHeld.Add(t.gameObject); }
+            foreach (var c in _cards) HoldCard(c);
+        }
+
+        /// <summary>A card the new page lays out while its leaf is short of upright: out of sight until DropOldPage.</summary>
+        private void HoldCard(CardView card)
+        {
+            if (!_holdingNewPage || card == null || !card.gameObject.activeSelf) return;
+            card.gameObject.SetActive(false);
+            _wordsHeld.Add(card.gameObject);
         }
 
         /// <summary>How far (eased, 0 to 1) a new page's leaf has turned when what it carries clears: upright, over the spine.</summary>
@@ -737,6 +750,7 @@ namespace Worldsmith.Book
             _oldWorld = null;
             foreach (var w in _oldWords) if (w != null) Destroy(w);
             _oldWords.Clear();
+            _holdingNewPage = false;
             foreach (var w in _wordsHeld) if (w != null) w.SetActive(true);
             _wordsHeld.Clear();
         }
@@ -1012,6 +1026,8 @@ namespace Worldsmith.Book
                 type = Mathf.Min(type, card.FittingFontSize());
             }
             foreach (var card in _cards) if (card != null) card.SetFontSize(type);
+            // Under a new page's leaf still lifting: they stand up as it passes (TurnToNewPage), not through it.
+            foreach (var card in _cards) HoldCard(card);
         }
 
         // ---- whisper fan ----------------------------------------------------------------------------
@@ -1180,7 +1196,13 @@ namespace Worldsmith.Book
 
         public void ClearCards()
         {
-            foreach (var c in _cards) if (c != null) c.Dismiss();
+            // A card held out of sight under a new page's leaf (HoldCard) can't play its fold away: it simply goes.
+            foreach (var c in _cards)
+                if (c != null)
+                {
+                    if (!c.gameObject.activeSelf) Destroy(c.gameObject);
+                    else c.Dismiss();
+                }
             _cards.Clear();
             _cardsUntil = -1f;
             if (_fanTie != null && !_fanTie.Flying) _fanTie = null; // a card in flight keeps its thread until it lands
@@ -1207,7 +1229,10 @@ namespace Worldsmith.Book
                 var spread = 1f - Mathf.Exp(-_thinking * 0.35f);
                 SetInk(0.15f + 0.25f * spread + 0.03f * Mathf.Sin(_thinking * 3f));
                 _thinkingInk = Mathf.Max(_thinkingInk, _inkSize);
-                _thinkingLetters = Mathf.Min(_left.text.Length, (int)(_thinking / Motion.LetterStagger));
+                // The sentence starts writing itself once it can be seen: held under a new page's leaf (TurnToNewPage), it
+                // would otherwise show up a handful of letters at once as the leaf passes.
+                if (_holdingNewPage) _thinkingUnseen += dt;
+                _thinkingLetters = Mathf.Min(_left.text.Length, (int)(Mathf.Max(0f, _thinking - _thinkingUnseen) / Motion.LetterStagger));
                 _left.maxVisibleCharacters = _thinkingLetters;
             }
 
