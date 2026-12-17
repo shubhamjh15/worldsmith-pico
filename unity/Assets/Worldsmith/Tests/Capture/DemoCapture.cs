@@ -18,6 +18,7 @@ using Worldsmith.Input;
 using Worldsmith.World;
 using TextCover = Worldsmith.Core.Design.TextCover;
 using RainOver = Worldsmith.Core.Design.RainOver;
+using SlipMotion = Worldsmith.Core.Design.SlipMotion;
 
 namespace Worldsmith.Tests
 {
@@ -1040,6 +1041,7 @@ namespace Worldsmith.Tests
 
             FinishCrop();
             LogTextCheck();
+            LogSlipMotion();
             LogSubjects();
             Debug.Log($"[DemoCapture] Crowding: heads looked at in {_crowdFrames} wide frames, overlapping in {_crowdSeen}; " +
                       $"{_crowdLasting.Count} pairs lasted more than {Worldsmith.Core.Design.Crowding.HeadOverlapFrames} frames" +
@@ -1064,6 +1066,8 @@ namespace Worldsmith.Tests
             if (_crowdLasting.Count > 0)
                 failures.Add($"Crowding: {_crowdLasting.Count} pairs of villagers' heads overlapped by more than {Worldsmith.Core.Design.Crowding.HeadOverlapMost:P0} " +
                              $"for more than {Worldsmith.Core.Design.Crowding.HeadOverlapFrames} frames in a wide: {string.Join("; ", _crowdLasting)}");
+            if (_slipJumps.Count > 0)
+                failures.Add($"Slip motion: {_slipJumps.Count} times a whole slip moved more than {SlipMotion.MostShare:P0} of the frame's width in one frame: {string.Join("; ", _slipJumps)}");
             if (failures.Count > 0) Assert.Fail("[DemoCapture] " + string.Join(" | ", failures));
         }
 
@@ -1210,6 +1214,7 @@ namespace Worldsmith.Tests
                 if (fit) NoteSubjects();
                 if (fit) NoteCrowd();
                 CheckText();
+                CheckSlipMotion();
                 if (_faithWatching) NoteFaithAnswer();
                 afterFrame?.Invoke(i);
                 Write(_frameRt, _frameTex, Path.Combine(_frames, $"f{_frame++:00000}.jpg"), jpg: true);
@@ -3178,6 +3183,15 @@ namespace Worldsmith.Tests
                 _faithSeen = 0;
                 _faithWords = 0;
                 Debug.Log($"[DemoCapture] Faith: {_faithAsker} asks {_faithAskedOf} what it means at frame {_frame}.");
+                // Asked before the night shot (the village's clock is past dusk before the film's sky is: the night shot
+                // lights the evening over its first half), the question is kept down: the close asks it on its first frame
+                // after dark, word for word (FaithAskInClose). Round 12's film showed it for 1.0 s, small, in the rainbow
+                // wide before the shrine cut (0:54.5), an echo of the close's question.
+                if (!_faithNight && _faithAskerView != null && _faithAskerView.Speaking)
+                {
+                    WorldsmithApp.HushVillager(_faithAskerView);
+                    Debug.Log($"[DemoCapture] Faith: the question is kept down until the close asks it after dark ({_shotName}, frame {_frame}).");
+                }
                 // Asked in the night: the village holds its turns, so the answer (the one asked's next turn) waits for the
                 // close, which asks the question again on screen and then lets the village answer (FaithCallAnswer).
                 if (_faithNight) FaithHoldVillage("until the close has asked the question");
@@ -4987,6 +5001,68 @@ namespace Worldsmith.Tests
                 if (mid >= word.X0 && mid <= word.X1) sb.Append(c.character);
             }
             return sb.Length > 0 ? sb.ToString() : Snippet(text);
+        }
+
+        // ---- slips that jump --------------------------------------------------------------------------------
+        // Round 12's faith answer leapt about 40% of the frame's width in one frame while it was being read (1:09.2), and
+        // nothing checked a slip's motion. Every frame, each villager's slip that is whole (unrolled, its words up) and on
+        // screen is followed from the frame before: where it stood then and where it stands now, both seen from the camera
+        // as it is now, so the camera's own move is not counted against it (SlipMotion). A step of more than
+        // SlipMotion.MostShare of the frame's width fails the film. A cut starts afresh: the slips are placed again for it.
+
+        private readonly Dictionary<VillagerView, (Vector3 centre, string words)> _slipWas = new Dictionary<VillagerView, (Vector3, string)>();
+        private readonly Dictionary<VillagerView, (Vector3 centre, string words)> _slipNow = new Dictionary<VillagerView, (Vector3, string)>();
+        private readonly List<string> _slipJumps = new List<string>();
+        private int _slipSteps;
+        private float _slipStepMost;
+        private string _slipStepMostAt;
+
+        private void CheckSlipMotion()
+        {
+            if (_cam == null) return;
+            if (_frame == _shotStart) _slipWas.Clear();
+            var aspect = _cam.aspect > 0f ? _cam.aspect : FrameW / (float)FrameH;
+            _slipNow.Clear();
+            foreach (var v in VillagerView.Live)
+            {
+                if (v == null || !v.Speaking || v.SlipOpen < 1f) continue;
+                var centre = v.SpeechCentre;
+                var now = _cam.WorldToViewportPoint(centre);
+                if (now.z <= _cam.nearClipPlane || now.x < 0f || now.x > 1f || now.y < 0f || now.y > 1f) continue;
+                var caption = CaptionOf(v);
+                var words = caption != null ? caption.text : null;
+                if (_slipWas.TryGetValue(v, out var was) && was.words == words)
+                {
+                    var then = _cam.WorldToViewportPoint(was.centre);
+                    if (then.z > _cam.nearClipPlane)
+                    {
+                        var step = SlipMotion.Step(then.x, then.y, now.x, now.y, aspect);
+                        _slipSteps++;
+                        var said = caption != null ? Snippet(caption) : "";
+                        if (step > _slipStepMost)
+                        {
+                            _slipStepMost = step;
+                            _slipStepMostAt = $"{_shotName}, frame {_frame}, {v.name}";
+                        }
+                        if (SlipMotion.Jumps(step))
+                        {
+                            var told = $"{_shotName}: {v.name}'s slip \"{said}\" moved {step:P1} of the frame's width in one frame (frame {_frame})";
+                            _slipJumps.Add(told);
+                            Debug.LogWarning($"[DemoCapture] Slip motion: fails the film: {told}.");
+                        }
+                    }
+                }
+                _slipNow[v] = (centre, words);
+            }
+            _slipWas.Clear();
+            foreach (var kv in _slipNow) _slipWas[kv.Key] = kv.Value;
+        }
+
+        private void LogSlipMotion()
+        {
+            Debug.Log($"[DemoCapture] Slip motion: whole slips followed over {_slipSteps} frame steps, at most {_slipStepMost:P1} of the frame's width in one frame" +
+                      $"{(_slipStepMostAt != null ? $" ({_slipStepMostAt})" : "")}; {_slipJumps.Count} moved more than {SlipMotion.MostShare:P0}" +
+                      $"{(_slipJumps.Count > 0 ? ": " + string.Join("; ", _slipJumps) : "")}.");
         }
 
         /// <summary>The text's glyphs as a viewport rectangle (0..1 across the frame), from its four corners.</summary>

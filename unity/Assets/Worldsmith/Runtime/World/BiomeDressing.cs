@@ -636,6 +636,35 @@ namespace Worldsmith.World
             return IslandShape.Eruption(_world, clock);
         }
 
+        // A puff's life (seconds), size (metres across) and rise (metres a second), calm and erupting, and how far each is
+        // spread at random above that (size and the rest); where it starts round the crater's middle; how it drifts
+        // downwind, sways and comes toward the front as it rises; and how much it swells over its life.
+        private const float PuffLifeCalm = 3.2f, PuffLifeErupting = 4.6f, PuffSizeCalm = 0.011f, PuffSizeErupting = 0.03f;
+        private const float PuffRiseCalm = 0.011f, PuffRiseErupting = 0.032f, PuffSpread = 1.15f, PuffSizeSpread = 1.2f;
+        private const float PuffJitter = 0.002f, PuffDrift = 0.004f, PuffSway = 0.0015f, PuffToward = 0.0015f, PuffSwell = 0.6f;
+
+        /// <summary>
+        /// The room the volcano's smoke can take over the next puffs' lives, as a box in this transform's space: from the
+        /// crater up as high as the tallest puff can rise, downwind as far as it can drift, and half the widest puff
+        /// round all of that (a puff turns to face the eye, so it is as wide every way). False with no volcano, or before
+        /// it smokes. Round 12's film hung the faith answer over the volcano where a puff was not yet, and 0.8 s into the
+        /// read the slip leapt 40% of the frame to get out of the puff's way: a slip looks at where the smoke will be
+        /// (VillagerView), not only where it is, when it picks its side.
+        /// </summary>
+        public bool PlumeBox(out Bounds box)
+        {
+            box = default;
+            if (!_volcano || !_live) return false;
+            var e = Mathf.Clamp01(Eruption());
+            var life = Mathf.Lerp(PuffLifeCalm, PuffLifeErupting, e) * PuffSpread;
+            var rise = Mathf.Lerp(PuffRiseCalm, PuffRiseErupting, e) * PuffSpread * life;
+            var half = Mathf.Lerp(PuffSizeCalm, PuffSizeErupting, e) * PuffSizeSpread * (1f + PuffSwell) * 0.54f; // the blot's wobble
+            var min = _crater + new Vector3(-PuffJitter - PuffSway - half, -half, -PuffJitter - half);
+            var max = _crater + new Vector3(PuffJitter + PuffSway + PuffDrift * life + half, rise + half, PuffJitter + PuffToward * life + half);
+            box = new Bounds((min + max) * 0.5f, max - min);
+            return true;
+        }
+
         private void AnimateSmoke(float dt, float time)
         {
             var e = Eruption();
@@ -648,10 +677,10 @@ namespace Worldsmith.World
                 {
                     if (_puffAge[i] >= 0f) continue;
                     _puffAge[i] = 0f;
-                    _puffLife[i] = Mathf.Lerp(3.2f, 4.6f, e) * Random.Range(0.85f, 1.15f);
-                    _puffSize[i] = Mathf.Lerp(0.011f, 0.03f, e) * Random.Range(0.8f, 1.2f);
-                    _puffRise[i] = Mathf.Lerp(0.011f, 0.032f, e) * Random.Range(0.85f, 1.15f);
-                    _puffFrom[i] = _crater + new Vector3(Random.Range(-0.002f, 0.002f), 0f, Random.Range(-0.002f, 0.002f));
+                    _puffLife[i] = Mathf.Lerp(PuffLifeCalm, PuffLifeErupting, e) * Random.Range(0.85f, PuffSpread);
+                    _puffSize[i] = Mathf.Lerp(PuffSizeCalm, PuffSizeErupting, e) * Random.Range(0.8f, PuffSizeSpread);
+                    _puffRise[i] = Mathf.Lerp(PuffRiseCalm, PuffRiseErupting, e) * Random.Range(0.85f, PuffSpread);
+                    _puffFrom[i] = _crater + new Vector3(Random.Range(-PuffJitter, PuffJitter), 0f, Random.Range(-PuffJitter, PuffJitter));
                     var dark = Color.Lerp(FolioPalette.InkDim, FolioPalette.Ink, 0.35f);
                     Tint(_puffRenderer[i], Color.Lerp(FolioPalette.Paper, dark, Mathf.Clamp01(e * 0.85f + Random.Range(-0.08f, 0.08f))));
                     _puff[i].gameObject.SetActive(true);
@@ -674,10 +703,10 @@ namespace Worldsmith.World
                 var t = _puff[i];
                 var age = _puffAge[i];
                 // Rises, drifts downwind, swells quickly, then shrinks away (paper can't fade, it folds).
-                t.localPosition = _puffFrom[i] + new Vector3(0.004f * age + 0.0015f * Mathf.Sin(age * 2f + i), _puffRise[i] * age, 0.0015f * age);
+                t.localPosition = _puffFrom[i] + new Vector3(PuffDrift * age + PuffSway * Mathf.Sin(age * 2f + i), _puffRise[i] * age, PuffToward * age);
                 var grow = 1f - (1f - Mathf.Clamp01(u * 3f)) * (1f - Mathf.Clamp01(u * 3f));
                 var shrink = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.65f, 1f, u));
-                var size = _puffSize[i] * (0.35f + 0.65f * grow) * shrink * (1f + 0.6f * u);
+                var size = _puffSize[i] * (0.35f + 0.65f * grow) * shrink * (1f + PuffSwell * u);
                 t.localScale = new Vector3(size, 0.0012f, size);
                 if (cam != null)
                 {

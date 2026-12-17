@@ -7,7 +7,7 @@ namespace Worldsmith.Tests
     /// <summary>
     /// Rain in front of a slip's words is drawn over them only when it is drawn after the slip (RainOver.Order), and a drop
     /// counts only where its streak, seen from the eye, crosses a word (RainOver.Over). The film's text check uses both, so
-    /// round 12's striped "Listen. Rain on the roofs." fails it.
+    /// round 12's striped "Listen. Rain on the roofs." fails it; and a whole slip may not jump in one frame (SlipMotion).
     /// </summary>
     public class RainOverTests
     {
@@ -102,6 +102,22 @@ namespace Worldsmith.Tests
             // Nothing that isn't a number counts.
             Assert.AreEqual(-1, RainOver.Over(Eye, P(float.NaN, 0f, -0.5f), P(0.02f, 0.03f, -0.5f), 0.001f, 0f, lines, words));
             Assert.AreEqual(-1, RainOver.Over(Eye, P(0.02f, 0.01f, -0.5f), P(0.02f, 0.03f, -0.5f), 0.001f, 0f, null, words));
+        }
+
+        [Test]
+        public void AWholeSlipThatJumpsFortyPercentAcrossTheFrameFailsTheFilm()
+        {
+            // Round 12's faith answer: from above the volcano to the middle of the frame in one frame (1:09.2).
+            var jump = SlipMotion.Step(0.22f, 0.7f, 0.62f, 0.68f, 16f / 9f);
+            Assert.AreEqual(0.4f, jump, 0.01f);
+            Assert.IsTrue(SlipMotion.Jumps(jump));
+            // A slip that follows its speaker a few pixels a frame is steady.
+            Assert.IsFalse(SlipMotion.Jumps(SlipMotion.Step(0.5f, 0.5f, 0.505f, 0.503f, 16f / 9f)));
+            // Up the frame counts for less of the width in a wide frame: 3% of the height is 1.7% of the width.
+            Assert.AreEqual(0.03f * 9f / 16f, SlipMotion.Step(0.5f, 0.5f, 0.5f, 0.53f, 16f / 9f), 1e-5f);
+            Assert.IsFalse(SlipMotion.Jumps(SlipMotion.MostShare), "exactly the most is allowed");
+            Assert.AreEqual(0f, SlipMotion.Step(float.NaN, 0f, 0f, 0f, 1f));
+            Assert.AreEqual(0f, SlipMotion.Step(0f, 0f, 1f, 0f, 0f));
         }
     }
 }
