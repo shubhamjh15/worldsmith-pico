@@ -34,7 +34,7 @@ namespace Worldsmith.Tests
     /// and the gaze comes from a tiny "viewer" camera that GazeInput reads as the player's head.
     /// Time is locked to 30 frames a second, so the footage is smooth however slow the machine renders, and the
     /// sound is recorded in step with it (FilmSound): capture/audio.wav, which the workflow lays under the video.
-    /// What it can't show is passthrough: the island sits on a plain dark table instead of a real room,
+    /// What it can't show is passthrough: the island sits on a plain walnut table instead of a real room,
     /// and every frame is labelled an in-engine render where it is used.
     ///
     /// Run it from the Test Runner (PlayMode, category Capture) or in CI with .github/workflows/capture.yml.
@@ -46,12 +46,17 @@ namespace Worldsmith.Tests
         private const int FrameW = 2560, FrameH = 1440;   // downscaled to 1080p by ffmpeg, which smooths every edge
         private const int StillW = 3840, StillH = 2160;
         private const float TableSize = 40f;
-        private static readonly Color TableColour = new Color(0.23f, 0.19f, 0.17f);
-        // The room for the expansion shots: a desk in a lighter oak, so it reads as a desk against the room and the drop
-        // beyond its edge, and a floor well below it, darker than anything on the desk but never black: round 21's floor
+        // The desk the atlas lies on, one walnut all film: round 21's judges saw it change from espresso (66, 51, 44) in act
+        // one to tan (135, 95, 65) in the coda, two colours (0.23 for the endless table, 0.50 once the room opened). Now
+        // the endless table and the room's desk are one colour, between the two, painted the same way (PaintDesk): lit as
+        // the room with a little light of its own, so the sun's angle and the hour move it little.
+        private static readonly Color DeskColour = new Color(0.34f, 0.26f, 0.19f);
+        // The camera's clear colour, should anything show past the endless table: the desk's own colour seen far off.
+        private const float DeskHorizon = 0.8f;
+        // The room for the expansion shots: the desk, so it reads as a desk against the room and the drop beyond its
+        // edge, and a floor well below it, darker than anything on the desk but never black: round 21's floor
         // (0.075) went to black under the dawn light and read as a void, 21% of the bridge shot's first frame. Lit as the
         // room (FolioMaterials.LitAsRoom) and with a little light of its own (RoomGlow), it stays dark boards at every hour.
-        private static readonly Color DeskColour = new Color(0.50f, 0.37f, 0.26f);
         private static readonly Color FloorColour = new Color(0.15f, 0.125f, 0.11f);
         // The room's walls round the desk (PaperRoom): card panels in a muted warm paper, every other one a shade darker
         // as the panels of a folding screen are, with an ink seam between them, a dark skirting board, a paler band of card
@@ -1136,7 +1141,7 @@ namespace Worldsmith.Tests
             }
         }
 
-        /// <summary>A plain dark table and a soft fill, so the paper reads the way it does on a real desk.</summary>
+        /// <summary>A plain walnut table, lit evenly (PaintDesk), so the paper reads the way it does on a real desk.</summary>
         private void BuildSet()
         {
             var table = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -1153,18 +1158,13 @@ namespace Worldsmith.Tests
             table.transform.localScale = new Vector3(TableSize, 0.04f, TableSize);
             var r = table.GetComponent<Renderer>();
             r.sharedMaterial = FolioMaterials.Paper;
-            var block = new MaterialPropertyBlock();
-            block.SetColor("_BaseColor", TableColour); // walnut, a shade warmer than the ink
-            // The paper shader darkens toward grazing angles; across a 40 m table that reads as a black band
-            // behind low shots (the outpost), so the table gets none.
-            if (r.sharedMaterial != null && r.sharedMaterial.HasProperty("_EdgeDarken")) block.SetFloat("_EdgeDarken", 0f);
-            r.SetPropertyBlock(block);
+            PaintDesk(r);
 
             var go = new GameObject("Capture camera");
             _cam = go.AddComponent<Camera>();
             _cam.clearFlags = CameraClearFlags.SolidColor;
-            // Should anything still show past the table, it is the table's own shaded colour, not black.
-            _cam.backgroundColor = new Color(0.24f, 0.185f, 0.165f);
+            // Should anything still show past the table, it is the table's own colour seen far off, not black.
+            _cam.backgroundColor = new Color(DeskColour.r * DeskHorizon, DeskColour.g * DeskHorizon, DeskColour.b * DeskHorizon);
             _cam.fieldOfView = 32f;
             _cam.aspect = FrameW / (float)FrameH; // frames and stills are both 16:9
             _cam.nearClipPlane = 0.01f;
@@ -6271,9 +6271,6 @@ namespace Worldsmith.Tests
             const float deskTopY = -0.0145f;
             _table.localScale = new Vector3(deskEdge - deskLeft, deskThick, deskFar - deskNear);
             _table.localPosition = new Vector3((deskEdge + deskLeft) * 0.5f, deskTopY - deskThick * 0.5f, (deskFar + deskNear) * 0.5f);
-            var block = new MaterialPropertyBlock();
-            block.SetColor("_BaseColor", DeskColour);
-            _table.GetComponent<Renderer>().SetPropertyBlock(block);
 
             // The desk's open edge: its side a shade darker than its top, and an ink line along the top of that side,
             // so the edge the bridge leaves over reads as one clean drawn line.
@@ -6281,6 +6278,7 @@ namespace Worldsmith.Tests
             var midZ = (deskFar + deskNear) * 0.5f;
             var side = SetPiece("Capture desk side", new Vector3(0.002f, deskThick, depth), book.TransformPoint(new Vector3(deskEdge + 0.0008f, deskTopY - deskThick * 0.5f, midZ)), new Color(DeskColour.r * 0.62f, DeskColour.g * 0.62f, DeskColour.b * 0.62f));
             side.transform.rotation = book.rotation;
+            RoomPaper(side.GetComponent<Renderer>());
             var ink = SetPiece("Capture desk edge", new Vector3(0.0034f, 0.0045f, depth), book.TransformPoint(new Vector3(deskEdge + 0.0006f, deskTopY - 0.0021f, midZ)), new Color(0.12f, 0.105f, 0.12f));
             ink.transform.rotation = book.rotation;
 
@@ -6347,6 +6345,21 @@ namespace Worldsmith.Tests
             r.shadowCastingMode = ShadowCastingMode.Off;
             var block = new MaterialPropertyBlock();
             block.SetColor("_BaseColor", colour);
+            r.SetPropertyBlock(block);
+            RoomPaper(r);
+        }
+
+        /// <summary>
+        /// The desk's paint, the same for the endless table of act one and the room's desk after it, so it reads as one table
+        /// all film: DeskColour, as paper that belongs to the room (RoomPaper). The paper shader darkens toward grazing
+        /// angles, which across a 40 m table read as a black band behind low shots (the outpost); RoomPaper takes that off.
+        /// </summary>
+        private static void PaintDesk(Renderer r)
+        {
+            if (r == null) return;
+            var block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(block);
+            block.SetColor("_BaseColor", DeskColour);
             r.SetPropertyBlock(block);
             RoomPaper(r);
         }
