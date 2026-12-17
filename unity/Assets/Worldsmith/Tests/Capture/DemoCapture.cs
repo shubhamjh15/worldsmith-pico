@@ -4396,6 +4396,11 @@ namespace Worldsmith.Tests
         private const float LandmarkTopSafe = 0.05f, LandmarkLiftMost = 4f, LandmarkFromLeast = 1.15f;
         // A villager more than this share of its width past the frame's left or right edge, and not wholly out, is cut.
         private const float LandmarkEdgeCut = 0.15f;
+        // By the frame's bottom or top a villager may lose far less (round 17, V5: the reef push's last 8 frames took an
+        // orange villager's feet, which 15% let through: feet are a small share of a villager's height and a big share of
+        // how it reads). Its box is padded for a hat's brim and a satchel (LandmarkVillagerPad of its width each way, and the
+        // same share of its height over its head) and kept under the soles' shadow line.
+        private const float LandmarkEdgeCutUpDown = 0.03f, LandmarkVillagerPad = 0.4f;
         // A building more than this share of its box's width past the frame's left or right edge, and not wholly out, is
         // cut (its box is looser than the building, so the share is kept below a villager's).
         private const float LandmarkBuildingCut = 0.1f;
@@ -4528,13 +4533,16 @@ namespace Worldsmith.Tests
                 {
                     var shift = pass == 0 ? Vector3.zero : step;
                     _landmarkPoints.Clear();
-                    var half = right * Mathf.Max(0.002f, v.FootRadius);
-                    _landmarkPoints.Add(v.transform.position + shift - half);
-                    _landmarkPoints.Add(v.transform.position + shift + half);
-                    _landmarkPoints.Add(v.HeadTop + shift - half);
-                    _landmarkPoints.Add(v.HeadTop + shift + half);
+                    var half = right * Mathf.Max(0.002f, v.FootRadius * (1f + LandmarkVillagerPad));
+                    var tall = v.HeadTop - v.transform.position;
+                    var foot = v.transform.position + shift - tall * 0.04f;
+                    var top = v.HeadTop + shift + tall * (LandmarkVillagerPad * 0.25f);
+                    _landmarkPoints.Add(foot - half);
+                    _landmarkPoints.Add(foot + half);
+                    _landmarkPoints.Add(top - half);
+                    _landmarkPoints.Add(top + half);
                     if (!ViewRect(_landmarkPoints, out var r)) continue;
-                    var cut = CutBy(Grow(r), LandmarkEdgeCut, topOrBottom);
+                    var cut = CutBy(Grow(r), LandmarkEdgeCut, topOrBottom, LandmarkEdgeCutUpDown);
                     if (cut != null) return cut.Length == 0 ? v.name : $"{v.name} (by the frame's {cut})";
                 }
             }
@@ -4546,12 +4554,12 @@ namespace Worldsmith.Tests
         /// side, "bottom" or "top" (only with <paramref name="topOrBottom"/>), or null for none. A box wholly off the frame,
         /// across or up and down, is out, not cut.
         /// </summary>
-        private static string CutBy(Rect r, float most, bool topOrBottom)
+        private static string CutBy(Rect r, float most, bool topOrBottom, float upDownMost = -1f)
         {
             if (r.width <= 1e-5f || r.yMax < 0f || r.yMin > 1f || r.xMax < 0f || r.xMin > 1f) return null;
             if (Worldsmith.Core.Design.EdgeCut.IsCut(Worldsmith.Core.Design.EdgeCut.OutAcross(r.xMin, r.xMax), most)) return "";
             if (!topOrBottom || r.height <= 1e-5f) return null;
-            if (!Worldsmith.Core.Design.EdgeCut.IsCut(Worldsmith.Core.Design.EdgeCut.OutUpDown(r.yMin, r.yMax), most)) return null;
+            if (!Worldsmith.Core.Design.EdgeCut.IsCut(Worldsmith.Core.Design.EdgeCut.OutUpDown(r.yMin, r.yMax), upDownMost >= 0f ? upDownMost : most)) return null;
             return Worldsmith.Core.Design.EdgeCut.ByBottom(r.yMin, r.yMax) ? "bottom" : "top";
         }
 
