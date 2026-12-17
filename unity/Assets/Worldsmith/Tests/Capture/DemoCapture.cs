@@ -2973,8 +2973,12 @@ namespace Worldsmith.Tests
             watch.Turning++;
             if (book.LeafPaper != null && book.LeafPaper.enabled && book.LeafPaper.gameObject.activeInHierarchy)
             {
+                // The leaf's own box, turned with it: the world-aligned box round a leaf half over stood far past the paper's
+                // corners and counted sky as leaf.
                 _leafPoints.Clear();
-                AddCorners(book.LeafPaper.bounds, _leafPoints);
+                var leafMesh = book.LeafPaper.GetComponent<MeshFilter>();
+                if (leafMesh != null && leafMesh.sharedMesh != null) AddCorners(leafMesh.sharedMesh.bounds, book.LeafPaper.transform, _leafPoints);
+                else AddCorners(book.LeafPaper.bounds, _leafPoints);
                 if (ViewportBox(_leafPoints, out var box))
                 {
                     var outShare = 1f - InsideShare(box);
