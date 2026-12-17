@@ -5748,8 +5748,8 @@ namespace Worldsmith.Tests
                 total += kv.Value;
                 sb.Append(sb.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value);
             }
-            Debug.Log($"[DemoCapture] Vertical: {_cropShots - _cropWide} of {_cropShots} shots cropped to 9:16 ({_cropShots - _cropWide - _cropSlip - _cropSubject} " +
-                      $"round all they show, {_cropSubject} round their subject, {_cropSlip} round a speech slip and its speaker), {_cropWide} letterboxed whole.");
+            Debug.Log($"[DemoCapture] Vertical: {_cropShots - _cropWide - _cropSquare} of {_cropShots} shots cropped to 9:16 ({_cropShots - _cropWide - _cropSquare - _cropSlip - _cropSubject} " +
+                      $"round all they show, {_cropSubject} round their subject, {_cropSlip} round a speech slip and its speaker), {_cropSquare} cropped square, {_cropWide} letterboxed whole.");
             Debug.Log($"[DemoCapture] Text check: {total} problem sightings in {_textChecks} checked frames ({_textLogged.Count} distinct)" +
                       $"{(total > 0 ? ": " + sb : "")}; {_slipsHushed} cut slips taken down; labels: {_labelsPlanned} kept off for whole shots, " +
                       $"{_labelsKeptDown} kept down as they appeared, {_labelsDropped} taken down mid-shot" +
@@ -5773,17 +5773,25 @@ namespace Worldsmith.Tests
         // side go too (round 21's vertical letterboxed 19 of 28 shots, the gaze, reply and faith closes among them). The
         // window slides as far as it may to cut no other word in half. A shot no window holds, a book wide or a slip far
         // from its speaker, keeps the whole frame letterboxed over a blur ("wide"). Each line: "label start end crop
-        // centre why" (centre 0 to 1 across, why "view", "subject" or "slip") or "label start end wide".
+        // centre why" (centre 0 to 1 across, why "view", "subject" or "slip"), "label start end square centre" (no 9:16
+        // window holds it but a square one does: SquareShare) or "label start end wide".
         // Round 11's vertical was the 16:9 frame letterboxed for the whole film.
 
         /// <summary>A 9:16 crop of the full frame height, as a share of the frame's width.</summary>
         private const float CropShare = FrameH * 9f / 16f / FrameW;
+        /// <summary>
+        /// A square crop of the full frame height, as a share of the frame's width: the second choice for a shot no 9:16
+        /// window holds. It fills the vertical cut's full width, 1080 by 1080 over the blur, where the whole 16:9 frame
+        /// letterboxed fills 1080 by 608 (round 22's vertical letterboxed 17 of 28 shots, nearly every book wide and close
+        /// among them, though most keep under 0.55 of the frame's width).
+        /// </summary>
+        private const float SquareShare = FrameH / (float)FrameW;
         private const float CropMargin = 0.015f;
         private const float AimHalf = 0.06f;
         /// <summary>A speaker's figure is kept this many foot radii either side of its middle (arms, a tool in hand).</summary>
         private const float CropBodyReach = 1.6f;
         private string _cropLabel;
-        private int _cropStart = -1, _cropShots, _cropWide, _cropSlip, _cropSubject;
+        private int _cropStart = -1, _cropShots, _cropWide, _cropSlip, _cropSubject, _cropSquare;
         private float _cropMin, _cropMax;
         private bool _cropBook;   // the shot kept the book in frame (FitBook) at some point: its page words are its subject
         // What the shot showed, as spans across the frame over all its checked frames: speech slips' paper with their
@@ -5882,13 +5890,25 @@ namespace Worldsmith.Tests
                                           || VerticalCrop.TryCentre(slips, CropShare, CropMargin, _cropOthers, out centre)))
                     why = "slip";
             }
+            // No 9:16 window holds it: a square one, round all it keeps in view, or for a close-up round its subject or
+            // its slip and speaker, as above.
+            if (why == null)
+            {
+                var slips = _cropSlips;
+                if (VerticalCrop.TryCentre(view, SquareShare, CropMargin, _cropOthers, out centre)
+                    || (!_cropBook && VerticalCrop.TryCentre(slips.With(aim).With(_cropWorld).With(_cropCards), SquareShare, CropMargin, _cropOthers, out centre))
+                    || (!_cropBook && !slips.Empty && VerticalCrop.TryCentre(slips.With(_cropCards), SquareShare, CropMargin, _cropOthers, out centre)))
+                    why = "square";
+            }
             _cropShots++;
             if (why == null) _cropWide++;
+            else if (why == "square") _cropSquare++;
             else if (why == "slip") _cropSlip++;
             else if (why == "subject") _cropSubject++;
-            var line = why != null
-                ? $"{_cropLabel} {start} {_frame} crop {centre.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)} {why}"
-                : $"{_cropLabel} {start} {_frame} wide";
+            var at = centre.ToString("F4", System.Globalization.CultureInfo.InvariantCulture);
+            var line = why == null ? $"{_cropLabel} {start} {_frame} wide"
+                : why == "square" ? $"{_cropLabel} {start} {_frame} square {at}"
+                : $"{_cropLabel} {start} {_frame} crop {at} {why}";
             File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "crops.txt"), line + "\n");
             if (why == "slip" || why == "subject")
             {
@@ -5897,6 +5917,9 @@ namespace Worldsmith.Tests
                 Debug.Log($"[DemoCapture] Vertical: {_cropLabel} shows {_cropMin:F2} to {_cropMax:F2} across the frame; cropped at {centre:F2} round " +
                           $"{round}{(cut > 0 ? $", {cut} other text(s) cut at the crop's edge" : "")}.");
             }
+            else if (why == "square")
+                Debug.Log($"[DemoCapture] Vertical: {_cropLabel} keeps {_cropMin:F2} to {_cropMax:F2} across the frame, wider than a 9:16 crop; " +
+                          $"cropped square at {centre:F2}{(VerticalCrop.Cuts(centre, SquareShare * 0.5f, _cropOthers) is var sc && sc > 0 ? $", {sc} other text(s) cut at the crop's edge" : "")}.");
             else if (why == null)
                 Debug.Log($"[DemoCapture] Vertical: {_cropLabel} keeps {_cropMin:F2} to {_cropMax:F2} across the frame, wider than a 9:16 crop" +
                           $"{(_cropBook ? " (a book wide)" : _cropSlips.Empty ? "" : $"; its slip and speaker span {_cropSlips.Min:F2} to {_cropSlips.Max:F2}")}; letterboxed.");

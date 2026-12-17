@@ -295,6 +295,8 @@ jobs:
               # "label start end wide", "label start end crop centre why", or (before round 22) without the why.
               if t[-1] == "wide" and len(t) >= 4:
                   start, end, centre, why = int(t[-3]), int(t[-2]), None, "wide"
+              elif len(t) >= 5 and t[-2] == "square":
+                  start, end, centre, why = int(t[-4]), int(t[-3]), float(t[-1]), "square"
               elif len(t) >= 6 and t[-3] == "crop":
                   start, end, centre, why = int(t[-5]), int(t[-4]), float(t[-2]), t[-1]
               elif len(t) >= 5 and t[-2] == "crop":
@@ -313,18 +315,38 @@ jobs:
               if c != b:
                   sys.exit("crops.txt has a gap or an overlap at frame %d" % b)
           # The crop's centre across the frame, frame by frame (n counts from 0); wide shots crop the middle, unseen.
-          centre = "+".join("between(n,%d,%d)*%.4f" % (a, b - 1, c if c is not None else 0.5) for a, b, c, _ in shots)
-          wide = "+".join("between(n,%d,%d)" % (a, b - 1) for a, b, c, _ in shots if c is None)
+          # Square shots ("square": no 9:16 window holds them, a square one does) fill the vertical's width, 1080 by 1080,
+          # over the same blur, centred across the 16:9 frame where crops.txt says.
+          tall_at = lambda c, w: c if c is not None and w != "square" else 0.5
+          square_at = lambda c, w: c if w == "square" else 0.5
+          centre = "+".join("between(n,%d,%d)*%.4f" % (a, b - 1, tall_at(c, w)) for a, b, c, w in shots)
+          square_centre = "+".join("between(n,%d,%d)*%.4f" % (a, b - 1, square_at(c, w)) for a, b, c, w in shots)
+          wide = "+".join("between(n,%d,%d)" % (a, b - 1) for a, b, c, w in shots if w == "wide")
+          square = "+".join("between(n,%d,%d)" % (a, b - 1) for a, b, c, w in shots if w == "square")
           tall = "crop=w=trunc(ih*9/16/2)*2:h=ih:x='clip((%s)*iw-ow/2,0,iw-ow)':y=0,scale=1080:1920:flags=lanczos" % centre
-          box = "[b]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=12:2,eq=brightness=-0.08:saturation=0.8,scale=1080:1920:flags=bicubic[back];[f]scale=1080:-2:flags=lanczos[front];[back][front]overlay=(W-w)/2:(H-h)/2[box]"
+          blur = "scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=12:2,eq=brightness=-0.08:saturation=0.8,scale=1080:1920:flags=bicubic"
+          parts = ["[c]%s[tall]" % tall]
+          backs = (1 if wide else 0) + (1 if square else 0)
+          if backs:
+              parts.append("[b]%s%s" % (blur, "[back0]" if backs == 1 else ",split=2[back0][back1]"))
+          last, nb = "tall", 0
           if wide:
-              print("[0:v]split=3[c][f][b];[c]%s[tall];%s;[tall][box]overlay=0:0:enable='%s',format=yuv420p[v]" % (tall, box, wide))
-          else:
-              print("[0:v]%s,format=yuv420p[v]" % tall)
+              parts.append("[f]scale=1080:-2:flags=lanczos[front];[back%d][front]overlay=(W-w)/2:(H-h)/2[box]" % nb)
+              parts.append("[%s][box]overlay=0:0:enable='%s'[t1]" % (last, wide))
+              last, nb = "t1", nb + 1
+          if square:
+              parts.append("[q]crop=w=trunc(ih/2)*2:h=ih:x='clip((%s)*iw-ow/2,0,iw-ow)':y=0,scale=1080:1080:flags=lanczos[sqf];"
+                           "[back%d][sqf]overlay=0:(H-h)/2[sq]" % (square_centre, nb))
+              parts.append("[%s][sq]overlay=0:0:enable='%s'[t2]" % (last, square))
+              last = "t2"
+          outs = "[c]" + ("[f]" if wide else "") + ("[q]" if square else "") + ("[b]" if backs else "")
+          n_out = len(outs) // 3
+          head = "[0:v]split=%d%s" % (n_out, outs) if n_out > 1 else "[0:v]null[c]"
+          print(";".join([head] + parts) + ";[%s]format=yuv420p[v]" % last)
           count = lambda w: sum(1 for s in shots if s[3] == w)
-          cropped = len(shots) - count("wide")
-          print("Vertical: %d of %d shots cropped to 9:16 (%d round all they show, %d round their subject, %d round a speech slip and its speaker), %d letterboxed"
-                % (cropped, len(shots), count("view"), count("subject"), count("slip"), count("wide")), file=sys.stderr)
+          cropped = len(shots) - count("wide") - count("square")
+          print("Vertical: %d of %d shots cropped to 9:16 (%d round all they show, %d round their subject, %d round a speech slip and its speaker), %d cropped square, %d letterboxed"
+                % (cropped, len(shots), count("view"), count("subject"), count("slip"), count("square"), count("wide")), file=sys.stderr)
           PY
             ); then
               graph="$shot_graph"
