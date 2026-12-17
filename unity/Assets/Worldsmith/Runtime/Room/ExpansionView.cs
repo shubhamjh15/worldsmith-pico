@@ -226,6 +226,25 @@ namespace Worldsmith.World
             Wake(c);
         }
 
+        /// <summary>
+        /// A new page turns: what stands of the expansion (its crossings, tables, outposts and the paper floor) is let go of
+        /// at once, as Clear does, but fades out over <paramref name="seconds"/> (FadeAway) with the old world going over on
+        /// the leaf, rather than blinking off as the turn begins (round 14, V5: the bridge popped out at 1:29.1). Nothing in
+        /// it is built on or animated again; Clear afterwards finds nothing left.
+        /// </summary>
+        public void FadeOff(float seconds)
+        {
+            if (_crossings.Count == 0 && _floor == null) return;
+            var leaving = new GameObject("Expansion (fading away)").transform;
+            leaving.SetParent(transform, false);
+            foreach (var c in _crossings.Values) if (c.Root != null) c.Root.SetParent(leaving, true);
+            _crossings.Clear();
+            if (_floor != null) _floor.SetParent(leaving, true);
+            _floor = null;
+            Clear();
+            leaving.gameObject.AddComponent<FadeAway>().Begin(seconds);
+        }
+
         public void Clear()
         {
             _pending.Clear();
@@ -1414,6 +1433,68 @@ namespace Worldsmith.World
             if (Mathf.Abs(size.y) >= ShadowMinSize) big++;
             if (Mathf.Abs(size.z) >= ShadowMinSize) big++;
             return big >= 2;
+        }
+    }
+
+    /// <summary>
+    /// Fades everything under it out over a few tenths of a second, then destroys it: its paper switched to the see-through
+    /// paper (FolioMaterials.SeeThrough) with its own tint, the tint's opacity eased to nothing; its words faded with it; ink
+    /// outline shells (back faces, which a see-through copy would draw as a dark box) and anything else that can't fade go
+    /// at once. Used for the expansion as a new page turns (ExpansionView.FadeOff).
+    /// </summary>
+    public sealed class FadeAway : MonoBehaviour
+    {
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private readonly System.Collections.Generic.List<(Renderer r, Color c)> _paper = new System.Collections.Generic.List<(Renderer, Color)>();
+        private readonly System.Collections.Generic.List<(TMP_Text t, float a)> _words = new System.Collections.Generic.List<(TMP_Text, float)>();
+        private MaterialPropertyBlock _block;
+        private float _from, _seconds;
+
+        public void Begin(float seconds)
+        {
+            _from = Time.time;
+            _seconds = Mathf.Max(0.01f, seconds);
+            _block = new MaterialPropertyBlock();
+            var see = FolioMaterials.SeeThrough;
+            foreach (var t in GetComponentsInChildren<TMP_Text>()) if (t != null) _words.Add((t, t.alpha));
+            foreach (var r in GetComponentsInChildren<Renderer>())
+            {
+                if (r == null || !r.enabled || r.GetComponent<TMP_Text>() != null) continue;
+                if (see == null || r.name == PaperDoll.OutlineShellName || r is ParticleSystemRenderer || r is LineRenderer || r.sharedMaterials.Length != 1)
+                {
+                    r.enabled = false;
+                    continue;
+                }
+                r.GetPropertyBlock(_block);
+                var c = _block.HasColor(BaseColorId) ? _block.GetColor(BaseColorId)
+                      : r.sharedMaterial != null && r.sharedMaterial.HasProperty(BaseColorId) ? r.sharedMaterial.GetColor(BaseColorId) : Color.white;
+                if (r.sharedMaterial != see && r.sharedMaterial != null && r.sharedMaterial.renderQueue < (int)UnityEngine.Rendering.RenderQueue.Transparent)
+                    r.sharedMaterial = see;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                _paper.Add((r, c));
+            }
+            Apply(1f);
+        }
+
+        private void Apply(float k)
+        {
+            foreach (var (r, c) in _paper)
+            {
+                if (r == null) continue;
+                r.GetPropertyBlock(_block);
+                var faded = c;
+                faded.a = c.a * k;
+                _block.SetColor(BaseColorId, faded);
+                r.SetPropertyBlock(_block);
+            }
+            foreach (var (t, a) in _words) if (t != null) t.alpha = a * k;
+        }
+
+        private void Update()
+        {
+            var u = Mathf.Clamp01((Time.time - _from) / _seconds);
+            Apply(1f - u * u * (3f - 2f * u));
+            if (u >= 1f) Destroy(gameObject);
         }
     }
 

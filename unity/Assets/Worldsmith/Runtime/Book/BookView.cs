@@ -314,7 +314,38 @@ namespace Worldsmith.Book
             var leaf = Piece("Leaf", _leafPivot, PaperMeshes.Box, new Vector3(-pageWidth * 0.49f, 0f, 0f), Quaternion.identity,
                              new Vector3(pageWidth * 0.98f, 0.0006f, pageDepth * 0.97f), FolioPalette.Paper, shadows: false);
             _leafPaper = leaf.GetComponent<Renderer>();
+            // Its back: round 14 (V5, 1:29.3, 1:33.7) turned one unshaded cream past upright, so for two frames the book was a
+            // single bent cream shape. A sheet a shade darker (LeafBackShade) lies on the face hidden as the turn starts,
+            // inked round its three free edges; PlaceLeafBack puts it on the right face for the way the leaf turns.
+            var w = pageWidth * 0.98f;
+            var d = pageDepth * 0.97f;
+            var back = FolioPalette.Paper * LeafBackShade;
+            back.a = 1f;
+            _leafBack = new GameObject("Leaf back").transform;
+            _leafBack.SetParent(_leafPivot, false);
+            Piece("Back", _leafBack, PaperMeshes.Box, new Vector3(-w * 0.5f, 0.00025f, 0f), Quaternion.identity,
+                  new Vector3(w - 0.001f, 0.0001f, d - 0.001f), back, shadows: false);
+            var line = LeafEdgeLine;
+            Piece("Back edge", _leafBack, PaperMeshes.Box, new Vector3(-w + line, 0.00034f, 0f), Quaternion.identity,
+                  new Vector3(line, 0.00004f, d - line), FolioPalette.InkDim, shadows: false);
+            foreach (var side in new[] { -1f, 1f })
+                Piece("Back edge", _leafBack, PaperMeshes.Box, new Vector3(-w * 0.5f, 0.00034f, side * (d * 0.5f - line)), Quaternion.identity,
+                      new Vector3(w, 0.00004f, line), FolioPalette.InkDim, shadows: false);
             _leafPivot.gameObject.SetActive(false);
+        }
+
+        /// <summary>How much darker the leaf's back is than its front (12%), and the width of the ink line round it, metres.</summary>
+        private const float LeafBackShade = 0.88f, LeafEdgeLine = 0.0012f;
+        private Transform _leafBack;
+
+        /// <summary>
+        /// Puts the leaf's darker back on the face the reader can't see as the turn starts: its top (+y) for a leaf lifting
+        /// off the right page (a new page, a chronicle turn forward), its underside for one lifting off the left (a turn back).
+        /// </summary>
+        private void PlaceLeafBack(bool underside)
+        {
+            if (_leafBack == null) return;
+            _leafBack.localScale = new Vector3(1f, underside ? -1f : 1f, 1f);
         }
 
         /// <summary>
@@ -608,6 +639,7 @@ namespace Worldsmith.Book
             if (_leafPivot != null)
             {
                 _leafPivot.localRotation = Quaternion.Euler(0f, 0f, LeafAngle(0f));
+                PlaceLeafBack(_turnBack);
                 _leafPivot.gameObject.SetActive(true);
             }
             PageTurned?.Invoke();
@@ -649,6 +681,7 @@ namespace Worldsmith.Book
             _turn = -1f;
             _newLeaf = 0f;
             _leafPivot.localRotation = Quaternion.Euler(0f, 0f, -180f);
+            PlaceLeafBack(false);
             _leafPivot.gameObject.SetActive(true);
             if (_oldPage != null)
             {
@@ -673,8 +706,26 @@ namespace Worldsmith.Book
             _wordsHeld.Add(card.gameObject);
         }
 
-        /// <summary>How far (eased, 0 to 1) a new page's leaf has turned when what it carries clears: upright, over the spine.</summary>
+        /// <summary>How far (eased, 0 to 1) a new page's leaf has turned when the old words clear and the new ones show: upright, over the spine.</summary>
         public const float OldPageGoesAt = 0.5f;
+        /// <summary>How far (eased) it has turned when the old world it carries clears: about 135 degrees, three quarters over.</summary>
+        public const float OldWorldGoesAt = 0.75f;
+
+        /// <summary>Seconds from the start of a new page's turn to OldWorldGoesAt: what goes with the old world fades over them.</summary>
+        public static float OldWorldFadeSeconds
+        {
+            get
+            {
+                float lo = 0f, hi = 1f;
+                for (var k = 0; k < 20; k++)
+                {
+                    var mid = (lo + hi) * 0.5f;
+                    if (CubicBezier.EaseInOut.Evaluate(mid) < OldWorldGoesAt) lo = mid;
+                    else hi = mid;
+                }
+                return hi * NewPageTurnSeconds;
+            }
+        }
         /// <summary>Metres the carried world and its ink are raised off the page, onto the leaf lying over it.</summary>
         private const float OldPageLift = 0.0008f;
 
@@ -748,6 +799,12 @@ namespace Worldsmith.Book
             else if (_oldWorld != null) Destroy(_oldWorld.gameObject);
             _oldPage = null;
             _oldWorld = null;
+            DropOldWords();
+        }
+
+        /// <summary>The left page's old words clear and the new page's own words and seed cards show; the old world stays on the leaf.</summary>
+        private void DropOldWords()
+        {
             foreach (var w in _oldWords) if (w != null) Destroy(w);
             _oldWords.Clear();
             _holdingNewPage = false;
@@ -803,7 +860,7 @@ namespace Worldsmith.Book
         /// <summary>
         /// Points round the whole sweep of a new page's leaf, in world space, into <paramref name="into"/>: the leaf's far
         /// edge from the right page over the spine to the left, and the corners of its <paramref name="load"/> (LeafLoad,
-        /// when it has one) from lying flat to upright, where the load clears (OldPageGoesAt).
+        /// when it has one) from lying flat to about 135 degrees, where the load clears (OldWorldGoesAt).
         /// </summary>
         public void LeafSweep(Bounds? load, List<Vector3> into)
         {
@@ -816,7 +873,7 @@ namespace Worldsmith.Book
                 var turn = Quaternion.Euler(0f, 0f, a);
                 foreach (var z in new[] { -half, half })
                     into.Add(spine.TransformPoint(_leafPivot.localPosition + turn * new Vector3(edge, 0f, z)));
-                if (load == null || a > 90) continue;
+                if (load == null || a > 135) continue;
                 var b = load.Value;
                 for (var k = 0; k < 8; k++)
                 {
@@ -1231,7 +1288,8 @@ namespace Worldsmith.Book
                 _thinkingInk = Mathf.Max(_thinkingInk, _inkSize);
                 // The sentence starts writing itself once it can be seen: held under a new page's leaf (TurnToNewPage), it
                 // would otherwise show up a handful of letters at once as the leaf passes.
-                if (_holdingNewPage) _thinkingUnseen += dt;
+                // Round 14 (V5, 1:29.3): it began as the leaf stood upright ("Isl" beside it); now not before the leaf lands.
+                if (_holdingNewPage || _newLeaf >= 0f) _thinkingUnseen += dt;
                 _thinkingLetters = Mathf.Min(_left.text.Length, (int)(Mathf.Max(0f, _thinking - _thinkingUnseen) / Motion.LetterStagger));
                 _left.maxVisibleCharacters = _thinkingLetters;
             }
@@ -1263,9 +1321,11 @@ namespace Worldsmith.Book
                 _newLeaf += dt;
                 var e = CubicBezier.EaseInOut.Evaluate(Mathf.Clamp01(_newLeaf / NewPageTurnSeconds));
                 if (_leafPivot != null) _leafPivot.localRotation = Quaternion.Euler(0f, 0f, -180f * (1f - e));
-                // Upright: the old world would face down into the left page from here, and the leaf now hides it from the
-                // reader, so what it carried clears and the new page's words show under it.
-                if (e >= OldPageGoesAt) DropOldPage();
+                // Upright: the old words clear and the new page's words show under the leaf. The old world rides on, seen
+                // from the side as the leaf goes over, until OldWorldGoesAt (about 135 degrees): round 14 (V5) cleared it
+                // upright, and past that the bare leaf was all the film showed.
+                if (e >= OldPageGoesAt) DropOldWords();
+                if (e >= OldWorldGoesAt) DropOldPage();
                 // Out of sight just before it would lie down over the new sentence on the left page.
                 if (_newLeaf >= NewPageTurnSeconds || e > 0.93f)
                 {
