@@ -107,6 +107,18 @@ namespace Worldsmith.Core.Design
             return n;
         }
 
+        /// <summary>
+        /// The share of <paramref name="what"/> (its part in the frame) inside a window centred at <paramref name="c"/>,
+        /// <paramref name="half"/> of the frame wide either side: 1 for nothing to keep or a sliver.
+        /// </summary>
+        public static float Kept(Span what, float c, float half)
+        {
+            var s = what.InFrame();
+            if (s.Empty || s.Width <= Hair) return 1f;
+            var inside = Math.Min(s.Max, c + half) - Math.Max(s.Min, c - half);
+            return inside <= 0f ? 0f : Math.Min(1f, inside / s.Width);
+        }
+
         private static void Consider(float c, float middle, float half, IReadOnlyList<Span> others, ref float best, ref int bestCuts)
         {
             var cuts = Cuts(c, half, others);

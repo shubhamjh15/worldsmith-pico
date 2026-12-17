@@ -5749,7 +5749,8 @@ namespace Worldsmith.Tests
                 sb.Append(sb.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value);
             }
             Debug.Log($"[DemoCapture] Vertical: {_cropShots - _cropWide - _cropSquare} of {_cropShots} shots cropped to 9:16 ({_cropShots - _cropWide - _cropSquare - _cropSlip - _cropSubject} " +
-                      $"round all they show, {_cropSubject} round their subject, {_cropSlip} round a speech slip and its speaker), {_cropSquare} cropped square, {_cropWide} letterboxed whole.");
+                      $"round all they show, {_cropSubject} round their subject, {_cropSlip} round a speech slip and its speaker), {_cropSquare} cropped square, {_cropWide} letterboxed whole; " +
+                      $"{_cropIslandShots} held the island whole, and their crops kept at least {_cropIslandLeast:P0} of it (at least {CropIslandKept:P0} to pass).");
             Debug.Log($"[DemoCapture] Text check: {total} problem sightings in {_textChecks} checked frames ({_textLogged.Count} distinct)" +
                       $"{(total > 0 ? ": " + sb : "")}; {_slipsHushed} cut slips taken down; labels: {_labelsPlanned} kept off for whole shots, " +
                       $"{_labelsKeptDown} kept down as they appeared, {_labelsDropped} taken down mid-shot" +
@@ -5776,6 +5777,11 @@ namespace Worldsmith.Tests
         // centre why" (centre 0 to 1 across, why "view", "subject" or "slip"), "label start end square centre" (no 9:16
         // window holds it but a square one does: SquareShare) or "label start end wide".
         // Round 11's vertical was the 16:9 frame letterboxed for the whole film.
+        // The world is kept too: wherever the 16:9 frame holds the island's box whole (CropIslandKept of it each way), the
+        // island, and a standing rainbow held whole, are part of every choice's keep, so a book wide whose words and island
+        // can't share a window is letterboxed whole (round 23's square crops kept the page's words and cut the island off:
+        // the night wide, the Glass Reef's rise and the end page). A crop that would still keep less than CropIslandKept of
+        // the island's box in any of those frames fails the film.
 
         /// <summary>A 9:16 crop of the full frame height, as a share of the frame's width.</summary>
         private const float CropShare = FrameH * 9f / 16f / FrameW;
@@ -5790,6 +5796,8 @@ namespace Worldsmith.Tests
         private const float AimHalf = 0.06f;
         /// <summary>A speaker's figure is kept this many foot radii either side of its middle (arms, a tool in hand).</summary>
         private const float CropBodyReach = 1.6f;
+        /// <summary>The share of the island's box, each way, inside the frame for it to count as whole, and inside a crop to pass.</summary>
+        private const float CropIslandKept = 0.9f;
         private string _cropLabel;
         private int _cropStart = -1, _cropShots, _cropWide, _cropSlip, _cropSubject, _cropSquare;
         private float _cropMin, _cropMax;
@@ -5797,6 +5805,12 @@ namespace Worldsmith.Tests
         // What the shot showed, as spans across the frame over all its checked frames: speech slips' paper with their
         // speakers, the cards, every other text that is not the page's own, and each text on its own (to cut none in half).
         private CropSpan _cropSlips, _cropCards, _cropWorld;
+        // The island, with a standing rainbow, over the checked frames that hold it whole; and the island's span in each.
+        private CropSpan _cropIsland;
+        private readonly List<CropSpan> _cropIslandSeen = new List<CropSpan>();
+        private readonly List<Vector3> _cropIslandPoints = new List<Vector3>();
+        private int _cropIslandShots;
+        private float _cropIslandLeast = 1f;
         private readonly Dictionary<TMP_Text, CropSpan> _cropTexts = new Dictionary<TMP_Text, CropSpan>();
         private readonly List<CropSpan> _cropOthers = new List<CropSpan>();
 
@@ -5809,7 +5823,8 @@ namespace Worldsmith.Tests
             _cropMin = 0.5f - AimHalf;
             _cropMax = 0.5f + AimHalf;
             _cropBook = false;
-            _cropSlips = _cropCards = _cropWorld = CropSpan.None;
+            _cropSlips = _cropCards = _cropWorld = _cropIsland = CropSpan.None;
+            _cropIslandSeen.Clear();
             _cropTexts.Clear();
         }
 
@@ -5845,6 +5860,57 @@ namespace Worldsmith.Tests
                 if (behind || slip.Max <= 0f || slip.Min >= 1f) continue;
                 _cropSlips = _cropSlips.With(slip.InFrame()).With(FigureSpan(v).InFrame());
             }
+            // The island where the frame holds its box whole, and a standing rainbow held whole over it.
+            if (IslandPoints(_cropIslandPoints) && WholeSpan(_cropIslandPoints, out var island))
+            {
+                _cropIsland = _cropIsland.With(island);
+                _cropIslandSeen.Add(island);
+            }
+            if (ArcPoints(Arc(), _cropIslandPoints) && WholeSpan(_cropIslandPoints, out var arc)) _cropIsland = _cropIsland.With(arc);
+        }
+
+        /// <summary>
+        /// The island's box in the world: its sea sheet's coast at the page, its top sheet's coast at the top, every fourth
+        /// segment, and its landmark's box; false with no island built and on show.
+        /// </summary>
+        private bool IslandPoints(List<Vector3> into)
+        {
+            into.Clear();
+            var island = _app.director != null ? _app.director.island : null;
+            var shape = island != null ? island.Shape : null;
+            if (shape == null || shape.Top == null || shape.Sea == null || !island.gameObject.activeInHierarchy
+                || island.GetComponentInChildren<Renderer>() == null) return false;
+            var t = island.transform;
+            for (var i = 0; i < shape.Top.Length; i += 4)
+            {
+                var a = Worldsmith.Core.Design.IslandShape.AngleOf(i);
+                var dir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * island.islandSize;
+                into.Add(t.TransformPoint(dir * shape.Sea[i]));
+                into.Add(t.TransformPoint(dir * shape.Top[i] + Vector3.up * island.TopY));
+            }
+            if (island.LandmarkBox(out var box)) AddCorners(box, t, into);
+            return true;
+        }
+
+        /// <summary>
+        /// The points' span across the frame, when the frame holds their box whole: all in front of the camera and at
+        /// least CropIslandKept of their box inside the frame across and up.
+        /// </summary>
+        private bool WholeSpan(List<Vector3> points, out CropSpan span)
+        {
+            span = CropSpan.None;
+            float y0 = float.MaxValue, y1 = float.MinValue;
+            foreach (var w in points)
+            {
+                var p = _cam.WorldToViewportPoint(w);
+                if (p.z <= _cam.nearClipPlane) return false;
+                span = span.With(new CropSpan(p.x, p.x));
+                y0 = Mathf.Min(y0, p.y);
+                y1 = Mathf.Max(y1, p.y);
+            }
+            var up = new CropSpan(y0, y1);
+            return !span.Empty && span.Width > 0f && up.Width > 0f
+                   && span.InFrame().Width >= CropIslandKept * span.Width && up.InFrame().Width >= CropIslandKept * up.Width;
         }
 
         /// <summary>Whether a text is the book's own (its page words, tabs, footer) or the coach's hint on the page.</summary>
@@ -5875,18 +5941,20 @@ namespace Worldsmith.Tests
             if (_frame <= start) return;
             _cropOthers.Clear();
             foreach (var span in _cropTexts.Values) _cropOthers.Add(span);
-            var view = new CropSpan(_cropMin, _cropMax);
-            var aim = new CropSpan(0.5f - AimHalf, 0.5f + AimHalf);
+            // Every choice keeps the island wherever the frame held it whole (nothing where it never did).
+            var world = _cropIsland.InFrame();
+            var view = new CropSpan(_cropMin, _cropMax).With(world);
+            var aim = new CropSpan(0.5f - AimHalf, 0.5f + AimHalf).With(world);
             string why = null;
             if (VerticalCrop.TryCentre(view, CropShare, CropMargin, _cropOthers, out var centre)) why = "view";
             else if (!_cropBook)
             {
                 // A close-up: round its subject (the aim, the world's own words, the cards, any slip and speaker), the
                 // page's words let go; with a slip up, round the slip and its speaker with the cards, then alone.
-                var slips = _cropSlips;
+                var slips = _cropSlips.With(world);
                 if (VerticalCrop.TryCentre(slips.With(aim).With(_cropWorld).With(_cropCards), CropShare, CropMargin, _cropOthers, out centre))
-                    why = slips.Empty ? "subject" : "slip";
-                else if (!slips.Empty && (VerticalCrop.TryCentre(slips.With(_cropCards), CropShare, CropMargin, _cropOthers, out centre)
+                    why = _cropSlips.Empty ? "subject" : "slip";
+                else if (!_cropSlips.Empty && (VerticalCrop.TryCentre(slips.With(_cropCards), CropShare, CropMargin, _cropOthers, out centre)
                                           || VerticalCrop.TryCentre(slips, CropShare, CropMargin, _cropOthers, out centre)))
                     why = "slip";
             }
@@ -5894,11 +5962,27 @@ namespace Worldsmith.Tests
             // its slip and speaker, as above.
             if (why == null)
             {
-                var slips = _cropSlips;
+                var slips = _cropSlips.With(world);
                 if (VerticalCrop.TryCentre(view, SquareShare, CropMargin, _cropOthers, out centre)
                     || (!_cropBook && VerticalCrop.TryCentre(slips.With(aim).With(_cropWorld).With(_cropCards), SquareShare, CropMargin, _cropOthers, out centre))
-                    || (!_cropBook && !slips.Empty && VerticalCrop.TryCentre(slips.With(_cropCards), SquareShare, CropMargin, _cropOthers, out centre)))
+                    || (!_cropBook && !_cropSlips.Empty && VerticalCrop.TryCentre(slips.With(_cropCards), SquareShare, CropMargin, _cropOthers, out centre)))
                     why = "square";
+            }
+            // The gate: a crop keeps at least CropIslandKept of the island's box in every frame that held it whole.
+            if (_cropIslandSeen.Count > 0)
+            {
+                _cropIslandShots++;
+                var least = 1f;
+                if (why != null)
+                    foreach (var island in _cropIslandSeen)
+                        least = Mathf.Min(least, VerticalCrop.Kept(island, centre, (why == "square" ? SquareShare : CropShare) * 0.5f));
+                _cropIslandLeast = Mathf.Min(_cropIslandLeast, least);
+                if (least < CropIslandKept)
+                {
+                    var what = $"vertical: {_cropLabel}'s {(why == "square" ? "square" : "9:16")} crop at {centre:F2} keeps {least:P0} of the island, under {CropIslandKept:P0}";
+                    Debug.LogWarning($"[DemoCapture] {what}.");
+                    _subjectFailures.Add(what);
+                }
             }
             _cropShots++;
             if (why == null) _cropWide++;
@@ -5919,10 +6003,12 @@ namespace Worldsmith.Tests
             }
             else if (why == "square")
                 Debug.Log($"[DemoCapture] Vertical: {_cropLabel} keeps {_cropMin:F2} to {_cropMax:F2} across the frame, wider than a 9:16 crop; " +
-                          $"cropped square at {centre:F2}{(VerticalCrop.Cuts(centre, SquareShare * 0.5f, _cropOthers) is var sc && sc > 0 ? $", {sc} other text(s) cut at the crop's edge" : "")}.");
+                          $"cropped square at {centre:F2}{(VerticalCrop.Cuts(centre, SquareShare * 0.5f, _cropOthers) is var sc && sc > 0 ? $", {sc} other text(s) cut at the crop's edge" : "")}" +
+                          $"{(world.Empty ? "" : $", the island ({world.Min:F2} to {world.Max:F2}) kept")}.");
             else if (why == null)
                 Debug.Log($"[DemoCapture] Vertical: {_cropLabel} keeps {_cropMin:F2} to {_cropMax:F2} across the frame, wider than a 9:16 crop" +
-                          $"{(_cropBook ? " (a book wide)" : _cropSlips.Empty ? "" : $"; its slip and speaker span {_cropSlips.Min:F2} to {_cropSlips.Max:F2}")}; letterboxed.");
+                          $"{(_cropBook ? " (a book wide)" : _cropSlips.Empty ? "" : $"; its slip and speaker span {_cropSlips.Min:F2} to {_cropSlips.Max:F2}")}" +
+                          $"{(world.Empty ? "" : $"; the island, whole in the frame, spans {world.Min:F2} to {world.Max:F2}")}; letterboxed.");
         }
 
         /// <summary>The chronicle shot's length (round 13's 6 s less the fade, which now closes the film after the more worlds).</summary>

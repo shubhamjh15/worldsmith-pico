@@ -103,6 +103,21 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void ItMeasuresHowMuchOfASpanAWindowKeeps()
+        {
+            // The island at 0.57..0.97 of a book wide, a square window (0.5625) round the page's words ending at 0.61:
+            // only 0.04 of its 0.40 inside.
+            const float square = 9f / 16f;
+            var island = new Span(0.57f, 0.97f);
+            Assert.AreEqual(0.1f, VerticalCrop.Kept(island, 0.61f - square / 2f, square / 2f), 1e-4);
+            Assert.AreEqual(1f, VerticalCrop.Kept(island, 0.77f, Share / 2f + 0.05f), 1e-5, "a window round it keeps it all");
+            Assert.AreEqual(0f, VerticalCrop.Kept(island, 0.2f, Share / 2f), 1e-5, "a window clear of it keeps none");
+            Assert.AreEqual(1f, VerticalCrop.Kept(Span.None, 0.2f, Share / 2f), "nothing to keep is all kept");
+            // Only its part in the frame counts: half of it past the right edge, the window keeping the rest.
+            Assert.AreEqual(1f, VerticalCrop.Kept(new Span(0.8f, 1.2f), 1f - Share / 2f, Share / 2f), 1e-5);
+        }
+
+        [Test]
         public void SpansWidenAndClipToTheFrame()
         {
             var s = Span.None.With(new Span(0.3f, 0.4f)).With(new Span(-0.2f, 0.35f)).With(Span.None);
