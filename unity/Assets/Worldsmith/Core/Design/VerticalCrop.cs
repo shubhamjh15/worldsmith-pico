@@ -91,6 +91,75 @@ namespace Worldsmith.Core.Design
             return true;
         }
 
+        /// <summary>Steps across the frame a window's centre is tried at by TryHold.</summary>
+        private const int HoldSteps = 2000;
+
+        /// <summary>
+        /// The centre of a window <paramref name="share"/> of the frame wide, inside the frame, that holds
+        /// <paramref name="must"/> whole (with <paramref name="margin"/> to spare where it can), keeps at least
+        /// <paramref name="least"/> of every span in <paramref name="held"/> (the island's span in each frame of a shot), and
+        /// cuts none of <paramref name="others"/> in half: each is kept whole or left out whole. Of those places, the one
+        /// nearest the middle of all of <paramref name="held"/> (a crop centred on the island). False when held is empty or
+        /// no window does all of it. A book wide whose page words and island can't share a window is cropped round the
+        /// island this way, the page's prose let go whole.
+        /// </summary>
+        public static bool TryHold(Span must, IReadOnlyList<Span> held, float least, float share, float margin,
+                                   IReadOnlyList<Span> others, out float centre)
+        {
+            centre = 0.5f;
+            if (held == null || held.Count == 0 || share <= 0f) return false;
+            var all = Span.None;
+            foreach (var h in held) all = all.With(h.InFrame());
+            if (all.Empty) return false;
+            var half = Math.Min(share, 1f) * 0.5f;
+            var target = all.Middle;
+            var keep = must.InFrame();
+            // First with the margin round what must be kept, then without it (the frame's own edge is margin enough).
+            for (var pass = 0; pass < 2; pass++)
+            {
+                var m = pass == 0 ? margin : 0f;
+                var found = false;
+                var best = 0f;
+                for (var i = 0; i <= HoldSteps; i++)
+                {
+                    var c = share >= 1f ? 0.5f : half + (1f - 2f * half) * i / HoldSteps;
+                    if (!Holds(c, half, keep, m, held, least, others)) continue;
+                    if (!found || Math.Abs(c - target) < Math.Abs(best - target))
+                    {
+                        best = c;
+                        found = true;
+                    }
+                    if (share >= 1f) break;
+                }
+                // The middle itself, clamped into the frame, where the grid stepped over it.
+                var exact = Clamp(target, half, 1f - half);
+                if (Holds(exact, half, keep, m, held, least, others) && (!found || Math.Abs(exact - target) <= Math.Abs(best - target)))
+                {
+                    best = exact;
+                    found = true;
+                }
+                if (found)
+                {
+                    centre = best;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool Holds(float c, float half, Span keep, float margin, IReadOnlyList<Span> held, float least, IReadOnlyList<Span> others)
+        {
+            if (!keep.Empty)
+            {
+                // Whole, the margin wanted only where the frame has room for it.
+                if (c - half > Math.Max(0f, keep.Min - margin) + Hair) return false;
+                if (c + half < Math.Min(1f, keep.Max + margin) - Hair) return false;
+            }
+            foreach (var h in held)
+                if (Kept(h, c, half) < least - Hair) return false;
+            return Cuts(c, half, others) == 0;
+        }
+
         /// <summary>How many of <paramref name="others"/> a window centred at <paramref name="c"/> cuts.</summary>
         public static int Cuts(float c, float half, IReadOnlyList<Span> others)
         {

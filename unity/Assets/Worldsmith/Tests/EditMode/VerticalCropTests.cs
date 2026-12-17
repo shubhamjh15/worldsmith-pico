@@ -127,5 +127,52 @@ namespace Worldsmith.Tests
             Assert.IsTrue(Span.None.Empty);
             Assert.AreEqual(0f, Span.None.Width);
         }
+        [Test]
+        public void ABookWideIsCroppedRoundItsIslandThePageProseLetGoWhole()
+        {
+            // The end page: its sentence 0.33..0.53 and name 0.18..0.34 on the left page, the island 0.57..0.89 on the
+            // right. No 9:16 window holds them all; one round the island leaves both words out whole.
+            var others = new List<Span> { new Span(0.33f, 0.53f), new Span(0.18f, 0.34f) };
+            var held = new List<Span> { new Span(0.58f, 0.88f), new Span(0.57f, 0.89f) };
+            Assert.IsTrue(VerticalCrop.TryHold(Span.None, held, 0.92f, Share, Margin, others, out var c));
+            Assert.AreEqual(0, VerticalCrop.Cuts(c, Share / 2f, others));
+            foreach (var h in held) Assert.GreaterOrEqual(VerticalCrop.Kept(h, c, Share / 2f), 0.92f);
+            Assert.AreEqual(0.73f, c, 0.01f, "centred on the island");
+        }
+
+        [Test]
+        public void ItLetsAWordGoWholeOrKeepsItWholeButNeverCutsIt()
+        {
+            // The stretch: its sentence 0.30..0.43 with the island 0.50..0.81 beside it. The square window round the
+            // island cut it to "ge / opes"; a 9:16 one round the island leaves it out whole.
+            const float square = 9f / 16f;
+            var sentence = new List<Span> { new Span(0.30f, 0.43f) };
+            var island = new List<Span> { new Span(0.50f, 0.81f) };
+            Assert.IsTrue(VerticalCrop.TryHold(Span.None, island, 0.92f, Share, Margin, sentence, out var c));
+            Assert.AreEqual(0, VerticalCrop.Cuts(c, Share / 2f, sentence));
+            // Where the only windows that keep the island would cut a word, there is no crop at all.
+            var across = new List<Span> { new Span(0.40f, 0.60f) };
+            Assert.IsFalse(VerticalCrop.TryHold(Span.None, new List<Span> { new Span(0.55f, 0.85f) }, 0.92f, Share, Margin, across, out _));
+            Assert.IsTrue(VerticalCrop.TryHold(Span.None, new List<Span> { new Span(0.55f, 0.85f) }, 0.92f, square, Margin, across, out c),
+                          "a square window takes the word whole");
+            Assert.AreEqual(0, VerticalCrop.Cuts(c, square / 2f, across));
+        }
+
+        [Test]
+        public void ItHoldsTheWorldsOwnWordsWholeAndTheIslandInEveryFrame()
+        {
+            // The dune's wide: a slip at 0.70..0.84 must stay whole; the island moves from 0.60..0.88 to 0.56..0.86.
+            var slip = new Span(0.70f, 0.84f);
+            var held = new List<Span> { new Span(0.60f, 0.88f), new Span(0.56f, 0.86f) };
+            Assert.IsTrue(VerticalCrop.TryHold(slip, held, 0.92f, Share, Margin, new List<Span> { slip }, out var c));
+            Assert.LessOrEqual(c - Share / 2f, 0.70f + 1e-4f);
+            Assert.GreaterOrEqual(c + Share / 2f, 0.84f - 1e-4f);
+            foreach (var h in held) Assert.GreaterOrEqual(VerticalCrop.Kept(h, c, Share / 2f), 0.92f - 1e-4f);
+            // A slip far from the island: no window holds both.
+            Assert.IsFalse(VerticalCrop.TryHold(new Span(0.10f, 0.25f), held, 0.92f, Share, Margin, NoOthers, out _));
+            // An island wider than the window by more than the share it may lose.
+            Assert.IsFalse(VerticalCrop.TryHold(Span.None, new List<Span> { new Span(0.40f, 0.80f) }, 0.92f, Share, Margin, NoOthers, out _));
+            Assert.IsFalse(VerticalCrop.TryHold(Span.None, new List<Span>(), 0.92f, Share, Margin, NoOthers, out _), "no island, no crop round it");
+        }
     }
 }
