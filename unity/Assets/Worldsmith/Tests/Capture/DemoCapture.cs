@@ -1245,8 +1245,11 @@ namespace Worldsmith.Tests
                 // for the last shot's view until their next check (the rainbow gate allows a slip two frames on the arc).
                 if (i == 0 && !continues) VillagerView.PlaceSlipsAgain();
                 if (_sound != null) _sound.Follow(_cam.transform, Subject());
-                // Let the app run its frame first (WaitForEndOfFrame never fires in a batch-mode editor).
+                // Let the app run its frame first (WaitForEndOfFrame never fires in a batch-mode editor), its village taking
+                // no turn while a line on screen is still being read (NoteReading).
+                HoldTurnsForReading(_holdForReading);
                 yield return null;
+                HoldTurnsForReading(false);
                 // A speech slip the frame's edge would cut comes down rather than be filmed in half; the page's own words,
                 // hints and tabs keep to the shot's plan (KeepLabelsToPlan).
                 HushCutSlips();
@@ -1817,6 +1820,13 @@ namespace Worldsmith.Tests
         // screen for less than ReadingTime (0.33 s a word, at least 1.5 s). A line that ends by itself, or is replaced by
         // the villager's next line, or comes down mid-shot (HushCutSlips) is not cut by a cut. Shots that end on a line
         // hold for it where they can (the more worlds' wide shots: LinesToRead).
+        // Round 13's film put "Talking about me again, Ilsa?" up whole for 0.4 s before the village's next turn replaced it
+        // with "Listen. Rain on the roofs.", and the gate (cuts only) passed it. Now a line whole on screen when anything
+        // else takes it down (another villager's turn, the speaker's own next line, a hush) before its reading time fails
+        // the film too, unless the same villager says the same words again later (a line the film holds back and says
+        // again: the rainbow's, the stretch's). Lines never whole on screen (chatter out of the frame) are not judged. And
+        // while a line on screen is still being read, the village takes no turns (WorldDirector.HoldTurns, each filmed
+        // frame only), so the next voice waits for it.
         private sealed class LineSeen
         {
             public string Words;
@@ -1829,9 +1839,39 @@ namespace Worldsmith.Tests
         private readonly Dictionary<VillagerView, LineSeen> _lines = new Dictionary<VillagerView, LineSeen>();
         private readonly List<VillagerView> _linesGone = new List<VillagerView>();
         private readonly List<string> _linesCut = new List<string>();
+        private readonly List<(VillagerView who, string words, string note)> _linesDown = new List<(VillagerView, string, string)>();
+        private bool _holdForReading;
         private int _linesSeen, _linesRead;
 
-        /// <summary>Follows each villager's line on screen this frame (before it is written), and notes a line a cut took down unread.</summary>
+        /// <summary>
+        /// Notes a line whole on screen that <paramref name="how"/> took down before its reading time; it fails the film
+        /// at the end unless the same villager says the same words again first.
+        /// </summary>
+        private void NoteLineDown(VillagerView v, LineSeen line, string how)
+        {
+            var name = v != null ? v.name : "a villager";
+            var note = $"{_shotLabel} at frame {_frame}: {name}'s \"{line.Words}\" whole {line.Whole / (float)Fps:F1} s of the " +
+                       $"{line.Need / (float)Fps:F1} s its {ReadingTime.Words(line.Words)} words need, then {how}";
+            _linesDown.Add((v, line.Words, note));
+            Debug.LogWarning($"[DemoCapture] Reading: {note}.");
+            line.Read = true; // judged: counted once
+        }
+
+        private string DownNotes()
+        {
+            var notes = new List<string>();
+            foreach (var d in _linesDown) notes.Add(d.note);
+            return string.Join("; ", notes);
+        }
+
+        /// <summary>The filmed frame's hold on the village's turns while a line on screen is being read (none between frames).</summary>
+        private void HoldTurnsForReading(bool hold)
+        {
+            var director = _app != null ? _app.director : null;
+            if (director != null) director.HoldTurns = hold;
+        }
+
+        /// <summary>Follows each villager's line on screen this frame (before it is written), and notes a line a cut, or anything else, took down unread.</summary>
         private void NoteReading()
         {
             var cut = _frame == _shotStart; // the first frame of a new shot
@@ -1842,7 +1882,11 @@ namespace Worldsmith.Tests
                 if (v == null || !v.Speaking) continue;
                 var words = SpokenWords(v)?.Trim() ?? "";
                 if (_lines.TryGetValue(v, out var seen) && seen.Words == words) continue;
-                // A new line (or the villager's next one, which takes the last one's place: not a cut).
+                // A new line (or the villager's next one, which takes the last one's place: not a cut, but it took the last
+                // one down if that was on screen and unread).
+                if (seen != null && seen.WholeLast && !seen.Read) NoteLineDown(v, seen, "replaced by their next line");
+                // The same words said again by the same villager: the earlier showing is not judged, this one is.
+                _linesDown.RemoveAll(d => d.who == v && d.words == words);
                 _lines[v] = new LineSeen { Words = words, Need = ReadingTime.Frames(words, Fps) };
             }
             _linesGone.Clear();
@@ -1863,6 +1907,8 @@ namespace Worldsmith.Tests
                                      $"words need {line.Need / (float)Fps:F1} s.");
                     line.Read = true; // judged: counted once
                 }
+                else if (line.WholeLast && !up && !line.Read)
+                    NoteLineDown(v, line, v == null ? "its villager was gone" : "taken down mid-shot");
                 if (whole)
                 {
                     if (line.Whole++ == 0) _linesSeen++;
@@ -1872,6 +1918,10 @@ namespace Worldsmith.Tests
                 if (!up) _linesGone.Add(v);
             }
             foreach (var v in _linesGone) _lines.Remove(v);
+            // Held while any line still up has been whole on screen and is not yet read.
+            _holdForReading = false;
+            foreach (var pair in _lines)
+                if (pair.Value.Whole > 0 && !pair.Value.Read) _holdForReading = true;
         }
 
         /// <summary>
@@ -1896,9 +1946,13 @@ namespace Worldsmith.Tests
         {
             Debug.Log($"[DemoCapture] Reading: {_linesSeen} villager lines seen whole on screen, {_linesRead} of them for their reading time " +
                       $"({ReadingTime.PerWord:F2} s a word, at least {ReadingTime.Least:F1} s); {_linesCut.Count} taken down by a cut sooner" +
-                      $"{(_linesCut.Count > 0 ? ": " + string.Join("; ", _linesCut) : "")}.");
+                      $"{(_linesCut.Count > 0 ? ": " + string.Join("; ", _linesCut) : "")}; {_linesDown.Count} taken down sooner otherwise, and not said again" +
+                      $"{(_linesDown.Count > 0 ? ": " + DownNotes() : "")}.");
             if (_linesCut.Count > 0)
                 _subjectFailures.Add($"reading: {_linesCut.Count} villager lines cut before {ReadingTime.PerWord:F2} s a word: {string.Join("; ", _linesCut)}");
+            if (_linesDown.Count > 0)
+                _subjectFailures.Add($"reading: {_linesDown.Count} villager lines taken down before {ReadingTime.PerWord:F2} s a word: " +
+                                     DownNotes());
         }
 
         // ---- no hint at the film's end ---------------------------------------------------------------------------
