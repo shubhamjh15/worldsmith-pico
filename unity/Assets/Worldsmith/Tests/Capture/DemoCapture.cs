@@ -1038,8 +1038,8 @@ namespace Worldsmith.Tests
             //     other Showcase worlds rise in turn (FilmAnotherWorld), each in about four seconds: the hand pinches the New
             //     page ribbon and the page clears on camera, the turn heard with it (round 16 turned it between shots, heard
             //     and not seen); the island folds up and is named in a wide shot; then a push in on its landmark, so the
-            //     worlds read as different kinds of place. Each turn is its own shot, cut to: the book wide, drifting into
-            //     where that world's wide shot starts, with the New page tab kept in the frame (round 11's turn carried on
+            //     worlds read as different kinds of place. Each turn is its own shot, cut to: the book as the reader sees it,
+            //     looked down on from in front, with the New page tab kept in the frame (round 11's turn carried on
             //     from the chronicle shot, whose plan kept the tab off, so the ribbon was never seen).
             var newPage = typeof(WorldsmithApp).GetMethod("RequestNewPage", BindingFlags.NonPublic | BindingFlags.Instance);
             Assert.IsNotNull(newPage, "WorldsmithApp.RequestNewPage was renamed; update the capture.");
@@ -1064,10 +1064,15 @@ namespace Worldsmith.Tests
                 Action<float, float> worldPose = (yaw, t) => OrbitAt(worldAim, yaw, 0.88f - 0.05f * t, 0.5f);
                 var (yawFrom, yawTo) = YawsOnDesk(world.Mark, MoreWorldYaws[k].start, MoreWorldYaws[k].end, worldPose);
                 Action<float> worldCamera = t => worldPose(Mathf.Lerp(yawFrom, yawTo, Ease(t)), t);
-                // The turn drifts the way the wide shot will, arriving where it starts, so the cut into the rise is a jump in
-                // time and not a jump of the camera.
-                var turnFrom = yawFrom - MoreWorldTurnLead * (yawTo - yawFrom);
-                Action<float> turnCamera = t => worldPose(Mathf.Lerp(turnFrom, yawFrom, t), 0f);
+                // The turn: from in front, looked down on as the reader looks (TurnPitch), drifting the way the wide shot will.
+                var turnAim = OnBook(0f, 0.02f, 0f);
+                var turnSide = Mathf.Sign(yawTo - yawFrom);
+                Action<float> turnCamera = t =>
+                {
+                    var range = TurnRange - TurnCreep * t;
+                    OrbitAt(turnAim, turnSide * TurnDrift * (t - 0.5f), range * Mathf.Cos(TurnPitch * Mathf.Deg2Rad),
+                            range * Mathf.Sin(TurnPitch * Mathf.Deg2Rad));
+                };
                 yield return FilmAnotherWorld(world, submit, newPage, turnCamera, worldCamera);
                 if (world.Filmed && world.Closing != null) { closing = world.Closing; closingFit = world.ClosingFit; }
                 if (world.Filmed) { lastWorld = world; lastWide = _ => worldCamera(1f); }
@@ -3028,8 +3033,14 @@ namespace Worldsmith.Tests
         // pinch closes 0.7 to 1.0 s into its loop); the page clears then, its leaf turns (BookView.NewPageTurnSeconds), the
         // seed is given and written until the ink is about to bleed, MoreWorldTurnMost at the most.
         private const float MoreWorldTurnMost = 2.2f;
-        /// <summary>How much of the wide shot's arc the turn drifts across before it, arriving where the wide shot starts.</summary>
-        private const float MoreWorldTurnLead = 0.4f;
+        // The turn is a reader's-eye shot: from in front of the book, looking down on it as the reader does (TurnPitch), a
+        // little way out (TurnRange along the line of sight) and drifting TurnDrift degrees round and TurnCreep in, the way
+        // the wide shot will go. Round 16's third film turned the page from the wide shot's own pose (29 degrees down, 20
+        // round to the right): the book filled 52% of the frame's width and the frame's far right corner looked past the
+        // desk's edge onto the floor (8.7% and 9.0%). Looked down on, the upright leaf stands less high in the frame and
+        // the frame's far corners stay on the desk, so the fit can come in. The cut into the rise now changes the angle as
+        // well as the time: a cut, not a jump cut.
+        private const float TurnPitch = 55f, TurnRange = 0.86f, TurnDrift = 6f, TurnCreep = 0.03f;
         /// <summary>The film's last shot: the last world's named page, held this long before the close on its name.</summary>
         private const float EndPageSeconds = 1.5f;
         /// <summary>The close on the last world's name, held this long before the fade (which holds on it too).</summary>
@@ -3535,7 +3546,7 @@ namespace Worldsmith.Tests
 
         /// <summary>
         /// Turns to a new page and films one more world rising on it, in about four seconds and three shots. The turn, cut to
-        /// on <paramref name="turnCamera"/> (a book-wide view drifting into where the wide shot starts) with the New page tab
+        /// on <paramref name="turnCamera"/> (the reader's view of the book, looked down on from in front) with the New page tab
         /// framed as a subject (FitBook), so it is whole on screen when the ghost hand pinches it at MoreWorldPinchAt: two
         /// pinches on the ribbon (the first arms it, the second turns the page with its sound; the ribbon's own call when no
         /// pinch reaches it from here) clear the page, its leaf lifts and folds over (BookView.TurnToNewPage, filmed at the
