@@ -1064,15 +1064,9 @@ namespace Worldsmith.Tests
                 Action<float, float> worldPose = (yaw, t) => OrbitAt(worldAim, yaw, 0.88f - 0.05f * t, 0.5f);
                 var (yawFrom, yawTo) = YawsOnDesk(world.Mark, MoreWorldYaws[k].start, MoreWorldYaws[k].end, worldPose);
                 Action<float> worldCamera = t => worldPose(Mathf.Lerp(yawFrom, yawTo, Ease(t)), t);
-                // The turn: from in front, looked down on as the reader looks (TurnPitch), drifting the way the wide shot will.
-                var turnAim = OnBook(0f, TurnAimUp, 0f);
-                var turnSide = Mathf.Sign(yawTo - yawFrom);
-                Action<float> turnCamera = t =>
-                {
-                    var range = TurnRange - TurnCreep * t;
-                    OrbitAt(turnAim, turnSide * TurnDrift * (t - 0.5f), range * Mathf.Cos(TurnPitch * Mathf.Deg2Rad),
-                            range * Mathf.Sin(TurnPitch * Mathf.Deg2Rad));
-                };
+                // The turn: from where SearchTurnPose finds, drifting the way the wide shot will.
+                _turnSide = Mathf.Sign(yawTo - yawFrom);
+                Action<float> turnCamera = PlaceTurn;
                 yield return FilmAnotherWorld(world, submit, newPage, turnCamera, worldCamera);
                 if (world.Filmed && world.Closing != null) { closing = world.Closing; closingFit = world.ClosingFit; }
                 if (world.Filmed) { lastWorld = world; lastWide = _ => worldCamera(1f); }
@@ -3033,16 +3027,16 @@ namespace Worldsmith.Tests
         // pinch closes 0.7 to 1.0 s into its loop); the page clears then, its leaf turns (BookView.NewPageTurnSeconds), the
         // seed is given and written until the ink is about to bleed, MoreWorldTurnMost at the most.
         private const float MoreWorldTurnMost = 2.2f;
-        // The turn is a reader's-eye shot: from in front of the book, looking down on it as the reader does (TurnPitch), a
-        // little way out (TurnRange along the line of sight) and drifting TurnDrift degrees round and TurnCreep in, the way
-        // the wide shot will go. Round 16's third film turned the page from the wide shot's own pose (29 degrees down, 20
-        // round to the right): the book filled 52% of the frame's width and the frame's far right corner looked past the
-        // desk's edge onto the floor (8.7% and 9.0%). Looked down on, the upright leaf stands less high in the frame and
-        // the frame's far corners stay on the desk, so the fit can come in. The cut into the rise now changes the angle as
-        // well as the time: a cut, not a jump cut. Round 16's fourth film came in too far (0.86 m): the book filled 76% to
-        // 93% of the width, the rising leaf left the top of the frame (up to 43% of it) and the New page tab the bottom.
-        // From TurnRange the book fills about two thirds, aimed TurnAimUp over the page so the leaf has the frame's top.
-        private const float TurnPitch = 55f, TurnRange = 1.02f, TurnDrift = 6f, TurnCreep = 0.03f, TurnAimUp = 0.1f;
+        // The turn shot's camera: looking at a point on the book (_turnAcross across, _turnUp over the page) from _turnRange
+        // along the line of sight, _turnPitch degrees down and _turnYaw round, drifting TurnDrift degrees round and TurnCreep
+        // in, the way the wide shot will go; the cut into the rise changes the angle as well as the time (a cut, not a jump
+        // cut). Where it looks from is searched for as the shot starts (SearchTurnPose). Round 16's films each set it by
+        // hand and each missed: from the wide shot's own pose (29 degrees down, 20 round) the book filled 52% of the width
+        // and the far right corner saw the floor past the desk (8.7%, 9.0%); from 55 degrees down at 0.86 m the book filled
+        // up to 93% and the rising leaf, coming at the camera, left the top (43%); at 1.02 m the fit drew back for the leaf
+        // until the book filled 45% and the floor showed on 18% of the edges.
+        private const float TurnDrift = 4f, TurnCreep = 0.03f;
+        private float _turnPitch = 30f, _turnRange = 1f, _turnYaw, _turnAcross, _turnUp = 0.02f, _turnSide = 1f;
         /// <summary>The film's last shot: the last world's named page, held this long before the close on its name.</summary>
         private const float EndPageSeconds = 1.5f;
         /// <summary>The close on the last world's name, held this long before the fade (which holds on it too).</summary>
@@ -3591,6 +3585,7 @@ namespace Worldsmith.Tests
             // the top of the frame), measured now, as the turn's plan is played.
             _fitLeafSweep = true;
             _fitLeafLoad = app.book.LeafLoad(out var leafLoad) ? leafLoad : (Bounds?)null;
+            SearchTurnPose(w.Mark);
             var leaf = new LeafWatch();
             // Round 16 (V1, 2627 to 2647 and 2759 to 2779): the turn opened on 0.7 s of a still book while the hand reached
             // in for the ribbon. The hand now reaches in unfilmed (and unheard) before the cut, the camera already where the
@@ -8758,6 +8753,100 @@ namespace Worldsmith.Tests
                 any = true;
             }
             return any;
+        }
+
+        /// <summary>The turn shot's camera at t (0 to 1 through the shot), from the pose SearchTurnPose chose.</summary>
+        private void PlaceTurn(float t)
+        {
+            var range = _turnRange - TurnCreep * t;
+            var pitch = _turnPitch * Mathf.Deg2Rad;
+            OrbitAt(OnBook(_turnAcross, _turnUp, 0f), _turnYaw + _turnSide * TurnDrift * (t - 0.5f), range * Mathf.Cos(pitch), range * Mathf.Sin(pitch));
+        }
+
+        // What SearchTurnPose tries: pitch, range and yaw round the book, and where on it the camera looks.
+        private const float TurnPitchFrom = 18f, TurnPitchTo = 50f, TurnPitchStep = 4f;
+        private const float TurnRangeFrom = 0.7f, TurnRangeTo = 1.6f, TurnRangeStep = 0.05f;
+        private const float TurnYawMost = 24f, TurnYawStep = 4f;
+        private static readonly float[] TurnAcrossTries = { -0.09f, -0.06f, -0.03f, 0f, 0.03f };
+        private static readonly float[] TurnUpTries = { -0.03f, 0f, 0.04f, 0.08f };
+        // What it holds a pose to, at the drift's start and end: everything FitBook keeps (the leaf's whole sweep, the New
+        // page tab, the page's words, the island) inside its margins; under TurnFloorMost of floor along the edges (the
+        // gate is 6%: room for the shot's own pans); the book's middle within TurnSearchAcross and TurnSearchUp of the frame's
+        // (the gate's 0.10 and 0.22, less room for the drift); and the book as near AimWidth wide as that leaves.
+        private const float TurnFloorMost = 0.04f, TurnSearchAcross = 0.07f, TurnSearchUp = 0.18f;
+
+        /// <summary>
+        /// Finds where the turn shot looks from: every pose in the grid above, held to the needs above at both ends of the
+        /// drift; of those that meet them all, the one whose book is nearest TurnFrame.AimWidth wide (then the least floor,
+        /// the least turned); if none does, the one that misses them least, and the log says by how much.
+        /// </summary>
+        private void SearchTurnPose(string mark)
+        {
+            var cam = _cam.transform;
+            var pos = cam.position;
+            var rot = cam.rotation;
+            FitItems(_fitItems, _fitSubjects, _fitSafes);
+            var items = new List<List<Vector3>>(_fitItems);
+            var safes = new List<float>(_fitSafes);
+            var room = _roomOpen && _table != null;
+            float bestScore = float.MaxValue, bestW = 0f, bestFloor = 0f, bestMiss = 0f;
+            (float p, float r, float y, float a, float u) best = (_turnPitch, _turnRange, _turnYaw, _turnAcross, _turnUp);
+            var tried = 0;
+            var meeting = 0;
+            for (var p = TurnPitchFrom; p <= TurnPitchTo + 1e-3f; p += TurnPitchStep)
+            for (var r = TurnRangeFrom; r <= TurnRangeTo + 1e-3f; r += TurnRangeStep)
+            for (var y = -TurnYawMost; y <= TurnYawMost + 1e-3f; y += TurnYawStep)
+            foreach (var a in TurnAcrossTries)
+            foreach (var u in TurnUpTries)
+            {
+                _turnPitch = p; _turnRange = r; _turnYaw = y; _turnAcross = a; _turnUp = u;
+                float miss = 0f, floor = 0f, leastW = 1f, mostW = 0f, offX = 0f, offY = 0f;
+                for (var end = 0; end < 2; end++)
+                {
+                    PlaceTurn(end);
+                    for (var k = 0; k < items.Count; k++) miss = Mathf.Max(miss, PullNeeded(items[k], safes[k]));
+                }
+                // Once a pose has met every need, one that cuts something can't be chosen: skip the rest of its measures.
+                if (meeting > 0 && miss > 0f) { tried++; continue; }
+                for (var end = 0; end < 2; end++)
+                {
+                    PlaceTurn(end);
+                    if (room) floor = Mathf.Max(floor, DeskFloorSeen());
+                    if (BookRect(out var b))
+                    {
+                        var w = Worldsmith.Core.Design.TurnFrame.Width(b.xMin, b.xMax);
+                        leastW = Mathf.Min(leastW, w);
+                        mostW = Mathf.Max(mostW, w);
+                        offX = Mathf.Max(offX, Mathf.Abs(Worldsmith.Core.Design.TurnFrame.OffCentre(b.xMin, b.xMax)));
+                        offY = Mathf.Max(offY, Mathf.Abs(Worldsmith.Core.Design.TurnFrame.OffCentre(b.yMin, b.yMax)));
+                    }
+                    else leastW = 0f;
+                }
+                tried++;
+                var least = Worldsmith.Core.Design.TurnFrame.LeastWidth + 0.03f;
+                var penalty = miss * 100f + Mathf.Max(0f, floor - TurnFloorMost) * 40f + Mathf.Max(0f, least - leastW) * 20f +
+                              Mathf.Max(0f, offX - TurnSearchAcross) * 20f + Mathf.Max(0f, offY - TurnSearchUp) * 10f;
+                float score;
+                if (penalty <= 0f)
+                {
+                    meeting++;
+                    score = Mathf.Abs((leastW + mostW) * 0.5f - Worldsmith.Core.Design.TurnFrame.AimWidth) + floor * 0.5f + Mathf.Abs(y) * 0.001f;
+                }
+                else score = 1000f + penalty;
+                if (score >= bestScore) continue;
+                bestScore = score;
+                best = (p, r, y, a, u);
+                bestW = (leastW + mostW) * 0.5f;
+                bestFloor = floor;
+                bestMiss = miss;
+            }
+            (_turnPitch, _turnRange, _turnYaw, _turnAcross, _turnUp) = best;
+            cam.SetPositionAndRotation(pos, rot);
+            var line = $"{mark}: the turn shot looks from {_turnPitch:F0} degrees down, {_turnRange:F2} m out, {_turnYaw:+0;-0;0} degrees round, " +
+                       $"at {_turnAcross:+0.00;-0.00;0} m across and {_turnUp:+0.00;-0.00;0} m over the page; the book {bestW:P0} wide, " +
+                       $"{bestFloor:P1} floor along the edges; {meeting} of {tried} poses met every need";
+            if (meeting > 0) Debug.Log($"[DemoCapture] Turn pose: {line}.");
+            else Debug.LogWarning($"[DemoCapture] Turn pose: {line}; none did, so the nearest (FitBook's pull needed {bestMiss:F3} m).");
         }
 
         private float BookWidthNow() => BookRect(out var r) ? Worldsmith.Core.Design.TurnFrame.Width(r.xMin, r.xMax) : 0f;
