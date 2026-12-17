@@ -58,6 +58,11 @@ namespace Worldsmith.World
         public const float PlankGap = 0.07f;
         /// <summary>A plank's knock is pitched anywhere between these (two semitones either way).</summary>
         public const float PlankPitchLow = 0.891f, PlankPitchHigh = 1.122f;
+        /// <summary>
+        /// A plank's knock: 3 dB under round 13's 0.5, whose burst as the bridge laid itself out stood +8.3 dB over the
+        /// film's median (A3, 1:14.1), louder than the payoff's owl.
+        /// </summary>
+        public const float PlankGain = 0.354f;
         /// <summary>The settlers' cheer: soft, from across the table (4 dB under where it was).</summary>
         public const float CheerGain = 0.27f;
         /// <summary>Beds lose everything under this (Hz): brown noise's sub-bass is rumble on headphones, not air.</summary>
@@ -215,13 +220,13 @@ namespace Worldsmith.World
             ExpansionView.FlagRaised -= Flag;
         }
 
-        /// <summary>A plank of the bridge going down: a soft wooden knock from where it lands.</summary>
+        /// <summary>A plank of the bridge going down: a soft wooden knock from where it lands, at PlankGain.</summary>
         public void Plank(Vector3 at)
         {
             if (_lastPlank >= 0f && Time.time - _lastPlank < PlankGap) return;
             _lastPlank = Time.time;
             // Up to two semitones either way, so the knocks along a bridge are each their own.
-            PlayAt(PaperSound.Plank, at, 0.5f, Random.Range(PlankPitchLow, PlankPitchHigh));
+            PlayAt(PaperSound.Plank, at, PlankGain, Random.Range(PlankPitchLow, PlankPitchHigh));
         }
 
         /// <summary>The settlers' flag going up: a cloth snap, and a moment later their small cheer.</summary>
