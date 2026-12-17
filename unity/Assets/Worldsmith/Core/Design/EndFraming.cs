@@ -5,8 +5,9 @@
 // for half the move and the inkwell cut at the left. Here the framing is solved from the other end: every camera that
 // looks square on to the words (its right along their baseline, so the name reads level by construction) from in front
 // of the page, at any pitch from a low look across the page to nearly straight down, placed so the name stands at a
-// chosen height and place in the frame; of those that hold the island whole above it and keep the inkwell out, the one
-// with the name biggest, then the island, the name nearest the lower third line. The move to it from the close is one
+// chosen height and place in the frame; of those that hold the island whole above it, the gentlest kept no steeper than
+// 60 degrees (round 17's end looked 80 down and the island read as a floor plan), the inkwell out of the frame or whole in
+// it, the one with the name biggest, then the island's area, the name nearest the lower third line. The move to it from the close is one
 // S-curve through framings of the same kind (aim, pitch and distance eased together), so it stays level and has no hitch.
 // A pinhole camera like Unity's (vertical field of view, aspect); DemoCapture measures the result again with its own.
 // Engine-free and tested.
@@ -283,6 +284,13 @@ namespace Worldsmith.Core.Design
             /// where the island flattens to a map (its houses seen by their roofs).
             /// </summary>
             public double PitchFrom = 26, PitchTo = 80, PitchStep = 2;
+            /// <summary>
+            /// The steepest look kept where any framing at or under it holds (round 17's judges: at 80 degrees the island
+            /// reads as a floor plan, its houses seen only by their roofs). Steeper framings are only a fallback.
+            /// </summary>
+            public double PitchMost = 60;
+            /// <summary>How much of the inkwell's box may show and still count as whole in the frame (not cut by an edge).</summary>
+            public double WholeShown = 0.97;
             /// <summary>Steps across and up the frame the name's middle is placed at.</summary>
             public double PlaceStep = 0.02;
             /// <summary>Points along the move at which the name is checked whole on the way.</summary>
@@ -299,15 +307,25 @@ namespace Worldsmith.Core.Design
             /// <summary>Whether the points to keep out are out of the frame, and how much of their box shows when not.</summary>
             public bool KeptOut;
             public double KeepOutShown;
+            /// <summary>Whether the framing is steeper than Setup.PitchMost (no gentler one held).</summary>
+            public bool Steep;
+            /// <summary>How many framings that held both were at or under Setup.PitchMost.</summary>
+            public int Gentle;
             public int Tried, NameMisses, IslandMisses, KeepOutMisses, WayMisses, Passed;
 
             public override string ToString() =>
                 Found
                     ? $"looking {Pitch:F0} degrees down on the page from in front of it, the name's line {Tall:P1} of the frame high with its middle {Name.MidY:F2} up the frame, " +
-                      $"the island's box {IslandHigh:P0} of it high above it, {(KeptOut ? "the inkwell out of the frame" : $"{KeepOutShown:P0} of the inkwell in the frame (no framing kept it out)")}; " +
-                      $"{Tried} framings tried, {Passed} held both"
+                      $"the island's box {IslandHigh:P0} of it high above it, {Inkwell()}; " +
+                      $"{Tried} framings tried, {Passed} held both, {Gentle} of them no steeper than the most kept{(Steep ? " (so this one is steeper)" : "")}"
                     : $"{Tried} framings tried: {NameMisses} lost the name or its place low in the frame or its size, {IslandMisses} the island, " +
                       $"{KeepOutMisses} only the inkwell, {WayMisses} the name on the way there";
+
+            /// <summary>The inkwell as the framing shows it: out, whole in the frame, or cut by an edge.</summary>
+            private string Inkwell(double whole = 0.97) =>
+                KeptOut ? "the inkwell out of the frame"
+                : KeepOutShown >= whole ? "the inkwell whole in the frame"
+                : $"{KeepOutShown:P0} of the inkwell in the frame, cut by an edge (no framing kept it out or whole)";
         }
 
         private struct Candidate
@@ -373,36 +391,45 @@ namespace Worldsmith.Core.Design
                     var shown = keepOut ? Shown(pose, s.Lens, s.KeepOut) : 0;
                     var kept = shown <= 0;
                     var framing = new Framing(pitch, depth, sx, sy);
-                    var score = 2 * Math.Min(tall, s.TallGoal) / s.TallGoal + island.Height
+                    // The island's size by its area on screen, not its box's height (which grows as the look steepens toward a plan).
+                    var score = 2 * Math.Min(tall, s.TallGoal) / s.TallGoal + Math.Sqrt(island.Width * island.Height)
                                 - 0.5 * Math.Abs(name.MidY - s.ThirdLine)
                                 - 0.25 * Math.Abs((Math.Min(name.XMin, island.XMin) + Math.Max(name.XMax, island.XMax)) * 0.5 - 0.5);
                     found.Add(new Candidate { Framing = framing, Score = score, Tall = tall, IslandHigh = island.Height, Name = name, Island = island, KeptOut = kept, Shown = shown });
                 }
             }
             r.Passed = found.Count;
-            found.Sort((a, b) => b.Score.CompareTo(a.Score));
-            // The inkwell out where any framing keeps it out; else the least of it shown (a sliver of a dark pot at the
-            // frame's edge is what round 30's end had), then the best.
-            for (var pass = 0; pass < 2 && !r.Found; pass++)
+            foreach (var c in found) if (c.Framing.Pitch <= s.PitchMost + 1e-9) r.Gentle++;
+            // The order of preference: a framing no steeper than PitchMost before a steeper one; then the inkwell out of
+            // the frame or whole in it before one an edge cuts (round 17's end had 65% of the pot at the left edge), the
+            // least of it cut first; then the score.
+            double Cut(Candidate c) => c.KeptOut || c.Shown >= s.WholeShown ? 0 : Math.Min(c.Shown, 1 - c.Shown);
+            found.Sort((a, b) =>
             {
-                if (pass == 1) found.Sort((a, b) => (b.Score - 2 * b.Shown).CompareTo(a.Score - 2 * a.Shown));
-                foreach (var c in found)
-                {
-                    if (pass == 0 && !c.KeptOut) continue;
-                    if (s.From.HasValue && !WholeOnTheWay(s, s.From.Value, c.Framing)) { r.WayMisses++; continue; }
-                    r.Found = true;
-                    r.Framing = c.Framing;
-                    r.Tall = c.Tall;
-                    r.IslandHigh = c.IslandHigh;
-                    r.Pitch = c.Framing.Pitch;
-                    r.Name = c.Name;
-                    r.IslandBox = c.Island;
-                    r.KeptOut = c.KeptOut;
-                    r.KeepOutShown = c.Shown;
-                    break;
-                }
-                if (pass == 0 && !r.Found) foreach (var c in found) if (!c.KeptOut) { r.KeepOutMisses++; }
+                var sa = a.Framing.Pitch > s.PitchMost + 1e-9;
+                var sb = b.Framing.Pitch > s.PitchMost + 1e-9;
+                if (sa != sb) return sa ? 1 : -1;
+                var ca = Cut(a) > 0;
+                var cb = Cut(b) > 0;
+                if (ca != cb) return ca ? 1 : -1;
+                return (b.Score - 2 * Cut(b)).CompareTo(a.Score - 2 * Cut(a));
+            });
+            foreach (var c in found)
+            {
+                if (s.From.HasValue && !WholeOnTheWay(s, s.From.Value, c.Framing)) { r.WayMisses++; continue; }
+                r.Found = true;
+                r.Framing = c.Framing;
+                r.Tall = c.Tall;
+                r.IslandHigh = c.IslandHigh;
+                r.Pitch = c.Framing.Pitch;
+                r.Steep = c.Framing.Pitch > s.PitchMost + 1e-9;
+                r.Name = c.Name;
+                r.IslandBox = c.Island;
+                r.KeptOut = c.KeptOut;
+                r.KeepOutShown = c.Shown;
+                break;
             }
+            foreach (var c in found) if (Cut(c) > 0) r.KeepOutMisses++;
             return r;
         }
 

@@ -175,31 +175,56 @@ namespace Worldsmith.Tests
         }
 
         [Test]
-        public void TheInkwellIsLeftOutWhereAFramingCanLeaveItOut()
+        public void TheInkwellIsOutOfTheFrameOrWholeInItNeverCutByAnEdge()
         {
-            var s = Book(potX: -0.47);
-            var r = EndFraming.Solve(s);
-            Assert.IsTrue(r.Found, r.ToString());
-            Assert.IsTrue(r.KeptOut, r.ToString());
-            Assert.IsTrue(EndFraming.Out(EndFraming.PoseOf(r.Framing, NameMid, Page, Lens), Lens, s.KeepOut));
-            StringAssert.Contains("the inkwell out of the frame", r.ToString());
-            // Where none can, as little of it as can be.
-            var near = EndFraming.Solve(Book());
-            Assert.IsTrue(near.Found);
-            if (!near.KeptOut) Assert.Less(near.KeepOutShown, 0.6, near.ToString());
+            // Round 17's end had 65% of the pot at the frame's left edge. Out of the frame or whole in it both read; a cut
+            // pot does not.
+            foreach (var potX in new[] { -0.405, -0.36 })
+            {
+                var s = Book(potX: potX);
+                var r = EndFraming.Solve(s);
+                Assert.IsTrue(r.Found, r.ToString());
+                var shown = EndFraming.Shown(EndFraming.PoseOf(r.Framing, NameMid, Page, Lens), Lens, s.KeepOut);
+                Assert.AreEqual(r.KeepOutShown, shown, 1e-9);
+                Assert.IsTrue(shown <= 0 || shown >= s.WholeShown, $"pot at {potX}: {shown:P0} of it in the frame. {r}");
+                StringAssert.IsMatch("the inkwell (out of|whole in) the frame", r.ToString());
+            }
+            // A pot that every gentle framing cuts: the gentle look is kept, and the cut is said, not hidden.
+            var far = EndFraming.Solve(Book(potX: -0.47));
+            Assert.IsTrue(far.Found);
+            Assert.IsFalse(far.Steep, far.ToString());
+            if (!far.KeptOut && far.KeepOutShown < 0.97) StringAssert.Contains("cut by an edge", far.ToString());
         }
 
         [Test]
-        public void AnInkwellNoFramingCanLeaveOutIsLetInRatherThanLoseTheEnding()
+        public void ThePotRightOnTheNameIsLetInWholeRatherThanLoseTheEnding()
         {
             var s = Book();
-            // Ink pot right on the name: no framing that holds the name leaves it out.
+            // Ink pot right on the name: no framing that holds the name leaves it out, and every one shows it whole.
             var pot = new List<Point3D> { NameMid + new Point3D(0, 0.01, 0), NameMid + new Point3D(0.01, 0.02, 0.01) };
             s.KeepOut = pot;
             var r = EndFraming.Solve(s);
             Assert.IsTrue(r.Found, r.ToString());
             Assert.IsFalse(r.KeptOut);
-            StringAssert.Contains("no framing kept it out", r.ToString());
+            StringAssert.Contains("the inkwell whole in the frame", r.ToString());
+        }
+
+        [Test]
+        public void TheEndLooksNoSteeperThanPitchMostWhereAGentlerFramingHolds()
+        {
+            // Round 17's end looked 80 degrees down: the island a floor plan, its houses only roofs.
+            var s = Book();
+            var r = EndFraming.Solve(s);
+            Assert.IsTrue(r.Found, r.ToString());
+            Assert.LessOrEqual(r.Pitch, s.PitchMost, r.ToString());
+            Assert.IsFalse(r.Steep);
+            Assert.Greater(r.Gentle, 0);
+            // Where nothing that gentle holds, a steeper framing is still an ending, and says so.
+            s.PitchMost = 30;
+            var steep = EndFraming.Solve(s);
+            Assert.IsTrue(steep.Found, steep.ToString());
+            if (steep.Pitch > 30) Assert.IsTrue(steep.Steep);
+            StringAssert.Contains("no steeper than the most kept", steep.ToString());
         }
 
         [Test]
