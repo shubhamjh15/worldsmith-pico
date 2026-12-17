@@ -23,6 +23,7 @@ using CropSpan = Worldsmith.Core.Design.VerticalCrop.Span;
 using RainOver = Worldsmith.Core.Design.RainOver;
 using SlipMotion = Worldsmith.Core.Design.SlipMotion;
 using FrameVoid = Worldsmith.Core.Design.FrameVoid;
+using SafeTop = Worldsmith.Core.Design.SafeTop;
 
 namespace Worldsmith.Tests
 {
@@ -5155,6 +5156,18 @@ namespace Worldsmith.Tests
 
         private bool Opening => _frame - _shotStart < OpeningFrames;
 
+        /// <summary>
+        /// Whether a text running into the safe margin is a problem that can fail the film (when it lasts, as any other):
+        /// in the outpost shot, the outpost's own words (its sign) and the line said there. Round 13 passed "Far Table" in
+        /// the top of the frame for 9 frames as a note. Elsewhere it is only noted.
+        /// </summary>
+        private bool SafeAreaFails(TMP_Text t, string kind)
+        {
+            if (_shotName != "outpost") return false;
+            var built = _app != null && _app.director != null ? _app.director.expansion : null;
+            return kind == "slip" || built != null && t.transform.IsChildOf(built.transform);
+        }
+
         private void CheckText()
         {
             if (_frame % TextEvery != 0 && !Opening) return;
@@ -5182,7 +5195,7 @@ namespace Worldsmith.Tests
                 if (outX > 0.02f * rect.width || outY > 0.02f * rect.height)
                     TextProblem(t, kind, "is cut by the frame's edge", serious: Opening || !_leaving.Contains(t));
                 else if (rect.xMin < TextSafe || rect.xMax > 1f - TextSafe || rect.yMin < TextSafe || rect.yMax > 1f - TextSafe)
-                    TextProblem(t, kind, "runs out of the safe area", serious: false);
+                    TextProblem(t, kind, "runs out of the safe area", serious: SafeAreaFails(t, kind));
                 // Hidden: the screen alone can't tell a slip in front of the volcano from one behind it (round 12 filmed
                 // three of the five spoken lines sliced by the island's own houses and peak, and passed them).
                 if (kind != "text")
@@ -6704,6 +6717,32 @@ namespace Worldsmith.Tests
             // Pitched down OutpostPitch degrees as it pushes in, so the dark room past the far table's edge doesn't lie in a
             // band across the top of the frame (rounds 6 to 12).
             _cam.transform.rotation = Quaternion.AngleAxis(OutpostPitch * w, _cam.transform.right) * _cam.transform.rotation;
+            // But never so far that the sign rides up out of the safe area (round 13: "Far Table" in the top 6% of the frame
+            // for 9 frames): lifted back just enough (SafeTop) to keep the board OutpostSignSafe below the top, at most the
+            // whole pitch.
+            var lift = Mathf.Min(OutpostSignLift(), OutpostPitch * w);
+            if (lift > 0f) _cam.transform.rotation = Quaternion.AngleAxis(-lift, _cam.transform.right) * _cam.transform.rotation;
+        }
+
+        /// <summary>The share of the frame's height the outpost's sign keeps clear below the top (the text check's is 3%).</summary>
+        private const float OutpostSignSafe = 0.05f;
+        private readonly List<Vector3> _signCorners = new List<Vector3>();
+
+        /// <summary>Degrees the camera must tilt up for the outpost's sign to sit OutpostSignSafe below the frame's top; 0 with no sign.</summary>
+        private float OutpostSignLift()
+        {
+            var sign = _app != null && _app.director != null && _app.director.expansion != null ? _app.director.expansion.OutpostSign : null;
+            if (sign == null) return 0f;
+            _signCorners.Clear();
+            foreach (var r in sign.GetComponentsInChildren<Renderer>())
+                if (r != null && r.enabled && r.bounds.size.sqrMagnitude > 1e-10f) AddCorners(r.bounds, _signCorners);
+            var lift = 0f;
+            foreach (var c in _signCorners)
+            {
+                var p = _cam.transform.InverseTransformPoint(c);
+                lift = Mathf.Max(lift, SafeTop.LiftDegrees(p.y, p.z, _cam.fieldOfView, OutpostSignSafe));
+            }
+            return lift;
         }
 
         // ---- a line at the outpost ----------------------------------------------------------------------------------

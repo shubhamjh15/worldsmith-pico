@@ -268,6 +268,9 @@ namespace Worldsmith.World
         /// <summary>The name on the latest outpost's sign (what TryOutpost stands at), or null when there is none.</summary>
         public string OutpostName => _founded != null && _founded.Outpost != null ? _founded.OutpostName : null;
 
+        /// <summary>The latest outpost's sign (its stake's board and name, turned to the viewer), or null when there is none.</summary>
+        public Transform OutpostSign => _founded != null && _founded.Outpost != null ? _founded.Outpost.Find("Sign") : null;
+
         private void Update()
         {
             var frameStart = Time.realtimeSinceStartup;
