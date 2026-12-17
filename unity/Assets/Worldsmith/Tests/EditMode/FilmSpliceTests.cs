@@ -157,9 +157,13 @@ namespace Worldsmith.Tests
 
             Assert.Greater(MixCeiling.Trim(s, 2, Rate), 0);
             var after = MixCeiling.Loudest(s, 2, Rate, MixCeiling.Median(s, 2, Rate), 3);
-            Assert.LessOrEqual(after[0].db, MixCeiling.OverDb + 0.05, "no tenth of a second over +7 dB");
-            Assert.Greater(after[0].db, MixCeiling.OverDb - 1.0, "held at the ceiling, not crushed under it");
+            Assert.LessOrEqual(after[0].db, MixCeiling.OverDb + 0.05, "no tenth of a second over +7 dB on stereo power");
             Assert.LessOrEqual(after[0].db, MixCeiling.GateDb);
+            // The burst is in the middle (both channels alike) and the bed is wide, so the fold-down holds it.
+            var worst = MixCeiling.Worst(s, 2, Rate);
+            Assert.AreEqual(MixCeiling.Meter.Mono, worst.meter);
+            Assert.LessOrEqual(worst.db, MixCeiling.OverDb + 0.05, "no tenth of a second over +7 dB on the fold-down either");
+            Assert.Greater(worst.db, MixCeiling.OverDb - 1.0, "held at the ceiling, not crushed under it");
 
             // Far from the burst nothing moved: the attack starts 10 ms before a window and the release ends 50 ms after.
             for (var i = 0; i < Rate * 2 * 3; i++) Assert.AreEqual(original[i], s[i]);
@@ -181,12 +185,78 @@ namespace Worldsmith.Tests
         [Test]
         public void UnderTheCeilingTheMixIsLeftExactlyAsItIs()
         {
-            var s = BedWithBurst(5.0);
+            // 2 dB of burst over the bed's power stands about +4 dB on stereo power and +6 dB on the fold-down: under both.
+            var s = BedWithBurst(2.0);
+            Assert.Less(MixCeiling.Worst(s, 2, Rate).db, MixCeiling.OverDb);
             var original = (float[])s.Clone();
             Assert.AreEqual(0, MixCeiling.Trim(s, 2, Rate));
             CollectionAssert.AreEqual(original, s);
             Assert.AreEqual(0, MixCeiling.Trim(new float[Rate * 2], 2, Rate), "silence");
             Assert.AreEqual(0, MixCeiling.Trim(new float[100], 2, Rate), "shorter than a tenth");
+        }
+
+        [Test]
+        public void TheFoldDownIsTheMeanOfTheChannels()
+        {
+            // A sine on the left alone: stereo power counts it over two channels, the fold-down halves its amplitude.
+            var s = Sine(440, 0.2f, 0.0, 2.0);
+            for (var i = 1; i < s.Length; i += 2) s[i] = 0f;
+            Assert.AreEqual(0.2 / Math.Sqrt(2) / Math.Sqrt(2), MixCeiling.Median(s, 2, Rate, MixCeiling.Meter.Stereo), 0.002);
+            Assert.AreEqual(0.1 / Math.Sqrt(2), MixCeiling.Median(s, 2, Rate, MixCeiling.Meter.Mono), 0.002);
+            // Alike on both channels, the two meters agree; on one channel there is only one.
+            var both = Sine(440, 0.2f, 0.0, 2.0);
+            Assert.AreEqual(MixCeiling.Median(both, 2, Rate, MixCeiling.Meter.Stereo), MixCeiling.Median(both, 2, Rate, MixCeiling.Meter.Mono), 1e-6);
+            var one = new float[Rate];
+            for (var i = 0; i < one.Length; i++) one[i] = (float)(0.3 * Math.Sin(2 * Math.PI * 300 * i / Rate));
+            Assert.AreEqual(MixCeiling.Median(one, 1, Rate, MixCeiling.Meter.Stereo), MixCeiling.Median(one, 1, Rate, MixCeiling.Meter.Mono), 1e-9);
+            // Opposite on the two channels, the fold-down cancels to silence.
+            var opposite = Sine(440, 0.2f, 0.0, 2.0);
+            for (var i = 1; i < opposite.Length; i += 2) opposite[i] = -opposite[i - 1];
+            Assert.AreEqual(0.0, MixCeiling.Median(opposite, 2, Rate, MixCeiling.Meter.Mono));
+        }
+
+        [Test]
+        public void TheCeilingHoldsTheFoldDownWhereStereoPowerPasses()
+        {
+            // Round 15 (A1): +6.3 dB at most on stereo power, +8.2 on the fold-down. A burst in the middle 4 dB over a wide
+            // bed stands about +5.5 dB on stereo power, under the ceiling, and about +7.8 dB on the fold-down, over it.
+            var s = BedWithBurst(4.0);
+            var stereo = MixCeiling.Loudest(s, 2, Rate, MixCeiling.Median(s, 2, Rate), 1)[0].db;
+            var monoMedian = MixCeiling.Median(s, 2, Rate, MixCeiling.Meter.Mono);
+            var mono = MixCeiling.Loudest(s, 2, Rate, monoMedian, MixCeiling.Meter.Mono, 1)[0];
+            Assert.Less(stereo, MixCeiling.OverDb, "stereo power alone would pass it");
+            Assert.Greater(mono.db, MixCeiling.OverDb + 0.4, "the fold-down stands over the ceiling");
+            Assert.AreEqual(4.0, mono.frame / (double)Rate, 0.2);
+            var worst = MixCeiling.Worst(s, 2, Rate);
+            Assert.AreEqual(MixCeiling.Meter.Mono, worst.meter);
+            Assert.AreEqual(mono.db, worst.db, 1e-9);
+
+            Assert.Greater(MixCeiling.Trim(s, 2, Rate), 0, "trimmed for the fold-down");
+            var after = MixCeiling.Worst(s, 2, Rate);
+            Assert.LessOrEqual(after.db, MixCeiling.OverDb + 0.05);
+            Assert.Greater(after.db, MixCeiling.OverDb - 1.0, "held at the ceiling, not crushed under it");
+            Assert.LessOrEqual(MixCeiling.Loudest(s, 2, Rate, MixCeiling.Median(s, 2, Rate), 1)[0].db, stereo, "stereo power only comes down");
+        }
+
+        [Test]
+        public void AFoldDownThatCancelsLeavesTheStereoCeilingToHold()
+        {
+            // A bed opposite on its two channels folds down to silence: the fold-down has no median to hold against, and a
+            // burst over it is held on stereo power alone.
+            var s = Noise(6.0, 0.1f, 3);
+            for (var i = 1; i < s.Length; i += 2) s[i] = -s[i - 1];
+            for (var i = 0; i < Rate / 4; i++)
+            {
+                var v = (float)(0.5 * Math.Sin(2 * Math.PI * 900 * i / Rate));
+                s[(3 * Rate + i) * 2] += v;
+                s[(3 * Rate + i) * 2 + 1] -= v;
+            }
+            Assert.AreEqual(0.0, MixCeiling.Median(s, 2, Rate, MixCeiling.Meter.Mono));
+            Assert.Greater(MixCeiling.Trim(s, 2, Rate), 0);
+            var after = MixCeiling.Worst(s, 2, Rate);
+            Assert.AreEqual(MixCeiling.Meter.Stereo, after.meter);
+            Assert.LessOrEqual(after.db, MixCeiling.OverDb + 0.05);
+            foreach (var v in s) Assert.IsFalse(float.IsNaN(v));
         }
 
         [Test]

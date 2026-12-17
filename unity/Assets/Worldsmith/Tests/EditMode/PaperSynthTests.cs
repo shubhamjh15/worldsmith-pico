@@ -45,6 +45,23 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void ThePickedCardsScratchSwellsInOverTwoMilliseconds()
+        {
+            // Round 15 (A2, 0:33.0): the scratch as a whisper card was picked was the film's highest peak above 4 kHz.
+            for (var seed = 1; seed <= 3; seed++)
+            {
+                var s = PaperSynth.Make(PaperSound.Scratch, seed);
+                var peak = s.Max(Math.Abs);
+                Assert.AreEqual(0f, s[0], 1e-6f, $"take {seed}");
+                var halfMs = PaperSynth.SampleRate / 2000;
+                // A straight 4 ms rise alone left 2.5 to 4% of the peak in the first half millisecond; the swell leaves under 1%.
+                Assert.Less(s.Take(halfMs).Max(Math.Abs), 0.015f * peak, $"take {seed}: its first half millisecond is a swell");
+                var oneMs = PaperSynth.SampleRate / 1000;
+                Assert.Less(s.Take(oneMs).Max(Math.Abs), 0.25f * peak, $"take {seed}: still swelling a millisecond in");
+            }
+        }
+
+        [Test]
         public void TheCrossingsSoundsSwellInAndOutWithoutAnEdge()
         {
             foreach (var sound in new[] { PaperSound.Plank, PaperSound.Flag, PaperSound.Cheer })

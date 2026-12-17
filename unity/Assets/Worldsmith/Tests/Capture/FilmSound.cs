@@ -245,9 +245,10 @@ namespace Worldsmith.Tests
             // The film ends on a fade, the sound with the picture (DemoCapture fades its last frames the same way), not on
             // a hard stop mid-orbit.
             FilmFade.FadeOut(mastered, 2, _rate);
-            // The ceiling on the finished mix, measured as the judges measure it: no tenth of a second more than
-            // MixCeiling.OverDb over the whole film's median (round 14, A2: +9.1 dB at 1:34.4).
-            var trimmedFrom = MixCeiling.Loudest(mastered, 2, _rate, MixCeiling.Median(mastered, 2, _rate), 1);
+            // The ceiling on the finished mix: no tenth of a second more than MixCeiling.OverDb over the whole film's median,
+            // on stereo power or on the mono fold-down, each against its own median (round 14, A2: +9.1 dB at 1:34.4; round
+            // 15, A1: +6.3 dB on stereo power was still +8.2 dB on the fold-down a phone plays).
+            var trimmedFrom = MixCeiling.Worst(mastered, 2, _rate);
             var trimmed = MixCeiling.Trim(mastered, 2, _rate);
             var final = trimmed > 0 ? Loudness.Integrated(mastered, 2, _rate) : after;
             Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -266,9 +267,9 @@ namespace Worldsmith.Tests
                             $"The flawed soundtrack was written to {path} to listen to.");
             if (left != null) Assert.Fail($"[DemoCapture] Sound: the written soundtrack {path} has a flaw: {left}.");
             if (double.IsNegativeInfinity(after)) Assert.Fail($"[DemoCapture] Sound: the written soundtrack {path} is silent.");
-            if (loudestOver > MixCeiling.GateDb)
-                Assert.Fail($"[DemoCapture] Sound: a tenth of a second of {path} stands {loudestOver:+0.0} dB over the film's median, " +
-                            $"over the gate of +{MixCeiling.GateDb:0.0} dB.");
+            if (loudestOver.db > MixCeiling.GateDb)
+                Assert.Fail($"[DemoCapture] Sound: a tenth of a second of {path} stands {loudestOver.db:+0.0} dB over the film's median " +
+                            $"{MeterName(loudestOver.meter)} at {Clock(loudestOver.frame)}, over the gate of +{MixCeiling.GateDb:0.0} dB.");
             if (clicks.Count > 0)
                 Assert.Fail($"[DemoCapture] Sound: {clicks.Count} cuts click in {path}: " +
                             string.Join("; ", clicks.ConvertAll(c => $"frame {c.frame / _perFrame} ({Clock(c.frame)}): {c.why}")) + ".");
@@ -276,23 +277,33 @@ namespace Worldsmith.Tests
         }
 
         /// <summary>
-        /// The film's loudness report: its median tenth of a second, what the ceiling trimmed, and its loudest tenths left,
-        /// each with the one-shots sounding in it by name; then the bridge's plank knocks on their own (round 14, A3).
-        /// Returns the loudest tenth's dB over the median, for the gate.
+        /// The film's loudness report, on stereo power and on the mono fold-down: each meter's median tenth of a second, what
+        /// the ceiling trimmed, and its loudest tenths left, each with the one-shots sounding in it by name; then the bridge's
+        /// plank knocks on their own (round 14, A3). Returns the loudest tenth on either meter, for the gate.
         /// </summary>
-        private double ReportLoudness(float[] mastered, int trimmed, List<(double db, int frame)> before)
+        private (double db, int frame, MixCeiling.Meter meter) ReportLoudness(float[] mastered, int trimmed,
+                                                                             (double db, int frame, MixCeiling.Meter meter) before)
         {
             var median = MixCeiling.Median(mastered, 2, _rate);
-            var loudest = MixCeiling.Loudest(mastered, 2, _rate, median, 6);
-            var parts = loudest.ConvertAll(w => $"{w.db:+0.0} dB at {Clock(w.frame)} ({Sounding(w.frame, w.frame + Tenth)})");
-            var was = before.Count > 0 ? $"{before[0].db:+0.0} dB at {Clock(before[0].frame)}" : "nothing";
-            Debug.Log($"[DemoCapture] Sound: loudness: the median tenth of a second is {20.0 * System.Math.Log10(System.Math.Max(median, 1e-9)):F1} dBFS; " +
-                      $"the loudest was {was}; {trimmed} windows over +{MixCeiling.OverDb:0} dB trimmed back under it. Loudest now: " +
-                      $"{(parts.Count > 0 ? string.Join(", ", parts) : "none")} (gate +{MixCeiling.GateDb:0.0} dB).");
+            var was = before.db > 0.0 ? $"{before.db:+0.0} dB {MeterName(before.meter)} at {Clock(before.frame)}" : "nothing";
+            Debug.Log($"[DemoCapture] Sound: loudness: the loudest was {was}; {trimmed} windows over +{MixCeiling.OverDb:0} dB " +
+                      $"on either meter trimmed back under it on both (gate +{MixCeiling.GateDb:0.0} dB on both).");
+            foreach (var meter in new[] { MixCeiling.Meter.Stereo, MixCeiling.Meter.Mono })
+            {
+                var m = MixCeiling.Median(mastered, 2, _rate, meter);
+                var loudest = MixCeiling.Loudest(mastered, 2, _rate, m, meter, 6);
+                var parts = loudest.ConvertAll(w => $"{w.db:+0.0} dB at {Clock(w.frame)} ({Sounding(w.frame, w.frame + Tenth)})");
+                Debug.Log($"[DemoCapture] Sound: loudness {MeterName(meter)}: the median tenth of a second is " +
+                          $"{20.0 * System.Math.Log10(System.Math.Max(m, 1e-9)):F1} dBFS. Loudest now: " +
+                          $"{(parts.Count > 0 ? string.Join(", ", parts) : "none")}.");
+            }
             ReportNamed(mastered, median, "Plank", $"the bridge's plank knocks (gain {FolioAudio.PlankGain:0.000}, held " +
                                                    $"{FolioAudio.PlankUnderDb:0} dB under the film's ceilings)");
-            return loudest.Count > 0 ? loudest[0].db : 0.0;
+            return MixCeiling.Worst(mastered, 2, _rate);
         }
+
+        private static string MeterName(MixCeiling.Meter meter) =>
+            meter == MixCeiling.Meter.Mono ? "on the mono fold-down" : "on stereo power";
 
         /// <summary>The loudest tenth of a second in which a named one-shot sounds, in its own line of the loudness report.</summary>
         private void ReportNamed(float[] mastered, double median, string name, string what)

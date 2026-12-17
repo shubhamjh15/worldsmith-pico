@@ -121,7 +121,9 @@ namespace Worldsmith.Book
         private Transform _oldWorld;     // the world itself, under _oldPage
         private readonly List<GameObject> _oldWords = new List<GameObject>(); // copies of the left page's words, lying where they were
         private readonly List<GameObject> _wordsHeld = new List<GameObject>(); // the new page's own words and seed cards, out of sight until then
-        private bool _holdingNewPage;    // a new page's leaf is short of upright: what the new page lays out waits (_wordsHeld)
+        private bool _holdingNewPage;    // a new page's leaf hasn't landed: what the new page lays out waits (_wordsHeld)
+        private float _creationUnseen;   // seconds of the creation's writing spent with the words held under a new page's leaf
+        private float _creationLastT = -1f;
         private Transform _cover;
         private Transform _feather;
         private TextMeshPro _comfortLabel, _newPageLabel, _chronicleLabel;
@@ -545,6 +547,8 @@ namespace Worldsmith.Book
             _thinkingInk = 0f;
             _thinkingLetters = 0;
             _thinkingUnseen = 0f;
+            _creationUnseen = 0f;
+            _creationLastT = -1f;
             SetFooter("The ink is finding its shape…");
             SetReading(false);
             SetFolio("");
@@ -559,8 +563,13 @@ namespace Worldsmith.Book
         public void ShowCreation(CreationSequence sequence, float t)
         {
             _isThinking = false;
-            // The sentence goes on from where the thinking left it, never typed twice.
-            _left.maxVisibleCharacters = Mathf.Max(_thinkingLetters, sequence.LettersVisible(t));
+            // The sentence goes on from where the thinking left it, never typed twice. While a new page's leaf still turns
+            // over it (its words held, TurnToNewPage), the writing waits, so it starts where the leaf lands rather than
+            // showing a handful of letters at once (round 15, V4: "Isl" stood beside the upright leaf).
+            if (_creationLastT < 0f || t < _creationLastT) _creationLastT = t;
+            if (_holdingNewPage || _newLeaf >= 0f) _creationUnseen += t - _creationLastT;
+            _creationLastT = t;
+            _left.maxVisibleCharacters = Mathf.Max(_thinkingLetters, sequence.LettersVisible(t - _creationUnseen));
             if (!string.IsNullOrEmpty(_leftFooter.text)) _leftFooter.text = "";
             // The ink bleeds out to the island's own coast, then, as the sheets fold up and the island
             // lifts away, the wash dries back to a thin outline of that coast on the page beneath it.
@@ -689,9 +698,11 @@ namespace Worldsmith.Book
                 _oldPage.position += _oldPage.up * OldPageLift;
                 _oldPage.SetParent(_leafPivot, true);
             }
-            // The new page's words wait (under the old ones, if the old page had any) until the leaf is upright, so the two
-            // never lie over each other; and its seed cards, which stand on the right page under the lifting leaf, wait with
-            // them, so none shows through or under the leaf before it has passed (round 22). DropOldPage shows them.
+            // The new page's words wait until the leaf has landed (the old ones clear upright), so the two never lie over
+            // each other and none is written beside the standing leaf (round 15, V4: "Isl" at 1:28.4, "A" at 1:32.8); and its
+            // seed cards, which stand on the right page under the lifting leaf, wait with them, so none shows through or
+            // under the leaf before it has passed (round 22). ShowNewPage shows them as the leaf lands, or DropOldPage at once
+            // should the turn never run.
             _holdingNewPage = true;
             foreach (var t in LeftWords)
                 if (t != null && t.gameObject.activeSelf) { t.gameObject.SetActive(false); _wordsHeld.Add(t.gameObject); }
@@ -706,7 +717,8 @@ namespace Worldsmith.Book
             _wordsHeld.Add(card.gameObject);
         }
 
-        /// <summary>How far (eased, 0 to 1) a new page's leaf has turned when the old words clear and the new ones show: upright, over the spine.</summary>
+        /// <summary>How far (eased, 0 to 1) a new page's leaf has turned when the old words clear: upright, over the spine. The new
+        /// page's own words and cards wait until the leaf lands (ShowNewPage).</summary>
         public const float OldPageGoesAt = 0.5f;
         /// <summary>How far (eased) it has turned when the old world it carries clears: about 135 degrees, three quarters over.</summary>
         public const float OldWorldGoesAt = 0.75f;
@@ -734,6 +746,10 @@ namespace Worldsmith.Book
 
         /// <summary>How far a new page's leaf has turned, eased: 0 lying on the right page, 1 over on the left; -1 when none turns.</summary>
         public float NewPageTurn => _newLeaf >= 0f ? CubicBezier.EaseInOut.Evaluate(Mathf.Clamp01(_newLeaf / NewPageTurnSeconds)) : -1f;
+
+        /// <summary>How far (eased) a new page's leaf will have turned <paramref name="seconds"/> from now; -1 when none turns.</summary>
+        public float NewPageTurnAfter(float seconds) =>
+            _newLeaf >= 0f ? CubicBezier.EaseInOut.Evaluate(Mathf.Clamp01((_newLeaf + Mathf.Max(0f, seconds)) / NewPageTurnSeconds)) : -1f;
 
         /// <summary>The last world while a new page's leaf carries it over (TurnToNewPage), or null.</summary>
         public Transform OldWorldOnLeaf => _oldWorld;
@@ -790,23 +806,35 @@ namespace Worldsmith.Book
         }
 
         /// <summary>
-        /// Clears what the leaf carried over (LiftOldPage) and shows the new page's own words: when the leaf passes upright,
-        /// or at once if the turn stops or never starts.
+        /// Clears what the leaf carried over (LiftOldPage) and shows the new page's own words: when the leaf lands, or at
+        /// once if the turn stops or never starts.
         /// </summary>
         public void DropOldPage()
+        {
+            DropOldWorld();
+            ShowNewPage();
+        }
+
+        /// <summary>The old world on the leaf and its ink clear (OldWorldGoesAt); the new page's words still wait for the landing.</summary>
+        private void DropOldWorld()
         {
             if (_oldPage != null) Destroy(_oldPage.gameObject);
             else if (_oldWorld != null) Destroy(_oldWorld.gameObject);
             _oldPage = null;
             _oldWorld = null;
-            DropOldWords();
         }
 
-        /// <summary>The left page's old words clear and the new page's own words and seed cards show; the old world stays on the leaf.</summary>
+        /// <summary>The left page's old words clear; the old world stays on the leaf, and the new page's words wait for it to land.</summary>
         private void DropOldWords()
         {
             foreach (var w in _oldWords) if (w != null) Destroy(w);
             _oldWords.Clear();
+        }
+
+        /// <summary>The new page's own words and seed cards show: as its leaf lands, or at once if the turn stops or never starts.</summary>
+        private void ShowNewPage()
+        {
+            DropOldWords();
             _holdingNewPage = false;
             foreach (var w in _wordsHeld) if (w != null) w.SetActive(true);
             _wordsHeld.Clear();
@@ -1321,12 +1349,14 @@ namespace Worldsmith.Book
                 _newLeaf += dt;
                 var e = CubicBezier.EaseInOut.Evaluate(Mathf.Clamp01(_newLeaf / NewPageTurnSeconds));
                 if (_leafPivot != null) _leafPivot.localRotation = Quaternion.Euler(0f, 0f, -180f * (1f - e));
-                // Upright: the old words clear and the new page's words show under the leaf. The old world rides on, seen
-                // from the side as the leaf goes over, until OldWorldGoesAt (about 135 degrees): round 14 (V5) cleared it
-                // upright, and past that the bare leaf was all the film showed.
+                // Upright: the old words clear. The old world rides on, seen from the side as the leaf goes over, until
+                // OldWorldGoesAt (about 135 degrees): round 14 (V5) cleared it upright, and past that the bare leaf was all
+                // the film showed. The new page's words and cards wait for the landing: round 15 (V4, 1:28.4, 1:32.8) saw the
+                // new seed's first letters beside the upright leaf.
                 if (e >= OldPageGoesAt) DropOldWords();
-                if (e >= OldWorldGoesAt) DropOldPage();
-                // Out of sight just before it would lie down over the new sentence on the left page.
+                if (e >= OldWorldGoesAt) DropOldWorld();
+                // Out of sight just before it would lie down over the new sentence on the left page: it has landed, and the
+                // new page's words show (the writing starts from there: ShowCreation, the thinking's unseen seconds).
                 if (_newLeaf >= NewPageTurnSeconds || e > 0.93f)
                 {
                     _newLeaf = -1f;
