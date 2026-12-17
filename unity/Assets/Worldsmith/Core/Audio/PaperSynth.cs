@@ -108,6 +108,10 @@ namespace Worldsmith.Core.Audio
                 s[i] = hp.Next(Noise(rng)) * env * smooth.Next(grain);
             }
             Soften(s, rate, OneShotTop);
+            // Round 15 (A2, 0:33.0): the scratch as a whisper card is picked was the film's highest peak above 4 kHz
+            // (-6.5 dBFS). It swells in over a tick's 2 ms on a raised cosine as well as its straight 4 ms rise, so its
+            // first grains come in round, not on a corner (FolioAudio plays it 3 dB lower too).
+            FolioSynth.Swell(s, rate, FolioSynth.TickAttackSeconds);
             return s;
         }
 

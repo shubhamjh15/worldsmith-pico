@@ -188,6 +188,40 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheCardFansWhisperSwellsInThreeDbUnderWhereItWas()
+        {
+            // Round 15 (A2, 0:30.8): the card fan's whisper was among the film's highest peaks above 4 kHz.
+            for (var seed = 1; seed <= FolioSynth.Takes(FolioSound.Whisper); seed++)
+            {
+                var s = FolioSynth.Whisper(seed);
+                var peak = s.Max(Math.Abs);
+                Assert.AreEqual(0.45 / Math.Sqrt(2.0), peak, 0.002, $"take {seed}: 3 dB under the 0.45 it had");
+                Assert.AreEqual(FolioSynth.WhisperPeak, peak, 1e-4, $"take {seed}");
+                Assert.AreEqual(0f, s[0], 1e-6f, $"take {seed}: silent on its first sample");
+                var twoMs = FolioSynth.SampleRate / 500;
+                Assert.Less(s.Take(twoMs).Max(Math.Abs), 0.1f * peak, $"take {seed}: its first 2 ms are a swell");
+                for (var i = 1; i < twoMs; i++) Assert.Less(Math.Abs(s[i] - s[i - 1]), 0.05f * peak, $"take {seed} at {i}");
+            }
+            Assert.GreaterOrEqual(FolioSynth.WhisperSwellSeconds, FolioSynth.TickAttackSeconds);
+        }
+
+        [Test]
+        public void ASwellRisesOnARaisedCosine()
+        {
+            var s = Enumerable.Repeat(1f, 200).ToArray();
+            FolioSynth.Swell(s, 48000, 100f / 48000f);
+            Assert.AreEqual(0f, s[0], 1e-6f);
+            Assert.AreEqual(0.5f, s[50], 1e-3f);
+            Assert.AreEqual(1f, s[100], 1e-6f);
+            Assert.AreEqual(1f, s[199], 1e-6f);
+            for (var i = 1; i < 100; i++) Assert.Greater(s[i], s[i - 1]);
+            FolioSynth.Swell(null, 48000, 0.01f); // nothing to swell: no harm
+            var one = new[] { 1f };
+            FolioSynth.Swell(one, 48000, 0.01f);
+            Assert.AreEqual(0f, one[0], 1e-6f);
+        }
+
+        [Test]
         public void TheTickIsRolledOffAboveSixKilohertz()
         {
             // Round 12's film: the card press snapped (its click was bare noise, bright to 20 kHz). Now hardly anything is

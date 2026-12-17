@@ -68,7 +68,8 @@ namespace Worldsmith.World
         public const float PlankGain = 0.224f;
         /// <summary>How far under the film's ceilings a plank's knock is held, dB (Heard.UnderDb).</summary>
         public const float PlankUnderDb = 4f;
-        /// <summary>How far under the film's ceilings a card's or ribbon's tick is held, dB (A4: 3 dB lower, as FolioSynth.TickPeak).</summary>
+        /// <summary>How far under the film's ceilings a card's or ribbon's tick is held, dB (A4: 3 dB lower, as FolioSynth.TickPeak);
+        /// the card fan's whisper and the picked card's scratch too (round 15, A2: FolioSynth.WhisperPeak, ScratchGain).</summary>
         public const float TickUnderDb = 3f;
         /// <summary>The settlers' cheer: soft, from across the table (4 dB under where it was).</summary>
         public const float CheerGain = 0.27f;
@@ -307,8 +308,14 @@ namespace Worldsmith.World
             }
         }
 
-        /// <summary>A soft quill scratch, e.g. when a card is picked.</summary>
-        public void Scratch(Vector3 at) => PlayAt(PaperSound.Scratch, at, 0.45f, Random.Range(0.95f, 1.15f));
+        /// <summary>A soft quill scratch, e.g. when a card is picked: ScratchGain, held TickUnderDb under the film's ceilings.</summary>
+        public void Scratch(Vector3 at) => PlayAt(PaperSound.Scratch, at, ScratchGain, Random.Range(0.95f, 1.15f), TickUnderDb, "Scratch");
+
+        /// <summary>
+        /// The picked card's scratch: 3 dB under the 0.45 it had. Round 15 (A2, 0:33.0): as the whisper card was picked it was
+        /// the film's highest peak above 4 kHz (-6.5 dBFS), over the card and ribbon ticks that 6ca5dca had softened.
+        /// </summary>
+        public const float ScratchGain = 0.318f;
 
         /// <summary>Rain on paper for as long as the weather lasts, fading in and out.</summary>
         public void Rain(Vector3 at, float seconds)
@@ -423,7 +430,7 @@ namespace Worldsmith.World
         public bool NightCall() => OwlPerch(out var at) && NightCall(at);
 
         /// <summary>A breathy whisper, for a pinch on a villager as the whisper cards open.</summary>
-        public void Whisper(Vector3 at) => PlayClip(_whisper, at, 0.55f, Random.Range(0.95f, 1.08f));
+        public void Whisper(Vector3 at) => PlayClip(_whisper, at, 0.55f, Random.Range(0.95f, 1.08f), TickUnderDb, "Whisper");
 
         /// <summary>A picked whisper card reaching the villager: a soft, high paper puff.</summary>
         public void Puff(Vector3 at) => PlayAt(PaperSound.Pop, at, 0.5f, Random.Range(1.45f, 1.6f));

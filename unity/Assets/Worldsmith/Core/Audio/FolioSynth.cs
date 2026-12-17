@@ -189,11 +189,21 @@ namespace Worldsmith.Core.Audio
             // The whole tick swells in over TickAttackSeconds on a raised cosine: round 14 (A4) still had the card fan's and
             // the ribbon pinch's ticks as the film's highest peaks above 4 kHz, from a body struck at full level on its first
             // sample.
-            var swell = Math.Max(1, (int)(TickAttackSeconds * rate));
-            for (var i = 0; i < swell && i < n; i++) s[i] *= 0.5f - 0.5f * (float)Math.Cos(Math.PI * i / swell);
+            Swell(s, rate, TickAttackSeconds);
             Fade(s, rate, 0f, 0.01f);
             Normalize(s, TickPeak);
             return s;
+        }
+
+        /// <summary>
+        /// Swells the start in, in place, over <paramref name="seconds"/> on a raised cosine (0 on the first sample, half
+        /// way at half the time, whole from the end of it), so a sound is never struck at full level on its first sample.
+        /// </summary>
+        public static void Swell(float[] s, int rate, float seconds)
+        {
+            if (s == null || rate <= 0) return;
+            var swell = Math.Max(1, (int)(seconds * rate));
+            for (var i = 0; i < swell && i < s.Length; i++) s[i] *= 0.5f - 0.5f * (float)Math.Cos(Math.PI * i / swell);
         }
 
         /// <summary>Seconds the tick swells in over (A4: about 2 ms, where it was struck in 0.8).</summary>
@@ -224,7 +234,8 @@ namespace Worldsmith.Core.Audio
 
         /// <summary>
         /// A whisper, 0.4 s: noise band-passed around 2 to 5 kHz (breath, no voice) under two soft swells,
-        /// like a short word said under the breath.
+        /// like a short word said under the breath. It plays as the whisper cards fan out, and swells in over
+        /// WhisperSwellSeconds on a raised cosine to WhisperPeak.
         /// </summary>
         public static float[] Whisper(int seed)
         {
@@ -247,10 +258,19 @@ namespace Worldsmith.Core.Audio
                 var b = t > 0.5f ? 0.6f * Math.Max(0f, Sin(Pi * Clamp01((t - 0.5f) / 0.45f))) : 0f;
                 s[i] = lp * (a * a + b * b);
             }
-            Fade(s, rate, 0.01f, 0.04f);
-            Normalize(s, 0.45f);
+            // Round 15 (A2, 0:30.8): the card fan's whisper was among the film's highest peaks above 4 kHz (-7.8 dBFS), its
+            // breath starting on a straight 10 ms ramp. It swells in on a raised cosine now, and sits 3 dB lower.
+            Swell(s, rate, WhisperSwellSeconds);
+            Fade(s, rate, 0f, 0.04f);
+            Normalize(s, WhisperPeak);
             return s;
         }
+
+        /// <summary>Seconds the whisper swells in over, on a raised cosine: longer than a tick's TickAttackSeconds, as it is breath.</summary>
+        public const float WhisperSwellSeconds = 0.01f;
+
+        /// <summary>The whisper's peak once made: 3 dB under the 0.45 it had until round 15 (A2).</summary>
+        public const float WhisperPeak = 0.318f;
 
         /// <summary>
         /// About eleven seconds (AmbienceSeconds, not a round number) of quiet room air with a paper hush: brown noise
