@@ -976,7 +976,7 @@ namespace Worldsmith.Tests
             HoldDaylight();
             LogExpansion("bridge");
             director.FastForward(24f);
-            yield return Shot(4f, PushInOnOutpost, at: 3.2f, still: "12-outpost", mark: "outpost", continues: true);
+            yield return FilmOutpost(director);
             _steady = false;
             if (coach != null && coachWasOn) coach.SetActive(true);
 
@@ -6669,6 +6669,166 @@ namespace Worldsmith.Tests
             // Pitched down OutpostPitch degrees as it pushes in, so the dark room past the far table's edge doesn't lie in a
             // band across the top of the frame (rounds 6 to 12).
             _cam.transform.rotation = Quaternion.AngleAxis(OutpostPitch * w, _cam.transform.right) * _cam.transform.rotation;
+        }
+
+        // ---- a line at the outpost ----------------------------------------------------------------------------------
+        // Round 22's judges: "Far Table needs a well, I think." was in the brain, but no line was said in the outpost shot.
+        // A villager now stands at the outpost on day 3 (VillagerView.StandAt, at the first of OutpostSpots, in the
+        // outpost's own frame, from which their line would hang whole in the frame, clear of the sign's name) and says the
+        // brain's outpost line (OfflineVillageBrain.OutpostCall) once the push in has nearly arrived: from OutpostSayFrom of
+        // the shot, as soon as the line would hang inside the frame (OutpostSlipMargin in from each edge) at this frame and
+        // at the push in's last poses, at the latest at OutpostSayLatest. The village's turns are held meanwhile (one voice
+        // at a time: nobody else's line takes it down). The shot then runs on, still, at its last pose until the line has
+        // been read (ReadingTime), at most OutpostRunOnMost, and the line comes down before the cut to the chronicle.
+        private const float OutpostSeconds = 4f;
+        private const float OutpostSayFrom = 0.55f, OutpostSayLatest = 0.72f, OutpostRunOnMost = 2.5f;
+        private const float OutpostSlipMargin = 0.04f;
+        private static readonly Vector2[] OutpostSpots =
+        {
+            new Vector2(0.058f, 0.014f), new Vector2(0.064f, 0.036f), new Vector2(0.05f, -0.004f),
+            new Vector2(0.016f, 0.004f), new Vector2(-0.06f, 0.034f),
+        };
+
+        /// <summary>The outpost shot (PushInOnOutpost) with a villager's line said at the outpost: see the section's note.</summary>
+        private IEnumerator FilmOutpost(WorldDirector director)
+        {
+            var line = Worldsmith.Core.OfflineVillageBrain.OutpostCall(director.Simulation);
+            var spot = default(Vector2);
+            var speaker = line != null ? StandAtOutpost(director, line, out spot) : null;
+            if (speaker == null)
+            {
+                Debug.LogWarning($"[DemoCapture] Outpost: no villager line at the outpost ({(line == null ? "the new ground has no name" : "no villager or no outpost")}).");
+                yield return Shot(OutpostSeconds, PushInOnOutpost, at: 3.2f, still: "12-outpost", mark: "outpost", continues: true);
+                yield break;
+            }
+            var wasRunning = director.Running;
+            director.Running = false;
+            var frames = Mathf.RoundToInt(OutpostSeconds * Fps);
+            var saidAt = -1;
+            var frame = 0;
+            var ready = false;
+            Action<float> move = t =>
+            {
+                PushInOnOutpost(t);
+                if (saidAt < 0 && t >= OutpostSayFrom)
+                {
+                    ready = OutpostLineFits(speaker, line, t);
+                    if (ready || t >= OutpostSayLatest)
+                    {
+                        HushAllBut(speaker, null);
+                        speaker.Speak(line);
+                        saidAt = frame;
+                    }
+                }
+            };
+            var whole = 0;
+            Action<int> watch = i =>
+            {
+                frame++;
+                if (saidAt >= 0 && SlipWhole(speaker)) whole++;
+            };
+            yield return Shot(OutpostSeconds, move, at: 3.2f, still: "12-outpost", mark: "outpost", continues: true, afterFrame: watch);
+            // Still, at the push in's last pose, until the line has been read; then it comes down within the shot, so the cut
+            // to the chronicle takes down no line unread.
+            var runOn = 0;
+            var runOnMost = Mathf.RoundToInt(OutpostRunOnMost * Fps);
+            while (runOn < runOnMost && speaker.Speaking && LinesToRead(null))
+            {
+                yield return Shot(1f / Fps, _ => PushInOnOutpost(1f), continues: true, afterFrame: watch);
+                runOn++;
+            }
+            var unread = speaker.Speaking && LinesToRead(null);
+            if (speaker.Speaking)
+            {
+                WorldsmithApp.HushVillager(speaker);
+                yield return Shot(1f / Fps, _ => PushInOnOutpost(1f), continues: true, afterFrame: watch);
+                runOn++;
+            }
+            speaker.StandAt(null);
+            director.Running = wasRunning;
+            var need = ReadingTime.Frames(line, Fps);
+            Debug.Log($"[DemoCapture] Outpost: {speaker.name} stood at the outpost ({spot.x:F3}, {spot.y:F3} in its frame) and said \"{line}\" " +
+                      $"{(saidAt >= 0 ? $"{saidAt / (float)Fps:F1} s into the push in ({(ready ? "its slip clear in the frame" : "at the latest, its slip not shown clear")})" : "NEVER")}; " +
+                      $"whole on screen {whole / (float)Fps:F1} s of the {need / (float)Fps:F1} s its {ReadingTime.Words(line)} words need; " +
+                      $"the shot ran on {runOn / (float)Fps:F1} s at its last pose.");
+            if (saidAt < 0 || whole < need || unread)
+                Debug.LogWarning($"[DemoCapture] Outpost: the outpost line was {(saidAt < 0 ? "never said" : "not read whole")} ({whole} of {need} frames).");
+        }
+
+        /// <summary>
+        /// Stands the villager nearest the outpost at the first of OutpostSpots from which <paramref name="line"/> would hang
+        /// whole in the push in's last frame, clear of the outpost's words (its sign), with their head and feet in it too;
+        /// at the first spot when none is clear. Null with no villager or no outpost.
+        /// </summary>
+        private VillagerView StandAtOutpost(WorldDirector director, string line, out Vector2 spot)
+        {
+            spot = default;
+            var built = director.expansion;
+            if (built == null || !built.TryOutpost(out var at, out var facing)) return null;
+            var up = _anchor.up;
+            facing = Vector3.ProjectOnPlane(facing, up);
+            if (facing.sqrMagnitude < 1e-6f) return null;
+            facing.Normalize();
+            var right = Vector3.Cross(up, facing);
+            VillagerView who = null;
+            var best = float.MaxValue;
+            foreach (var v in director.Villagers)
+            {
+                if (v == null || v.State == null || !v.isActiveAndEnabled) continue;
+                var d = (v.transform.position - at).sqrMagnitude;
+                if (d < best) { best = d; who = v; }
+            }
+            if (who == null) return null;
+            if (who.Speaking) WorldsmithApp.HushVillager(who);
+            var pos = _cam.transform.position;
+            var rot = _cam.transform.rotation;
+            try
+            {
+                foreach (var s in OutpostSpots)
+                {
+                    who.StandAt(at + right * s.x + facing * s.y);
+                    if (!OutpostLineFits(who, line, 1f)) continue;
+                    spot = s;
+                    return who;
+                }
+            }
+            finally
+            {
+                _cam.transform.SetPositionAndRotation(pos, rot);
+            }
+            spot = OutpostSpots[0];
+            who.StandAt(at + right * spot.x + facing * spot.y);
+            return who;
+        }
+
+        private readonly Vector3[] _outpostSlip = new Vector3[4];
+        private readonly Vector3[] _outpostBody = new Vector3[2];
+
+        /// <summary>
+        /// Whether <paramref name="line"/>, said by <paramref name="who"/>, would hang whole in the frame (OutpostSlipMargin in)
+        /// clear of the outpost's words, with the speaker in the frame, at the push in's pose <paramref name="t"/> and at its
+        /// later poses. Leaves the camera at pose <paramref name="t"/>.
+        /// </summary>
+        private bool OutpostLineFits(VillagerView who, string line, float t)
+        {
+            var words = _app.director.expansion != null ? _app.director.expansion.GetComponentsInChildren<TMP_Text>() : new TMP_Text[0];
+            var fits = true;
+            foreach (var at in new[] { 1f, OutpostSayLatest, t })
+            {
+                if (at < t) continue;
+                PushInOnOutpost(at);
+                if (!who.TryPreviewSlip(line, _outpostSlip) || !CornersInFrame(_outpostSlip, OutpostSlipMargin)) { fits = false; continue; }
+                _outpostBody[0] = who.transform.position;
+                _outpostBody[1] = who.HeadTop;
+                if (!CornersInFrame(_outpostBody, OutpostSlipMargin)) { fits = false; continue; }
+                _heldSlip.Clear();
+                _heldSlip.AddRange(_outpostSlip);
+                if (!ViewRect(_heldSlip, out var slip)) { fits = false; continue; }
+                foreach (var w in words)
+                    if (Showing(w) && ScreenRect(w, out var rect) && Overlap(slip, rect)) fits = false;
+            }
+            PushInOnOutpost(t);
+            return fits;
         }
 
         /// <summary>
