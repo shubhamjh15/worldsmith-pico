@@ -10,10 +10,10 @@
 
 | | |
 | --- | --- |
-| ![The paper island risen on the right page of the atlas beside its seed sentence, "A fishing village built on the slopes of a sleeping volcano", with the name "Ember Cove", the inked houses, trees, villagers and a volcano](docs/media/still-r11-03-island-risen.jpg) | ![A villager's speech slip, "What does Ilsa say about me? Typical.", over the paper village](docs/media/still-r11-07-whisper-reply.jpg) |
+| ![The paper island risen on the right page of the atlas beside its seed sentence, "A fishing village built on the slopes of a sleeping volcano", with the name "Ember Cove", the inked houses, trees, villagers and a volcano](docs/media/still-r16-03-island-risen.jpg) | ![A villager's speech slip, "What does Ilsa say about me? Typical.", over the paper village beside the volcano](docs/media/still-r16-07-whisper-reply.jpg) |
 | The island has folded up out of the page beside its sentence. | Whisper to a villager and they answer back. |
-| ![A paper rainbow over the village and, close up, the shrine the villagers built to the giant hand: a paper hand raised on a red pedestal, a sun on its palm, with villagers walking past](docs/media/still-r11-09d-shrine.jpg) | ![A second book page at night: "A desert caravan town that only wakes at night", the island "Lanterns of the Long Dune" lit by lanterns, and a villager's slip, "Rest, Kesh. The Date Grove will keep."](docs/media/still-r11-14b-third-world.jpg) |
-| After rain and sun, a rainbow, and the village builds a shrine to the hand. | Every sentence grows its own world; this one only wakes at night. |
+| ![The village at night, lit by lanterns, beside the shrine to the giant hand: a villager rimmed in lantern light answers, "It's on our side. Why else a rainbow?"](docs/media/still-r16-15-faith-answer.jpg) | ![Settlers on the next surface across a paper rope bridge, its flag up and its sign "Far Table", and a villager saying "Far Table needs a well, I think."](docs/media/still-r16-12-outpost.jpg) |
+| After rain and sun, a rainbow and a shrine to the hand; by night the villagers say what they think it means. | From day 2 the village folds a paper bridge to the next surface and names its outpost. |
 
 *In-engine render from the CI PlayMode capture of the real Unity scene, with a plain table in place of passthrough.
 These are not headset or emulator captures. The villagers run on the offline village brain.*
@@ -50,7 +50,7 @@ offline village brain; Claude runs inside the app only in a build configured wit
 ## Status
 
 > **Verified:** the [v0.2.0 APK](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0) (arm64, 47 MB)
-> builds in the cloud from a clean checkout. 524 Core tests and 47 relay tests pass, and CI runs them on every push
+> builds in the cloud from a clean checkout. 534 Core tests and 47 relay tests pass, and CI runs them on every push
 > that touches them. An early build launched in the PICO Emulator on the developer's laptop on Dec 13; its
 > screenshots showed text errors and layout problems, which were fixed. The demo plays in the real Unity scene in a
 > CI PlayMode capture (no passthrough).
@@ -136,7 +136,7 @@ which the app doesn't call yet). See [docs/RELAY.md](docs/RELAY.md).
 
 ### Core simulation (no Unity needed)
 ```bash
-dotnet test tools/core-tests   # 524 tests; .NET 8 SDK; compiles Core with C# 9 like Unity
+dotnet test tools/core-tests   # 534 tests; .NET 8 SDK; compiles Core with C# 9 like Unity
 ```
 
 ### App
