@@ -35,7 +35,7 @@ no passthrough" or "screen recording".
 | 8 | 1:32 to 1:45 | Pinch the Chronicle ribbon. The chronicle: day headings, your deeds in red ink, a line that begins "It is written" | "They write their own history, and their faith in you." |
 | 9 | 1:45 to 2:05 | **Needs relay deployed.** Pinch the quill, type a new sentence, and a world Claude designed rises. Caption the sentence on screen. Without a relay, replace with: pinch the New page ribbon twice and pick "Islands of singing crystal where people trade in echoes" (The Glass Reef), captioned "bundled Showcase world" | "Any sentence, a new world." (relay) or "Turn the page for a different world." (fallback) |
 | 10 | 2:05 to 2:29 | The agentic build, about 24 seconds: Claude Code in a terminal running the setup and the tests; `docs/AI_WORKFLOW.md` scrolling; green core-ci and relay-ci runs; the Build PICO APKs run finishing and the release page with `Worldsmith.apk` | "Built by one person directing Claude Code with the PICO CLI: setup, code, tests, the cloud APK build, all logged." |
-| 11 | 2:29 to 2:43 | Diagram ([media/architecture.svg](media/architecture.svg)): headset, relay, Claude, validator, simulation, offline brain. Then "481 + 47 tests in CI" | "Claude proposes, the simulation decides. Keys stay off the headset, and it runs offline." |
+| 11 | 2:29 to 2:43 | Diagram ([media/architecture.svg](media/architecture.svg)): headset, relay, Claude, validator, simulation, offline brain. Then "482 + 47 tests in CI" | "Claude proposes, the simulation decides. Keys stay off the headset, and it runs offline." |
 | 12 | 2:43 to 2:55 | The island at dusk, lanterns glowing through paper, a villager waves. End card: repo link and #PICOSpaceProgram | "Worldsmith. Open source on GitHub." |
 
 ## In-engine inserts (not a replacement for emulator footage)
@@ -53,8 +53,8 @@ does not meet the rules yet: keep working on the emulator (or a headset) rather 
    Dune, each rise in about three seconds (seed sentence, island folding up, name on the page; shots `second-world`
    and `third-world`, stills 14a and 14b), the page's leaf lifting and folding over at each turn. In the dune town a
    caravan of folded camels with a lit lantern sets out across the dunes and leaves a short trail of footprints (shot
-   `caravan`, about 2.4 s). The film ends on the last world's named page, held 1.5 s (shot `end-page`), before the
-   closing fade. Pinches and palms go in through the same input path as a tracked hand; no hands are drawn. Sun after
+   `caravan`, about 2.4 s). The film ends on the last world's named page, held 1.5 s (shot `end-page`), then cuts in on
+   its name for 1.5 s (shot `end-name`) and the closing fade. Pinches and palms go in through the same input path as a tracked hand; no hands are drawn. Sun after
    rain now draws the rainbow the villagers call out, and the cuts carry the app's own sound, recorded in step with
    the frames (`capture/audio.wav`); this version has not been filmed yet.
 2. Cut short close-ups from it for shots 1 to 8 (shot 4 without the held thought) and 12, next to the emulator
