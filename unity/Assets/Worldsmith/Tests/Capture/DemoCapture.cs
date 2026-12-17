@@ -1622,6 +1622,8 @@ namespace Worldsmith.Tests
         // mid-roll.
         private readonly HashSet<string> _wantedTaken = new HashSet<string>();
         private int _glassFrame = -1;   // the frame the Glass Reef sang on (its glass struck), or -1
+        private int _reefStillWaited;   // frames still 17 passed over for something cut at an edge
+        private EdgeGuard _landmarkGuard; // the landmark push in's edge guard while it films, or null
         /// <summary>Seconds the faith answer must have stood whole before its still.</summary>
         private const float FaithStillAfter = 1.5f;
         /// <summary>How far through the new page's turn the leaf's still is taken: the leaf 50 to 77 degrees up, the old island
@@ -1652,8 +1654,19 @@ namespace Worldsmith.Tests
             var written = _frame - 1;
             Want("15-faith-answer", _faithClosing && FaithAnswerUp && _faithAnswerer != null && SlipWhole(_faithAnswerer) &&
                                     _faithSeen >= Mathf.RoundToInt(FaithStillAfter * Fps));
+            // The reef's still on a clean frame (round 16, V3: still 17 was saved on a building cut by the right edge and a
+            // roof by the bottom): from the sing's height, the first frame of the push in with no building or villager cut by
+            // any edge (EdgeCutNow, as the edge guard measures it), as late as the push's end.
             var reefAt = _glassFrame + Mathf.RoundToInt(ReefStillAfter * Fps);
-            Want("17-reef-sing", _glassFrame >= 0 && written >= reefAt && written <= reefAt + Fps / 2);
+            if (_glassFrame >= 0 && written >= reefAt && _landmarkGuard != null && !_wantedTaken.Contains("17-reef-sing"))
+            {
+                if (EdgeCutNow(topOrBottom: true) != null) _reefStillWaited++;
+                else
+                {
+                    Want("17-reef-sing", true);
+                    if (_reefStillWaited > 0) Debug.Log($"[DemoCapture] Still: 17-reef-sing waited {_reefStillWaited} frames for one with nothing cut at an edge.");
+                }
+            }
             var caravanAt = _markFrame + Mathf.RoundToInt(CaravanStillAt * Fps);
             Want("18-caravan", _shotName == "caravan" && written >= caravanAt && written <= caravanAt + Fps);
         }
@@ -1681,7 +1694,8 @@ namespace Worldsmith.Tests
         {
             foreach (var name in WantedNames)
                 if (!_wantedTaken.Contains(name))
-                    Debug.LogWarning($"[DemoCapture] Still: {name} was never saved; its moment never came with no slip mid-roll.");
+                    Debug.LogWarning($"[DemoCapture] Still: {name} was never saved; its moment never came with no slip mid-roll" +
+                                     $"{(name == "17-reef-sing" ? " and nothing cut at an edge" : "")}.");
         }
 
         /// <summary>Whether any villager's slip is mid-roll, opening or closing (VillagerView.SlipRolling).</summary>
@@ -4043,6 +4057,7 @@ namespace Worldsmith.Tests
                 sang = true;
                 if (_app.sound != null) _app.sound.Glass(songAt);
             }
+            _landmarkGuard = edges;
             try
             {
                 yield return Shot(MoreWorldLandmarkSeconds, move, afterFrame: pitch);
@@ -4051,6 +4066,7 @@ namespace Worldsmith.Tests
             {
                 _deskTiltCap = DeskMostTilt;
                 _deskInCap = DeskMostIn;
+                _landmarkGuard = null;
             }
             w.Closing = _ => move(1f);
             w.ClosingFit = false;
