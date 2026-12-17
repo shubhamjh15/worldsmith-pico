@@ -211,6 +211,38 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void AVillagerAtTheOutpostSaysTheNewGroundNeedsAWell()
+        {
+            // Round 22's judges: "Far Table needs a well, I think." was in the brain, but no line was said in the outpost shot.
+            var sim = new VillageSimulation(Feast());
+            Assert.IsNull(OfflineVillageBrain.OutpostCall(sim), "no ground named yet");
+            var bridge = new Expansion("home", "t1", SurfaceKind.Table, LinkKind.Bridge, "Far Table", 1, 2);
+            sim.RecordVillageEvent(ExpansionPlanner.StartedLine(bridge, 1));
+            Assert.IsNull(OfflineVillageBrain.OutpostCall(sim), "the bridge is still being laid");
+            sim.RecordVillageEvent(ExpansionPlanner.FoundedLine(bridge, 1));
+            Assert.AreEqual("Far Table needs a well, I think.", OfflineVillageBrain.OutpostCall(sim));
+            CollectionAssert.Contains(OfflineVillageBrain.CrossingCalls(sim), OfflineVillageBrain.OutpostCall(sim), "the feast's own line");
+            // Days later, when the feast has stopped calling it out, the outpost still has its line.
+            while (sim.Day < 5) sim.Advance(1f);
+            Assert.IsNull(OfflineVillageBrain.CrossingCalls(sim));
+            Assert.AreEqual("Far Table needs a well, I think.", OfflineVillageBrain.OutpostCall(sim));
+            var line = OfflineVillageBrain.OutpostCall(sim);
+            Assert.LessOrEqual(line.Split(' ').Length, OfflineVillageBrain.MaxSayWords, line);
+        }
+
+        [Test]
+        public void ALongGroundNameGivesTheOutpostTheFeastsShortLine()
+        {
+            var sim = new VillageSimulation(Feast());
+            sim.RecordVillageEvent("Day 3. The rope held. They named the new ground the Very Long Plain Beyond The Giant's Chair.");
+            var line = OfflineVillageBrain.OutpostCall(sim);
+            Assert.IsNotNull(line);
+            Assert.LessOrEqual(line.Split(' ').Length, OfflineVillageBrain.MaxSayWords, line);
+            Assert.LessOrEqual(line.Length, OfflineVillageBrain.MaxSay, line);
+            Assert.AreEqual(OfflineVillageBrain.CrossingCalls(sim)[4], line, "swapped as the feast's is");
+        }
+
+        [Test]
         public void ACrossingIsOldNewsAfterADay()
         {
             var sim = new VillageSimulation(Feast());

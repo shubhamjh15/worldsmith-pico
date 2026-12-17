@@ -347,7 +347,7 @@ namespace Worldsmith.Core
                 {
                     $"{gc} is ours now.", $"The {n} held. Good.",
                     $"To {g}, everyone!", $"First feast on {g}!",
-                    $"{gc} needs a well, I think.", $"{gc} feels like home already.",
+                    WellLine(gc), $"{gc} feels like home already.",
                     $"{gc}. Bigger than it looked.", $"We'll want a longer {n} next.",
                     $"Can you see the book from {g}?", $"Is {g} in the story now?",
                 }, n, over);
@@ -363,14 +363,34 @@ namespace Worldsmith.Core
             }, n, over);
         }
 
+        /// <summary>
+        /// What a villager standing at the new ground's outpost says about it: "Far Table needs a well, I think." (the line
+        /// CrossingCalls gives the feast), whatever day it is, as long as the ground has a name. A name too long for a slip
+        /// gives the same short line about the crossing that CrossingCalls puts in its place. Null before any ground is named.
+        /// </summary>
+        public static string OutpostCall(VillageSimulation sim)
+        {
+            var g = sim?.NewGround;
+            if (string.IsNullOrWhiteSpace(g)) return null;
+            var n = string.IsNullOrWhiteSpace(sim.Crossing) ? "bridge" : sim.Crossing;
+            var over = n == "ladder" ? "up" : n == "rope" ? "down" : "across";
+            // Swapped as it is in CrossingCalls, where it stands fifth (an even place).
+            return FitOne(WellLine(VillageText.Capital(g)), 4, n, over);
+        }
+
+        private static string WellLine(string ground) => $"{ground} needs a well, I think.";
+
         /// <summary>Swaps a line a long ground name makes too long for a short one about the crossing itself.</summary>
         private static string[] Fit(string[] lines, string n, string over)
         {
-            for (var i = 0; i < lines.Length; i++)
-                if (lines[i].Length > MaxSay || lines[i].Split(' ').Length > MaxSayWords)
-                    lines[i] = (i & 1) == 0 ? $"The {n} held!" : $"Who's next {over} the {n}?";
+            for (var i = 0; i < lines.Length; i++) lines[i] = FitOne(lines[i], i, n, over);
             return lines;
         }
+
+        private static string FitOne(string line, int place, string n, string over) =>
+            line.Length > MaxSay || line.Split(' ').Length > MaxSayWords
+                ? (place & 1) == 0 ? $"The {n} held!" : $"Who's next {over} the {n}?"
+                : line;
 
         // ---------- Whispers, answers, goals and gifts ----------
 

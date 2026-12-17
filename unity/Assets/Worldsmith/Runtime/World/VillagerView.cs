@@ -976,6 +976,24 @@ namespace Worldsmith.World
             _exclaim.gameObject.SetActive(false);
         }
 
+        /// <summary>
+        /// For a recording: stands this villager at a world point off their cell (at the outpost on the new ground, say),
+        /// still, until called with null; then they walk back to wherever their day has taken them. While standing there
+        /// their cell, their place in it, the walls and their neighbours don't move them.
+        /// </summary>
+        public void StandAt(Vector3? world)
+        {
+            _standAt = world;
+            if (!world.HasValue) return;
+            var local = transform.parent != null ? transform.parent.InverseTransformPoint(world.Value) : world.Value;
+            transform.localPosition = local;
+        }
+
+        /// <summary>Whether the villager stands where a recording put them (StandAt), off their cell.</summary>
+        public bool StandingAt => _standAt.HasValue;
+
+        private Vector3? _standAt;
+
         private void Update()
         {
             if (State == null || _island == null) return;
@@ -985,7 +1003,9 @@ namespace Worldsmith.World
             // A villager the giant is looking at (or one choosing a whisper) stops where they stand to look
             // back; once let go they walk on to wherever their day has taken them in the meantime.
             var holding = _watched || _listening;
-            if (holding) target = new Vector3(p.x, target.y, p.z);
+            var placed = _standAt.HasValue;
+            if (placed) target = transform.parent != null ? transform.parent.InverseTransformPoint(_standAt.Value) : _standAt.Value;
+            else if (holding) target = new Vector3(p.x, target.y, p.z);
             else
             {
                 // Several in one cell (at a door, at the well) each take their own place in it, clear of the walls.
@@ -994,14 +1014,18 @@ namespace Worldsmith.World
             }
             var next = new Vector3(CoreMotion.Damp(p.x, target.x, 8f, dt), target.y, CoreMotion.Damp(p.z, target.z, 8f, dt));
             // Out of the buildings first, then apart: stepping clear of the walls last pushed a crowd back into a heap.
-            next = OutsideBuildings(next);
-            next = KeepApart(next, holding);
+            if (placed) next = target;
+            else
+            {
+                next = OutsideBuildings(next);
+                next = KeepApart(next, holding);
+            }
             if ((next - p).sqrMagnitude > 1e-12f) transform.localPosition = next;
 
             var flat = new Vector3(target.x - next.x, 0f, target.z - next.z);
             // Walking is judged by speed, so one standing a step aside for a neighbour doesn't bob on the spot.
             var step = new Vector3(next.x - p.x, 0f, next.z - p.z);
-            bool moving = !holding && flat.sqrMagnitude > 1e-6f && step.sqrMagnitude > (0.004f * dt) * (0.004f * dt);
+            bool moving = !holding && !placed && flat.sqrMagnitude > 1e-6f && step.sqrMagnitude > (0.004f * dt) * (0.004f * dt);
             var cam = Camera.main;
             var glancing = Time.time < _glanceUntil;
             Face(cam, next, flat, moving, glancing, dt);
