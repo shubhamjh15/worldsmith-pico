@@ -557,7 +557,12 @@ namespace Worldsmith.Tests
             var crowd = Crowd(director);
             var weather = UnityEngine.Object.FindAnyObjectByType<WeatherView>();
             if (weather != null) weather.ClearRain(); // the shower has had its shot; no streaks left hanging in the close-up
-            yield return Shot(CloseSeconds, t => OrbitAt(crowd, 2f - 14f * t, 0.24f, 0.07f), at: 1f, still: "09-villagers-close", mark: "close");
+            //    Round 14's close kept its push-in framing though the slip didn't fit: "I'd never. Not about you." touched the
+            //    frame's top and sat in its top-left corner, held there by KeepSlipsInFrame's turn, and when the line went the
+            //    turn let go at full speed. Now the close draws back along its line of sight (ClosePull, as the faith close
+            //    does) until the slips up on its cut sit CloseSlipSafe inside the frame, their middles inside the turn's own
+            //    margins, so it doesn't have to turn for them at all.
+            yield return FilmRainClose(director, crowd);
             var talking = new HashSet<VillagerView>();
             foreach (var v in director.Villagers) if (v != null && v.Speaking) talking.Add(v);
 
@@ -1334,6 +1339,8 @@ namespace Worldsmith.Tests
         }
 
         private Vector2 _nudge; // degrees of yaw and pitch added to the shot's aim to keep speech in frame
+        private float _nudgeEase; // how far a let-go of that turn has eased in (0 to 1)
+        private const int NudgeEaseFrames = 6;
 
         /// <summary>
         /// Turns the camera a little (at most 10 degrees, eased) when a speech slip that is partly in frame
@@ -1364,7 +1371,25 @@ namespace Worldsmith.Tests
                 }
             }
             goal = Vector2.ClampMagnitude(goal, 10f);
-            _nudge = snap ? goal : Vector2.Lerp(_nudge, goal, 0.15f);
+            if (snap)
+            {
+                _nudge = goal;
+                _nudgeEase = 0f;
+            }
+            else
+            {
+                // Turning to keep words in goes at once, as before. Letting go (the goal less of a turn than the one held)
+                // eases in over NudgeEaseFrames: round 14's rain close let go of a 10 degree turn as its line rolled up,
+                // its first frame the fastest (one frame's change jumped from 2.8 to 20.1).
+                var step = Vector2.Lerp(_nudge, goal, 0.15f) - _nudge;
+                if (goal.sqrMagnitude < _nudge.sqrMagnitude - 1e-4f)
+                {
+                    _nudgeEase = Mathf.Min(1f, _nudgeEase + 1f / NudgeEaseFrames);
+                    step *= _nudgeEase;
+                }
+                else _nudgeEase = 0f;
+                _nudge += step;
+            }
             if (_nudge.sqrMagnitude < 1e-6f) return;
             var t = _cam.transform;
             t.rotation = Quaternion.AngleAxis(_nudge.x, _anchor.up) * Quaternion.AngleAxis(_nudge.y, t.right) * t.rotation;
@@ -1655,6 +1680,7 @@ namespace Worldsmith.Tests
             // asks less room than the held one), shrinking the very space drawn back for it.
             if (_gazeLineOut && hero.Speaking) goal = Mathf.Max(goal, _gazePull);
             _gazePullGoal = goal;
+            _keptPullGoal = goal;
             _gazePull = Mathf.SmoothDamp(_gazePull, goal, ref _gazePullVel, goal > _gazePull ? GazePullOutSeconds : GazePullInSeconds,
                                          Mathf.Infinity, 1f / Fps);
             _gazePullMost = Mathf.Max(_gazePullMost, _gazePull);
@@ -1664,6 +1690,9 @@ namespace Worldsmith.Tests
 
         // How far the shot keeping a slip up (_keepSlip) has drawn back for it, and the most it may.
         private float _keptPull, _keptPullMost;
+        // What that draw-back is easing toward this frame: once it has caught up (and is short of the most), the slip it is
+        // for has been given room to sit inside the frame (SafeAreaFails).
+        private float _keptPullGoal;
 
         // The rainbow's line: how long it must be seen whole in the sun wide, and how much longer the wide may run for it;
         // the rainbow close's place before it draws back, and the most it may draw back for the line and the arc.
@@ -1690,6 +1719,7 @@ namespace Worldsmith.Tests
             if (ArcPoints(arc, _arcPoints)) goal = Mathf.Max(goal, PullNeeded(_arcPoints, 0.02f) * 1.15f);
             if (speaker != null && speaker.Speaking) goal = Mathf.Max(goal, _rainbowPull);
             goal = Mathf.Min(RainbowPullMax, goal);
+            _keptPullGoal = goal;
             if (snap)
             {
                 _rainbowPull = goal;
@@ -3704,6 +3734,120 @@ namespace Worldsmith.Tests
         private const float SunPalmDistance = 0.6f, SunPalmHeight = 0.15f;
         /// <summary>The close shot on the villagers while the rain passes (round 12: 4 s of nothing happening).</summary>
         private const float CloseSeconds = 2f;
+        // The rain close's own place (metres out and up from the crowd), how far in from the frame's edges the slips up on its
+        // cut are kept, and the most it may draw back for them along its line of sight.
+        private const float CloseDistance = 0.24f, CloseHeight = 0.07f, CloseSlipSafe = 0.05f, ClosePullMax = 0.22f;
+        private readonly List<VillagerView> _closeKeep = new List<VillagerView>();
+        private readonly List<Vector3> _closeCentres = new List<Vector3>();
+        private float _closePull, _closePullVel, _closePullMost, _closeWant;
+
+        /// <summary>
+        /// The close on the villagers after the rain, a slow orbit round the crowd. Every slip up on its cut with its middle
+        /// in the frame is kept (_keepSlip, _keepSlipToo) and the camera draws back along its line of sight as far as they
+        /// need (ClosePull): settled on the cut, the slips placed for the drawn-back view first (as the rainbow close does), a
+        /// spring after it, never back in for the rest of the shot. Logs how far it drew back and how far inside the slips sat.
+        /// </summary>
+        private IEnumerator FilmRainClose(WorldDirector director, Vector3 crowd)
+        {
+            Action<float> place = t => OrbitAt(crowd, 2f - 14f * t, CloseDistance, CloseHeight);
+            var line = Mathf.Sqrt(CloseDistance * CloseDistance + CloseHeight * CloseHeight);
+            Action<float, float> placeBack = (t, pull) =>
+            {
+                var back = 1f + pull / line;
+                OrbitAt(crowd, 2f - 14f * t, CloseDistance * back, CloseHeight * back);
+            };
+            _closeKeep.Clear();
+            _closePull = _closePullVel = _closePullMost = _closeWant = 0f;
+            var frame = 0;
+            var leastInside = float.MaxValue;
+            Action<float> move = t =>
+            {
+                place(t);
+                if (frame == 0)
+                {
+                    // The slips up on the cut whose middle the close's own place would show.
+                    foreach (var v in director.Villagers)
+                    {
+                        if (v == null || !v.Speaking) continue;
+                        var c = _cam.WorldToViewportPoint(v.SpeechCentre);
+                        if (c.z > _cam.nearClipPlane && c.x > -0.05f && c.x < 1.05f && c.y > -0.05f && c.y < 1.05f) _closeKeep.Add(v);
+                    }
+                    _keepSlip = _closeKeep.Count > 0 ? _closeKeep[0] : null;
+                    _keepSlipToo = _closeKeep.Count > 1 ? _closeKeep[1] : null;
+                    // Placed for the drawn-back view and measured again, until the draw-back holds.
+                    for (var pass = 0; pass < 4; pass++)
+                    {
+                        var before = _closePull;
+                        placeBack(t, _closePull);
+                        foreach (var v in _closeKeep) v.PlaceSlipNow();
+                        place(t);
+                        ClosePull(snap: true);
+                        if (pass > 0 && Mathf.Abs(_closePull - before) < 0.002f) break;
+                    }
+                }
+                else ClosePull(snap: false);
+                frame++;
+                placeBack(t, _closePull);
+            };
+            Action<int> watch = _ =>
+            {
+                foreach (var v in _closeKeep)
+                {
+                    if (v == null || !v.Speaking || !v.TrySlipCorners(_slipCorners)) continue;
+                    _landmarkPoints.Clear();
+                    _landmarkPoints.AddRange(_slipCorners);
+                    if (!ViewRect(_landmarkPoints, out var r)) continue;
+                    leastInside = Mathf.Min(leastInside, Mathf.Min(Mathf.Min(r.xMin, 1f - r.xMax), Mathf.Min(r.yMin, 1f - r.yMax)));
+                }
+            };
+            yield return Shot(CloseSeconds, move, at: 1f, still: "09-villagers-close", mark: "close",
+                              plan: new ShotPath().Then(CloseSeconds, place).Then(0.2f, t => placeBack(t, ClosePullMax)), afterFrame: watch);
+            var who = _closeKeep.Count > 0 ? string.Join(" and ", _closeKeep.ConvertAll(v => v.name)) : "nobody";
+            var note = $"Close: kept {who}'s slip{(_closeKeep.Count > 1 ? "s" : "")}, drawn back at most {_closePullMost:F2} m of {ClosePullMax:F2} m" +
+                       (leastInside < float.MaxValue ? $"; the slips sat at least {leastInside:P1} inside the frame" : "");
+            if (_closeWant > ClosePullMax + 1e-3f)
+                Debug.LogWarning($"[DemoCapture] {note}; they wanted {_closeWant:F2} m, more than it may draw back, so a slip in the margin is noted, not failed.");
+            else Debug.Log($"[DemoCapture] {note}.");
+            _keepSlip = null;
+            _keepSlipToo = null;
+            _closeKeep.Clear();
+        }
+
+        /// <summary>
+        /// Eases the rain close's draw-back (_closePull, metres along its line of sight) toward what its kept slips need: their
+        /// corners and the heads they hang from CloseSlipSafe inside the frame, and their middles inside KeepSlipsInFrame's
+        /// own margins (so the close never turns for them, and no turn lets go at the end); measured from the shot's own
+        /// place. Settled at once on the cut (snap), a spring after it, never back in. At most ClosePullMax; what it wanted
+        /// past that is kept (_closeWant) for the log and the safe-area rule.
+        /// </summary>
+        private void ClosePull(bool snap)
+        {
+            var goal = 0f;
+            _pullPoints.Clear();
+            _closeCentres.Clear();
+            foreach (var v in _closeKeep)
+            {
+                if (v == null || !v.Speaking || !v.TrySlipCorners(_slipCorners)) continue;
+                _pullPoints.AddRange(_slipCorners);
+                _pullPoints.Add(v.HeadTop);
+                _closeCentres.Add(v.SpeechCentre);
+            }
+            if (_pullPoints.Count > 0)
+                goal = Mathf.Max(PullNeeded(_pullPoints, CloseSlipSafe), PullNeeded(_closeCentres, Mathf.Max(SafeX, SafeY))) * 1.15f;
+            // On the cut the passes measure afresh (a slip placed for the drawn-back view may ask less); after it, never back in.
+            _closeWant = snap ? goal : Mathf.Max(_closeWant, goal);
+            goal = Mathf.Min(ClosePullMax, snap ? goal : Mathf.Max(goal, _closePull));
+            if (snap)
+            {
+                _closePull = goal;
+                _closePullVel = 0f;
+            }
+            else _closePull = Mathf.SmoothDamp(_closePull, goal, ref _closePullVel, GazePullOutSeconds, Mathf.Infinity, 1f / Fps);
+            _closePullMost = Mathf.Max(_closePullMost, _closePull);
+            _keptPull = _closePull;
+            _keptPullGoal = goal;
+            _keptPullMost = ClosePullMax;
+        }
         /// <summary>The least height a weather palm should stand on screen, a share of the frame (round 12: 8%).</summary>
         private const float PalmLeastHeight = 0.15f;
         /// <summary>
@@ -4361,6 +4505,7 @@ namespace Worldsmith.Tests
                 goal = Mathf.Min(FaithPullMax, PullNeeded(_pullPoints, 0.05f) * 1.15f / Mathf.Sqrt(1f + FaithCloseRise * FaithCloseRise));
             if (FaithAnswerUp) goal = Mathf.Max(goal, _faithPull);
             _faithPullGoal = goal;
+            _keptPullGoal = goal;
             _faithPull = Mathf.SmoothDamp(_faithPull, goal, ref _faithPullVel, goal > _faithPull ? GazePullOutSeconds : GazePullInSeconds,
                                           Mathf.Infinity, 1f / Fps);
             _faithPullMost = Mathf.Max(_faithPullMost, _faithPull);
@@ -5338,15 +5483,34 @@ namespace Worldsmith.Tests
         private bool Opening => _frame - _shotStart < OpeningFrames;
 
         /// <summary>
-        /// Whether a text running into the safe margin is a problem that can fail the film (when it lasts, as any other):
-        /// in the outpost shot, the outpost's own words (its sign) and the line said there. Round 13 passed "Far Table" in
-        /// the top of the frame for 9 frames as a note. Elsewhere it is only noted.
+        /// Whether a text running into the safe margin is a problem that can fail the film (when it lasts, as any other).
+        /// The rule is the same for every world slip and text in every shot (each is measured against TextSafe and logged),
+        /// but it fails the film only where the shot has been given a way to fit it, and has used it:
+        /// in the outpost shot, the outpost's own words (its sign) and the line said there (round 13 passed "Far Table" in the
+        /// top of the frame for 9 frames as a note; the push lifts and draws back for them);
+        /// elsewhere, a slip the shot now filming draws back for (_keepSlip, _keepSlipToo: the gaze's line, the rain close's,
+        /// the rainbow close's, the faith close's question and answer), once that draw-back has caught up with what the slip
+        /// asks (5% in, more than TextSafe) and is short of the most it may, and nothing turns the camera off the place it
+        /// was measured from (KeepSlipsInFrame). Round 14's rain close held "I'd never. Not about you." against the frame's
+        /// top for 0.7 s and passed it as a note. A slip still drawing back, or one the shot can't draw back far enough for,
+        /// is noted, not failed.
         /// </summary>
         private bool SafeAreaFails(TMP_Text t, string kind)
         {
-            if (_shotName != "outpost") return false;
-            var built = _app != null && _app.director != null ? _app.director.expansion : null;
-            return kind == "slip" || built != null && t.transform.IsChildOf(built.transform);
+            if (_shotName == "outpost")
+            {
+                var built = _app != null && _app.director != null ? _app.director.expansion : null;
+                return kind == "slip" || built != null && t.transform.IsChildOf(built.transform);
+            }
+            // Not on a cut's first frames: the slip picks its spot for the new view in the app's own frame, after the draw-back
+            // was measured; from then on it must have stood in the margin on every check for LastingFrames to fail.
+            if (kind != "slip" || Opening) return false;
+            var v = t.GetComponentInParent<VillagerView>();
+            if (v == null || (v != _keepSlip && v != _keepSlipToo)) return false;
+            var caughtUp = _keptPull >= _keptPullGoal - 0.002f;
+            var room = _keptPull < _keptPullMost - 0.005f;
+            var unturned = _steady || _nudge.sqrMagnitude < 0.01f;
+            return caughtUp && room && unturned;
         }
 
         private void CheckText()
