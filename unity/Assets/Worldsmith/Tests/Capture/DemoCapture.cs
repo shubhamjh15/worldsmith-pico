@@ -971,9 +971,14 @@ namespace Worldsmith.Tests
                                   if (_day != null)
                                       _day.HourOverride = DawnHour(t * bridgeSeconds);
                                   FollowBuild(t);
+                                  // No new line in the bridge's last BridgeQuietTail: the push in on the outpost carries a
+                                  // line said there out of the frame before it can be read (round 24: "Look how far the
+                                  // bridge reaches." whole 0.5 s, then cut by the frame's edge).
+                                  _quietTail = t * bridgeSeconds >= bridgeSeconds - BridgeQuietTail;
                               },
                               at: TableRiseSeconds + BridgeSeconds * 0.86f, still: "11-bridge", mark: "bridge",
                               plan: new ShotPath().Then(bridgeSeconds, FollowBuild).Then(4f, PushInOnOutpost));
+            _quietTail = false;
             HoldDaylight();
             LogExpansion("bridge");
             director.FastForward(24f);
@@ -1273,7 +1278,7 @@ namespace Worldsmith.Tests
                 if (_sound != null) _sound.Follow(_cam.transform, Subject());
                 // Let the app run its frame first (WaitForEndOfFrame never fires in a batch-mode editor), its village taking
                 // no turn while a line on screen is still being read (NoteReading).
-                HoldTurnsForReading(_holdForReading);
+                HoldTurnsForReading(_holdForReading || _quietTail);
                 yield return null;
                 HoldTurnsForReading(false);
                 // A speech slip the frame's edge would cut comes down rather than be filmed in half; the page's own words,
@@ -1867,6 +1872,9 @@ namespace Worldsmith.Tests
         private readonly List<string> _linesCut = new List<string>();
         private readonly List<(VillagerView who, string words, string note)> _linesDown = new List<(VillagerView, string, string)>();
         private bool _holdForReading;
+        /// <summary>Set by a shot whose last stretch is no place to start a line (the bridge's tail); turns are held while set.</summary>
+        private bool _quietTail;
+        private const float BridgeQuietTail = 2.6f;
         private int _linesSeen, _linesRead;
 
         /// <summary>
