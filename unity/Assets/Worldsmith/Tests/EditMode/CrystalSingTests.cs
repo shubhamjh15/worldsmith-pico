@@ -20,13 +20,14 @@ namespace Worldsmith.Tests
         }
 
         [Test]
-        public void ASwellComesUpOverSixTenthsOfASecondHoldsAndGivesBack()
+        public void ASwellComesUpOverAThirdOfASecondHoldsAMomentAndGivesBack()
         {
             // Round 12 (V6, 1:31.0): the reef's song moved the spires' brightness about 4%, invisible on film.
+            // Round 13 (V6): the swell then rose and held through the 1.1 s push in; it peaks at 0.3 s and falls by the cut.
             Assert.AreEqual(0f, CrystalSing.Swell(-1f, 0f), "no swell sung");
             Assert.AreEqual(0f, CrystalSing.Swell(0f, 0f));
-            Assert.AreEqual(0.5f, CrystalSing.Swell(CrystalSing.SwellRise * 0.5f, 0f), 1e-4f, "halfway up at 0.3 s");
-            Assert.AreEqual(1f, CrystalSing.Swell(CrystalSing.SwellRise, 0f), 1e-4f, "up at 0.6 s");
+            Assert.AreEqual(0.5f, CrystalSing.Swell(CrystalSing.SwellRise * 0.5f, 0f), 1e-4f, "halfway up at 0.15 s");
+            Assert.AreEqual(1f, CrystalSing.Swell(CrystalSing.SwellRise, 0f), 1e-4f, "up at 0.3 s");
             Assert.AreEqual(1f, CrystalSing.Swell(CrystalSing.SwellRise + CrystalSing.SwellHold * 0.9f, 0f), 1e-4f, "held");
             Assert.AreEqual(0f, CrystalSing.Swell(CrystalSing.SwellSeconds + 0.01f, 0f), "over");
             var last = 0f;
@@ -36,7 +37,7 @@ namespace Worldsmith.Tests
                 Assert.GreaterOrEqual(k, last - 1e-6f, "comes up without a dip");
                 last = k;
             }
-            Assert.AreEqual(0.6f, CrystalSing.SwellRise, 1e-6f);
+            Assert.AreEqual(0.3f, CrystalSing.SwellRise, 1e-6f);
             Assert.That(CrystalSing.SwellMost, Is.InRange(0.75f, 0.85f), "about 0.8: well over the slow song's 0.3");
         }
 
@@ -87,6 +88,17 @@ namespace Worldsmith.Tests
             // A ring mid-swell would start the swell again and drop the spires' light from its height.
             Assert.GreaterOrEqual(CrystalSing.RingRest, CrystalSing.SwellSeconds + CrystalSing.SwellSpread - 1e-5f);
             Assert.AreEqual(0f, CrystalSing.Swell(CrystalSing.RingRest, 1f), 1e-4f, "the furthest spire's swell is over");
+        }
+
+        [Test]
+        public void AFilmsPushInSeesTheSwellPeakAndFallBackBeforeItsCut()
+        {
+            // The Glass Reef's push in is 1.1 s (DemoCapture.MoreWorldLandmarkSeconds), sung out on its first frame.
+            const float shot = 1.1f;
+            Assert.That(CrystalSing.SwellRise, Is.InRange(0.25f, 0.35f), "peaks at about 0.3 s");
+            Assert.AreEqual(0f, CrystalSing.Swell(shot, 0f), "the middle spire is back to the slow song by the cut");
+            Assert.Less(CrystalSing.Swell(shot - 0.05f, 1f), 0.1f, "and the outermost nearly so");
+            Assert.Less(CrystalSing.Swell(0.8f, 0f), 0.5f, "well down past the shot's middle");
         }
     }
 }

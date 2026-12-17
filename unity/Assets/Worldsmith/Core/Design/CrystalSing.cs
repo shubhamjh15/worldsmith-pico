@@ -1,8 +1,10 @@
 // The Glass Reef's crystal spires sing: each spire's own light swells and ebbs, softly, every Period seconds, a little
 // later the further it stands from the middle one. Round 12's film (V6, 1:31.0) measured that song at about 4% of the
 // crystals' brightness over the landmark push-in, which no one can see: so the reef can also be made to sing out, once,
-// a swell that brings every spire up toward SwellMost over SwellRise seconds, running out from the middle spire, holds,
-// and gives the light back to the slow song. Engine-free and tested.
+// a swell that brings every spire up toward SwellMost over SwellRise seconds, running out from the middle spire, holds
+// a moment, and gives the light back to the slow song. Round 13 (V6, 1:31.0) saw that swell rise and hold through the
+// 1.1 s push in, so it read as "lit up" more than "sang": it now peaks at about 0.3 s and is back down by about 1 s, like
+// a struck glass. Engine-free and tested.
 using System;
 
 namespace Worldsmith.Core.Design
@@ -16,10 +18,10 @@ namespace Worldsmith.Core.Design
         public const float SwellMost = 0.8f;
 
         /// <summary>Seconds a swell takes to come up, to hold at its height, and to give the light back to the slow song.</summary>
-        public const float SwellRise = 0.6f, SwellHold = 0.5f, SwellFall = 1.2f;
+        public const float SwellRise = 0.3f, SwellHold = 0.1f, SwellFall = 0.6f;
 
         /// <summary>Seconds a swell reaches the outermost spire after the middle one (each spire's share of the bed's radius).</summary>
-        public const float SwellSpread = 0.15f;
+        public const float SwellSpread = 0.1f;
 
         /// <summary>How long a swell lasts at a spire, from its start there to the slow song alone again.</summary>
         public const float SwellSeconds = SwellRise + SwellHold + SwellFall;

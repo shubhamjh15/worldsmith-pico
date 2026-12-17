@@ -2670,9 +2670,10 @@ namespace Worldsmith.Tests
         private const float LandmarkLeastPitch = 25f, LandmarkMostPitch = 35f;
         // Round 12 (V6, 1:31.0): that band, right for the Star Stone, turned the Glass Reef's low look up its spires (round
         // 11) into a look down on them. A drawn landmark taller than it is wide (TallLandmark: the reef's spires, a peak) is
-        // pushed in on TallLandmarkLower degrees lower, from TallRise, its pitch held to the same band moved down as far;
-        // when no turn from there has it in plain sight with the frame on the desk, it goes back to the usual rise and band.
-        private const float TallLandmarkLower = 12f;
+        // pushed in on TallLandmarkLower degrees lower, from TallRise (about 13 degrees down, round 13's 10 to 15), its pitch
+        // held to the same band moved down as far; when no turn from there has it in plain sight, it goes back to the usual
+        // rise and band.
+        private const float TallLandmarkLower = 16f;
         private static readonly float TallRise = Mathf.Tan((Mathf.Atan(LandmarkRise) * Mathf.Rad2Deg - TallLandmarkLower) * Mathf.Deg2Rad);
         /// <summary>The push in's rise now (height over distance): LandmarkRise, or TallRise for a tall landmark.</summary>
         private float _landmarkRise = LandmarkRise;
@@ -3071,13 +3072,14 @@ namespace Worldsmith.Tests
             var distance = 0f;
             var clear = false;
             var onDesk = false;
-            // Each pass at the rise now (_landmarkRise): first the turns that keep the frame on the desk, then any in plain sight.
-            void Find(int passes)
+            // Each pass at the rise now (_landmarkRise): first the turns that keep the frame on the desk (unless
+            // deskFirst is false), then any in plain sight.
+            void Find(bool deskFirst)
             {
                 yaw = baseYaw;
                 distance = LandmarkDistance(aim, centre, radius, height, baseYaw);
                 clear = onDesk = false;
-                for (var pass = 0; pass < passes && !clear; pass++)
+                for (var pass = deskFirst ? 0 : 1; pass < 2 && !clear; pass++)
                     foreach (var turn in turns)
                     {
                         if (pass == 1 && Mathf.Abs(turn) > 45f) break;
@@ -3094,20 +3096,22 @@ namespace Worldsmith.Tests
                         break;
                     }
             }
-            // A tall landmark is looked at from lower (TallLandmarkLower), but only from a turn in plain sight that keeps the
-            // frame on the desk; otherwise from the usual rise, as every other landmark.
+            // A tall landmark is looked at from lower (TallLandmarkLower), from the first turn that has it in plain sight,
+            // with the room behind it; otherwise from the usual rise, as every other landmark. Round 13 (V6, 1:31.0): it also
+            // had to keep the frame on the desk, which no low turn did, so the reef was still looked down on; the room's
+            // walls now stand past the desk (KeepFrameOnDesk is off) and the void gate holds the shot.
             var tall = TallLandmark(what, radius, height);
             var lower = 0f;
             if (tall)
             {
                 _landmarkRise = TallRise;
-                Find(1);
-                if (clear && onDesk) lower = TallLandmarkLower;
+                Find(false);
+                if (clear) lower = TallLandmarkLower;
             }
             if (lower <= 0f)
             {
                 _landmarkRise = LandmarkRise;
-                Find(2);
+                Find(true);
             }
             var leastPitch = LandmarkLeastPitch - lower;
             var mostPitch = LandmarkMostPitch - lower;
@@ -3152,9 +3156,9 @@ namespace Worldsmith.Tests
             }
             w.Closing = _ => move(1f);
             w.ClosingFit = false;
-            var low = lower > 0f ? $", a tall landmark looked at {lower:F0} degrees lower" : tall ? ", a tall landmark but no lower turn kept the desk, so from the usual rise" : "";
+            var low = lower > 0f ? $", a tall landmark looked at {lower:F0} degrees lower" : tall ? ", a tall landmark but no lower turn had it in plain sight, so from the usual rise" : "";
             Debug.Log($"[DemoCapture] {w.Mark}: pushed in on {what} from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; straight on")}" +
-                      $"{(clear && !onDesk ? ", no clear turn kept on the desk" : "")}{low}), from {from:F2} m to {distance:F2} m, " +
+                      $"{(clear && !onDesk && lower <= 0f ? ", no clear turn kept on the desk" : "")}{low}), from {from:F2} m to {distance:F2} m, " +
                       $"pitched {pitchLeast:F1} to {pitchMost:F1} degrees down{(sang ? $"; its crystals sang out to {Worldsmith.Core.Design.CrystalSing.SwellMost:F1} over {Worldsmith.Core.Design.CrystalSing.SwellRise:F1} s under a glass chime" : "")}.");
             if (pitchLeast < leastPitch - 0.5f || pitchMost > mostPitch + 0.5f)
                 _subjectFailures.Add($"{w.Mark}: the push in on {what} pitched {pitchLeast:F1} to {pitchMost:F1} degrees down, " +
