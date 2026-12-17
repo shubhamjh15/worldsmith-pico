@@ -19,13 +19,18 @@ namespace Worldsmith.Tests
     /// - its own mix of every sound FolioAudio plays (FolioAudio.Played and its beds), placed by distance and side
     ///   relative to this listener the way the engine's roll-off and panning place them (FilmMix), which needs no
     ///   audio device at all. It holds every one-shot to FilmMix's ceilings over the beds, and on the first kept frame
-    ///   after unkept ones (a moment cut into past its lead-in) ramps whatever is already sounding back in (FilmMix.Cut).
+    ///   after unkept ones (a moment cut into past its lead-in) ramps whatever is already sounding back in (FilmMix.Cut)
+    ///   and crossfades the splice itself over 15 ms from what the last kept frame would have gone on to (FilmSplice;
+    ///   round 14, A1: two such splices clicked, a 0.355 step at 1:32.8).
     /// At the end the mix is used if it is free of flaws (a clip, a stuck value, a dropout or an offset: FilmMaster.Flaw),
     /// otherwise the engine's recording if that came out whole, not silent and free of flaws. Round 13's film used the
     /// engine's recording, which has neither the ceilings nor the ramps at a cut: its rises stood +9.2 dB over the median
     /// and the third world's still came in with a 0.31 step (A1, A2). Either way DC is taken out, it is faded in and
     /// out over 30 ms, brought to about -16 LUFS with a gentle true-peak limiter at -3 dBTP (FilmMaster), faded out over
-    /// the film's last FilmFade.FadeOutSeconds with the picture, and written as 16-bit WAV beside the frames. Bad sound
+    /// the film's last FilmFade.FadeOutSeconds with the picture, any tenth of a second over +7 dB against the whole film's
+    /// median trimmed back under it (MixCeiling; round 14, A2), and written as 16-bit WAV beside the frames. Every cut is
+    /// then checked for a click (FilmSplice.Click) and the loudest tenths are reported with the sounds in them by name;
+    /// a click or a tenth over +7.5 dB fails the film. Bad sound
     /// fails the capture rather than ship: when neither recording is sound, or
     /// the 16-bit file itself has a flaw, the WAV is still written (to listen to) and then the test fails.
     /// </summary>
@@ -47,6 +52,10 @@ namespace Worldsmith.Tests
         private int _played;
         private bool _gap;   // frames went unkept since the last kept one: the next kept frame is a cut into sound already playing
         private int _cuts;
+        private float[] _tailMix;     // the mix's first unkept frame after a kept one: what the kept sound would have gone on to
+        private float[] _tailHeard;   // the same from the engine's recording
+        private readonly List<int> _cutFrames = new List<int>();   // every cut in the film, by frame (MarkCut)
+        private readonly List<(int start, int length, string name)> _shots = new List<(int, int, string)>(); // one-shots, in kept samples
 
         /// <summary>
         /// Puts a listener here (switching every other one off, so this is what the scene sounds like) and starts
@@ -85,6 +94,16 @@ namespace Worldsmith.Tests
 
         private const float EarReach = 0.4f;
 
+        /// <summary>
+        /// The film cuts to a new shot on this frame: its sound is checked there for a click (FilmSplice.Click) once the
+        /// soundtrack is mastered. Every cut, whether frames ran unfilmed before it (a splice, crossfaded as it is mixed)
+        /// or the sound runs on unbroken.
+        /// </summary>
+        public void MarkCut(int frame)
+        {
+            if (frame > 0 && !_cutFrames.Contains(frame)) _cutFrames.Add(frame);
+        }
+
         private void OnDestroy()
         {
             FolioAudio.Played -= OnPlayed;
@@ -96,8 +115,12 @@ namespace Worldsmith.Tests
         {
             if (_mix == null) return;
             Place(h.At, h.SpatialBlend, h.MinDistance, h.MaxDistance, h.Gain, out var gain, out var pan);
-            _mix.Play(h.Samples, h.Rate, gain, h.Pitch, pan);
+            _mix.Play(h.Samples, h.Rate, gain, h.Pitch, pan, h.UnderDb);
             _played++;
+            // Where it is heard in the soundtrack: from the next kept frame (the one about to be mixed, or the first after
+            // the unkept ones it started in), for as long as it plays at its pitch.
+            if (h.Samples != null && h.Rate > 0 && h.Pitch > 0f)
+                _shots.Add((_kept * _perFrame, Mathf.CeilToInt(h.Samples.Length / (h.Pitch * h.Rate / (float)_rate)), h.Name ?? "sound"));
         }
 
         private void LateUpdate()
@@ -105,9 +128,13 @@ namespace Worldsmith.Tests
             if (_mix == null) return;
             var keep = Keep;
             Keep = false;
-            // The first frame kept after unkept ones (a moment cut into, its lead-in run unfilmed): what is already
-            // sounding ramps in over FilmMix.CutFadeSeconds rather than starting mid-sound.
-            if (keep && _gap)
+            // The first frame kept after unkept ones (a moment cut into, its lead-in run unfilmed) is a splice: the kept
+            // sound jumps from the last kept frame to this one. What is already sounding ramps in over
+            // FilmMix.CutFadeSeconds rather than starting mid-sound, and the join itself is crossfaded (FilmSplice) from
+            // what the last kept frame would have gone on to (the first unkept frame's sound, kept aside for it).
+            var splice = keep && _gap;
+            var firstUnkept = !keep && _kept > 0 && !_gap;
+            if (splice)
             {
                 _mix.Cut();
                 _cuts++;
@@ -122,13 +149,24 @@ namespace Worldsmith.Tests
                 if (n > 0)
                 {
                     var buffer = new NativeArray<float>(n * _channels, Allocator.Temp);
-                    if (AudioRenderer.Render(buffer) && keep)
+                    if (AudioRenderer.Render(buffer) && (keep || firstUnkept))
+                    {
+                        var stereo = new float[n * 2];
                         for (var i = 0; i < n; i++)
                         {
                             var l = buffer[i * _channels];
-                            _heard.Add(l);
-                            _heard.Add(_channels > 1 ? buffer[i * _channels + 1] : l);
+                            stereo[i * 2] = l;
+                            stereo[i * 2 + 1] = _channels > 1 ? buffer[i * _channels + 1] : l;
                         }
+                        if (firstUnkept) _tailHeard = stereo;
+                        else
+                        {
+                            var at = _heard.Count / 2;
+                            _heard.AddRange(stereo);
+                            if (splice && _tailHeard != null) FilmSplice.Crossfade(_heard, at, _tailHeard, 2, _rate);
+                        }
+                    }
+                    if (keep) _tailHeard = null;
                     buffer.Dispose();
                 }
             }
@@ -145,7 +183,13 @@ namespace Worldsmith.Tests
                     _mix.Bed(bed.Name, bed.Samples, PaperSynth.SampleRate, gain, pan);
                 }
             var chunk = _mix.Render(_perFrame);
-            if (!keep) return;
+            if (!keep)
+            {
+                if (firstUnkept) _tailMix = chunk;
+                return;
+            }
+            if (splice && _tailMix != null) FilmSplice.Crossfade(chunk, 0, _tailMix, 2, _rate);
+            _tailMix = null;
             _kept++;
             _mixed.AddRange(chunk);
         }
@@ -180,8 +224,9 @@ namespace Worldsmith.Tests
             var mixFlaw = FilmMaster.Flaw(mixed, 2, _rate);
             var useEngine = mixFlaw != null && engineFlaw == null;
             Debug.Log($"[DemoCapture] Sound: {_kept} frames kept, {_played} one-shots mixed ({_mix.Held} held to the ceilings of " +
-                      $"{FilmMix.CeilingDb:0} dB over the beds and {FilmMix.MedianCeilingDb:0} dB over the film's median so far), {_cuts} cuts past unheard frames " +
-                      $"faded in. Engine recording {heard.Length / 2} samples " +
+                      $"{FilmMix.CeilingDb:0} dB over the beds and {FilmMix.MedianCeilingDb:0} dB over the film's median so far), {_cutFrames.Count} cuts, " +
+                      $"{_cuts} of them past unheard frames: those splices crossfaded over {FilmSplice.CrossfadeSeconds * 1000.0:0} ms, the sound " +
+                      $"already playing faded in; at the rest the sound runs on unbroken. Engine recording {heard.Length / 2} samples " +
                       $"(peak {heardPeak:F4}, true peak {FilmMaster.TruePeak(heard, 2):F4}), frame-locked mix {mixed.Length / 2} samples " +
                       $"(peak {Loudness.Peak(mixed):F4}), expected {expected / 2}.");
             if (mixFlaw != null)
@@ -200,21 +245,129 @@ namespace Worldsmith.Tests
             // The film ends on a fade, the sound with the picture (DemoCapture fades its last frames the same way), not on
             // a hard stop mid-orbit.
             FilmFade.FadeOut(mastered, 2, _rate);
+            // The ceiling on the finished mix, measured as the judges measure it: no tenth of a second more than
+            // MixCeiling.OverDb over the whole film's median (round 14, A2: +9.1 dB at 1:34.4).
+            var trimmedFrom = MixCeiling.Loudest(mastered, 2, _rate, MixCeiling.Median(mastered, 2, _rate), 1);
+            var trimmed = MixCeiling.Trim(mastered, 2, _rate);
+            var final = trimmed > 0 ? Loudness.Integrated(mastered, 2, _rate) : after;
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllBytes(path, Wav.Pcm16(mastered, 2, _rate));
             Debug.Log($"[DemoCapture] Sound: wrote {path} from the {(useEngine ? "engine's recording" : "frame-locked mix")}, " +
-                      $"{expected / 2 / (float)_rate:F2} s, {before:F1} LUFS mastered to {after:F1} LUFS, peak {Loudness.Peak(mastered):F3}, " +
+                      $"{expected / 2 / (float)_rate:F2} s, {before:F1} LUFS mastered to {after:F1} LUFS ({final:F1} LUFS once its loudest tenths were trimmed), peak {Loudness.Peak(mastered):F3}, " +
                       $"true peak {20f * Mathf.Log10(Mathf.Max(1e-6f, FilmMaster.TruePeak(mastered, 2))):F2} dBTP.");
             // The last word goes to the file as written: 16-bit steps, where a tail that never quite reaches zero in
             // floats is silence (round 5's half-second hole hid there), and every flaw is listed, not just the first.
             var left = FilmMaster.Flaw(FilmMaster.Quantise16(mastered), 2, _rate);
             if (left != null) Debug.LogWarning($"[DemoCapture] Sound: the written soundtrack has a flaw ({left}).");
+            var loudestOver = ReportLoudness(mastered, trimmed, trimmedFrom);
+            var clicks = ReportSplices(mastered);
             if (!useEngine && mixFlaw != null)
                 Assert.Fail($"[DemoCapture] Sound: no sound recording to use. The engine's: {engineFlaw}. The frame-locked mix: {mixFlaw}. " +
                             $"The flawed soundtrack was written to {path} to listen to.");
             if (left != null) Assert.Fail($"[DemoCapture] Sound: the written soundtrack {path} has a flaw: {left}.");
             if (double.IsNegativeInfinity(after)) Assert.Fail($"[DemoCapture] Sound: the written soundtrack {path} is silent.");
+            if (loudestOver > MixCeiling.GateDb)
+                Assert.Fail($"[DemoCapture] Sound: a tenth of a second of {path} stands {loudestOver:+0.0} dB over the film's median, " +
+                            $"over the gate of +{MixCeiling.GateDb:0.0} dB.");
+            if (clicks.Count > 0)
+                Assert.Fail($"[DemoCapture] Sound: {clicks.Count} cuts click in {path}: " +
+                            string.Join("; ", clicks.ConvertAll(c => $"frame {c.frame / _perFrame} ({Clock(c.frame)}): {c.why}")) + ".");
             return path;
+        }
+
+        /// <summary>
+        /// The film's loudness report: its median tenth of a second, what the ceiling trimmed, and its loudest tenths left,
+        /// each with the one-shots sounding in it by name; then the bridge's plank knocks on their own (round 14, A3).
+        /// Returns the loudest tenth's dB over the median, for the gate.
+        /// </summary>
+        private double ReportLoudness(float[] mastered, int trimmed, List<(double db, int frame)> before)
+        {
+            var median = MixCeiling.Median(mastered, 2, _rate);
+            var loudest = MixCeiling.Loudest(mastered, 2, _rate, median, 6);
+            var parts = loudest.ConvertAll(w => $"{w.db:+0.0} dB at {Clock(w.frame)} ({Sounding(w.frame, w.frame + Tenth)})");
+            var was = before.Count > 0 ? $"{before[0].db:+0.0} dB at {Clock(before[0].frame)}" : "nothing";
+            Debug.Log($"[DemoCapture] Sound: loudness: the median tenth of a second is {20.0 * System.Math.Log10(System.Math.Max(median, 1e-9)):F1} dBFS; " +
+                      $"the loudest was {was}; {trimmed} windows over +{MixCeiling.OverDb:0} dB trimmed back under it. Loudest now: " +
+                      $"{(parts.Count > 0 ? string.Join(", ", parts) : "none")} (gate +{MixCeiling.GateDb:0.0} dB).");
+            ReportNamed(mastered, median, "Plank", $"the bridge's plank knocks (gain {FolioAudio.PlankGain:0.000}, held " +
+                                                   $"{FolioAudio.PlankUnderDb:0} dB under the film's ceilings)");
+            return loudest.Count > 0 ? loudest[0].db : 0.0;
+        }
+
+        /// <summary>The loudest tenth of a second in which a named one-shot sounds, in its own line of the loudness report.</summary>
+        private void ReportNamed(float[] mastered, double median, string name, string what)
+        {
+            int from = int.MaxValue, to = -1, count = 0;
+            foreach (var (start, length, n) in _shots)
+            {
+                if (n != name) continue;
+                count++;
+                from = Mathf.Min(from, Mathf.Max(0, start - Tenth + 1));
+                to = Mathf.Max(to, start + length);
+            }
+            if (count == 0)
+            {
+                Debug.Log($"[DemoCapture] Sound: loudness: {what}: none played.");
+                return;
+            }
+            var frames = mastered.Length / 2;
+            from = Mathf.Clamp(from, 0, frames);
+            to = Mathf.Clamp(to, from, frames);
+            var span = new float[(to - from) * 2];
+            System.Array.Copy(mastered, from * 2, span, 0, span.Length);
+            var top = MixCeiling.Loudest(span, 2, _rate, median, 1);
+            Debug.Log($"[DemoCapture] Sound: loudness: {what}: {count} played from {Clock(from)} to {Clock(to)}; " +
+                      $"{(top.Count > 0 ? $"the loudest tenth of a second among them {top[0].db:+0.0} dB over the median at {Clock(from + top[0].frame)}" : "too short to measure")}.");
+        }
+
+        /// <summary>The one-shots sounding between two sample frames, by name, most first: "Plank x2, Tick".</summary>
+        private string Sounding(int from, int to)
+        {
+            var counts = new Dictionary<string, int>();
+            var order = new List<string>();
+            foreach (var (start, length, name) in _shots)
+            {
+                if (start >= to || start + length <= from) continue;
+                if (!counts.ContainsKey(name)) { counts[name] = 0; order.Add(name); }
+                counts[name]++;
+            }
+            if (order.Count == 0) return "the beds alone";
+            order.Sort((a, b) => counts[b].CompareTo(counts[a]));
+            return string.Join(", ", order.ConvertAll(n => counts[n] > 1 ? $"{n} x{counts[n]}" : n));
+        }
+
+        /// <summary>
+        /// The splice check: the step on every cut's sample against the largest in the 50 ms before it (FilmSplice.Click).
+        /// Logs each cut that clicks, and the worst cut either way. Returns the clicks, in sample frames.
+        /// </summary>
+        private List<(int frame, string why)> ReportSplices(float[] mastered)
+        {
+            var cuts = _cutFrames.ConvertAll(f => f * _perFrame);
+            var clicks = FilmSplice.Clicks(mastered, 2, _rate, cuts);
+            double worst = 0.0;
+            var worstAt = -1;
+            foreach (var cut in cuts)
+            {
+                var (step, before) = FilmSplice.StepAt(mastered, 2, cut, _rate);
+                var ratio = step <= FilmSplice.QuietStep ? 0.0 : step / System.Math.Max(before, 1e-6);
+                if (ratio > worst) { worst = ratio; worstAt = cut; }
+            }
+            foreach (var (frame, why) in clicks)
+                Debug.LogWarning($"[DemoCapture] Sound: the cut at frame {frame / _perFrame} ({Clock(frame)}) clicks: {why}.");
+            Debug.Log($"[DemoCapture] Sound: splices: {cuts.Count} cuts checked, {clicks.Count} click (a step over " +
+                      $"{FilmSplice.MostStepRatio:0} times the largest in the {FilmSplice.BeforeSeconds * 1000.0:0} ms before); " +
+                      $"{(worstAt >= 0 ? $"the sharpest, at frame {worstAt / _perFrame} ({Clock(worstAt)}), steps {worst:F1} times" : "none steps over " + FilmSplice.QuietStep.ToString("0.00"))}.");
+            return clicks;
+        }
+
+        private int Tenth => Mathf.Max(1, Mathf.RoundToInt((float)MixCeiling.WindowSeconds * _rate));
+
+        /// <summary>A sample frame as the film's clock, m:ss.s.</summary>
+        private string Clock(int frame)
+        {
+            var seconds = frame / (double)_rate;
+            var minutes = (int)(seconds / 60.0);
+            return $"{minutes}:{seconds - minutes * 60.0:00.0}";
         }
 
         /// <summary>How loud and how far left or right a source is from this listener, as the engine would place it.</summary>

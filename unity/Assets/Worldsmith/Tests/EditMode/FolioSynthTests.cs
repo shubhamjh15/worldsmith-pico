@@ -170,6 +170,24 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheTickSwellsInOverTwoMillisecondsThreeDbUnderWhereItWas()
+        {
+            // Round 14 (A4): the card fan's and the ribbon pinches' ticks were the film's highest peaks above 4 kHz, the
+            // tick's body struck at full level on its first sample.
+            for (var seed = 1; seed <= FolioSynth.Takes(FolioSound.Tick); seed++)
+            {
+                var s = FolioSynth.Tick(seed);
+                var peak = s.Max(Math.Abs);
+                Assert.AreEqual(0.354, peak, 0.002, $"take {seed}: 3 dB under round 14's 0.5");
+                var halfMs = FolioSynth.SampleRate / 2000;
+                Assert.Less(s.Take(halfMs).Max(Math.Abs), 0.25f * peak, $"take {seed}: its first half millisecond is a swell");
+                var swell = (int)(FolioSynth.TickAttackSeconds * FolioSynth.SampleRate);
+                Assert.Less(s.Take(swell / 2).Max(Math.Abs), 0.6f * peak, $"take {seed}: still swelling a millisecond in");
+            }
+            Assert.AreEqual(0.002f, FolioSynth.TickAttackSeconds, 1e-6f);
+        }
+
+        [Test]
         public void TheTickIsRolledOffAboveSixKilohertz()
         {
             // Round 12's film: the card press snapped (its click was bare noise, bright to 20 kHz). Now hardly anything is

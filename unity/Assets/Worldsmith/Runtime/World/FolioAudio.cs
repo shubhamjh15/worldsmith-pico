@@ -59,10 +59,17 @@ namespace Worldsmith.World
         /// <summary>A plank's knock is pitched anywhere between these (two semitones either way).</summary>
         public const float PlankPitchLow = 0.891f, PlankPitchHigh = 1.122f;
         /// <summary>
-        /// A plank's knock: 3 dB under round 13's 0.5, whose burst as the bridge laid itself out stood +8.3 dB over the
-        /// film's median (A3, 1:14.1), louder than the payoff's owl.
+        /// A plank's knock: 7 dB under round 13's 0.5, whose burst as the bridge laid itself out stood +8.3 dB over the
+        /// film's median (A3, 1:14.1), louder than the payoff's owl. Round 14 took it down 3 dB (0.354) and the meter didn't
+        /// move: the knocks start the moment the far table has risen (1:14.1) and go down 0.35 to 0.4 s apart, and the
+        /// film's mix held each to its ceiling over the median at 0.5 and at 0.354 alike. So it is 4 dB lower again here and
+        /// held PlankUnderDb under the film's ceilings as well.
         /// </summary>
-        public const float PlankGain = 0.354f;
+        public const float PlankGain = 0.224f;
+        /// <summary>How far under the film's ceilings a plank's knock is held, dB (Heard.UnderDb).</summary>
+        public const float PlankUnderDb = 4f;
+        /// <summary>How far under the film's ceilings a card's or ribbon's tick is held, dB (A4: 3 dB lower, as FolioSynth.TickPeak).</summary>
+        public const float TickUnderDb = 3f;
         /// <summary>The settlers' cheer: soft, from across the table (4 dB under where it was).</summary>
         public const float CheerGain = 0.27f;
         /// <summary>Beds lose everything under this (Hz): brown noise's sub-bass is rumble on headphones, not air.</summary>
@@ -95,6 +102,13 @@ namespace Worldsmith.World
             public float SpatialBlend;
             public float MinDistance;
             public float MaxDistance;
+            /// <summary>What it is, for the film's loudness report: the clip's name without its take ("Plank", "Tick").</summary>
+            public string Name;
+            /// <summary>
+            /// How far under the film's ceilings it is held (dB, FilmMix.Play): a sound the ceilings hold is heard at the
+            /// ceiling whatever its gain, so a sound lowered for the film is lowered there too (PlankUnderDb, TickUnderDb).
+            /// </summary>
+            public float UnderDb;
         }
 
         /// <summary>
@@ -226,7 +240,7 @@ namespace Worldsmith.World
             if (_lastPlank >= 0f && Time.time - _lastPlank < PlankGap) return;
             _lastPlank = Time.time;
             // Up to two semitones either way, so the knocks along a bridge are each their own.
-            PlayAt(PaperSound.Plank, at, PlankGain, Random.Range(PlankPitchLow, PlankPitchHigh));
+            PlayAt(PaperSound.Plank, at, PlankGain, Random.Range(PlankPitchLow, PlankPitchHigh), PlankUnderDb);
         }
 
         /// <summary>The settlers' flag going up: a cloth snap, and a moment later their small cheer.</summary>
@@ -311,7 +325,7 @@ namespace Worldsmith.World
         }
 
         /// <summary>The chime, quieter and higher, for sunlight.</summary>
-        public void Sun(Vector3 at) => PlayAt(PaperSound.Chime, at, 0.35f, 1.5f);
+        public void Sun(Vector3 at) => PlayAt(PaperSound.Chime, at, 0.35f, 1.5f, 0f, "Sun chime");
 
         /// <summary>A page turning: a paper rustle that rises and settles with a soft flap. For new worlds and chronicle pages.</summary>
         public void PageTurn(Vector3 at) => PlayClip(_pageTurn, at, 0.7f, Random.Range(0.94f, 1.06f));
@@ -332,7 +346,7 @@ namespace Worldsmith.World
         public void Rainbow(Vector3 at) => PlayClip(_shimmer, at, 0.34f, 1f);
 
         /// <summary>A soft wooden tick, for a hover arriving on something (quiet) or a pinch landing (gain about 0.6).</summary>
-        public void Tick(Vector3 at, float gain = 0.35f) => PlayClip(_tick, at, gain, Random.Range(0.96f, 1.08f));
+        public void Tick(Vector3 at, float gain = 0.35f) => PlayClip(_tick, at, gain, Random.Range(0.96f, 1.08f), TickUnderDb);
 
         /// <summary>The tick for a pinch on one of the book's ribbons: 6 dB under a card's (RibbonTickGain).</summary>
         public void RibbonTick(Vector3 at) => Tick(at, RibbonTickGain);
@@ -341,7 +355,7 @@ namespace Worldsmith.World
         /// A villager noticed the giant: a small, high, soft chime from where they stand. At gain 0.16 (NoticeGain): at
         /// 0.28 round 11's film had it 10.5 dB over the median, one of the two loudest moments of the film.
         /// </summary>
-        public void Notice(Vector3 at) => PlayAt(PaperSound.Chime, at, NoticeGain, Random.Range(1.85f, 2f));
+        public void Notice(Vector3 at) => PlayAt(PaperSound.Chime, at, NoticeGain, Random.Range(1.85f, 2f), 0f, "Notice chime");
 
         /// <summary>The notice chime's gain.</summary>
         public const float NoticeGain = 0.16f;
@@ -351,7 +365,7 @@ namespace Worldsmith.World
         /// 9's film had it at 0.4 and round 11's at 0.2, and filmed close on the stared-at villager it was still the
         /// loudest moment of the film, 10.8 dB over the median.
         /// </summary>
-        public void Stare(Vector3 at) => PlayAt(PaperSound.Chime, at, StareGain, 1.5f);
+        public void Stare(Vector3 at) => PlayAt(PaperSound.Chime, at, StareGain, 1.5f, 0f, "Stare chime");
 
         /// <summary>The stare chime's gain, under the notice chime's: a stare is filmed close, so it needs less.</summary>
         public const float StareGain = 0.12f;
@@ -398,8 +412,8 @@ namespace Worldsmith.World
         /// </summary>
         public void Glass(Vector3 at)
         {
-            PlayAt(PaperSound.Chime, at, GlassGain, GlassPitch);
-            PlayAt(PaperSound.Chime, at, GlassGain * 0.45f, GlassPitch * 1.5f);
+            PlayAt(PaperSound.Chime, at, GlassGain, GlassPitch, 0f, "Glass");
+            PlayAt(PaperSound.Chime, at, GlassGain * 0.45f, GlassPitch * 1.5f, 0f, "Glass");
         }
 
         /// <summary>The glass chime's gain (its fifth plays at under half of it), and its pitch against the village's chime.</summary>
@@ -422,7 +436,7 @@ namespace Worldsmith.World
         }
 
         /// <summary>The pointer arriving on something it can act on: the tick, very quiet.</summary>
-        public void Hover(Vector3 at) => PlayClip(_tick, at, 0.16f, Random.Range(1.1f, 1.2f));
+        public void Hover(Vector3 at) => PlayClip(_tick, at, 0.16f, Random.Range(1.1f, 1.2f), 0f, "Hover tick");
 
         private void Update()
         {
@@ -580,7 +594,7 @@ namespace Worldsmith.World
             return float.IsNaN(level) || float.IsInfinity(level) ? 0f : Mathf.Max(0f, level);
         }
 
-        private void PlayAt(PaperSound sound, Vector3 at, float gain, float pitch)
+        private void PlayAt(PaperSound sound, Vector3 at, float gain, float pitch, float underDb = 0f, string name = null)
         {
             if (!_clips.TryGetValue(sound, out var takes) || _pool.Count == 0) return;
             var source = _pool[_next];
@@ -589,10 +603,10 @@ namespace Worldsmith.World
             source.pitch = pitch;
             var clip = takes[Random.Range(0, takes.Length)];
             source.PlayOneShot(clip, gain * volume * OneShotTrim);
-            Announce(source, clip, gain * volume * OneShotTrim, pitch);
+            Announce(source, clip, gain * volume * OneShotTrim, pitch, underDb, name ?? sound.ToString());
         }
 
-        private void PlayClip(AudioClip[] takes, Vector3 at, float gain, float pitch)
+        private void PlayClip(AudioClip[] takes, Vector3 at, float gain, float pitch, float underDb = 0f, string name = null)
         {
             if (takes == null || takes.Length == 0 || _pool.Count == 0) return;
             var source = _pool[_next];
@@ -601,17 +615,28 @@ namespace Worldsmith.World
             source.pitch = pitch;
             var clip = takes[Random.Range(0, takes.Length)];
             source.PlayOneShot(clip, gain * volume * OneShotTrim);
-            Announce(source, clip, gain * volume * OneShotTrim, pitch);
+            Announce(source, clip, gain * volume * OneShotTrim, pitch, underDb, name);
         }
 
-        private void Announce(AudioSource source, AudioClip clip, float gain, float pitch)
+        private void Announce(AudioSource source, AudioClip clip, float gain, float pitch, float underDb, string name)
         {
             if (Played == null || clip == null || !_samples.TryGetValue(clip, out var samples)) return;
             Played(new Heard
             {
                 Samples = samples, Rate = PaperSynth.SampleRate, At = source.transform.position, Gain = gain, Pitch = pitch,
                 SpatialBlend = source.spatialBlend, MinDistance = source.minDistance, MaxDistance = source.maxDistance,
+                Name = name ?? TakeName(clip.name), UnderDb = underDb,
             });
+        }
+
+        /// <summary>A clip's name without its take number: "Tick 2" is a "Tick".</summary>
+        private static string TakeName(string clip)
+        {
+            if (string.IsNullOrEmpty(clip)) return "sound";
+            var end = clip.Length;
+            while (end > 0 && char.IsDigit(clip[end - 1])) end--;
+            var name = clip.Substring(0, end).TrimEnd();
+            return name.Length > 0 ? name : clip;
         }
 
         /// <summary>Every take of one of FolioSynth's sounds, as clips named "Name 1", "Name 2" and so on.</summary>

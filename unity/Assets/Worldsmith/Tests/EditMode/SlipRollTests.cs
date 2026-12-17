@@ -111,5 +111,46 @@ namespace Worldsmith.Tests
                 Assert.AreEqual(closing.Words, opening.Words, 0.02f);
             }
         }
+
+        [Test]
+        public void ThePaperFadesWithTheWordsSoNoBlankCardLingers()
+        {
+            // Round 14 (V9): four slips stayed as blank opaque cards after their words had gone. The paper is whole until
+            // the roll's last PaperFadeFrom, fades steadily from there, and is all but gone by the time the bare strip shows.
+            for (var a = 0f; a <= 1.0001f; a += 0.005f)
+            {
+                var s = SlipRoll.At(a);
+                if (a >= SlipRoll.PaperFadeFrom + 1e-4f) Assert.AreEqual(1f, s.Paper, 1e-6, $"at {a:0.000} the paper fades while the slip is mostly whole");
+                if (s.Words <= 0f) Assert.Less(s.Paper, 0.95f, $"at {a:0.000} a bare card shows at {s.Paper:P0}");
+                var less = SlipRoll.At(NotBelowZero(a - 0.005f));
+                Assert.LessOrEqual(less.Paper, s.Paper + 1e-6f, $"the paper's fade turns back at {a:0.000}");
+            }
+            // Closing at 30 fps, the bare strip shows at over half strength for no more than three frames.
+            var bare = 0;
+            for (var f = 0; f <= 18; f++)
+            {
+                var s = SlipRoll.At(SlipRoll.Roll(4f, f * Frame));
+                if (s.Words <= 0f && s.Paper > 0.5f) bare++;
+            }
+            Assert.LessOrEqual(bare, 3, "frames of a bare strip");
+            Assert.AreEqual(0f, SlipRoll.At(0f).Paper, 1e-6);
+            Assert.IsTrue(SlipRoll.At(1f).Whole);
+            Assert.IsFalse(SlipRoll.At(0.95f * SlipRoll.PaperFadeFrom).Whole, "a fading slip is not whole");
+        }
+
+        [Test]
+        public void ASlipIsRollingOnlyBetweenWholeAndGone()
+        {
+            Assert.IsFalse(SlipRoll.At(1f).Rolling, "whole");
+            Assert.IsFalse(SlipRoll.At(0f).Rolling, "gone");
+            for (var a = 0.05f; a < 0.999f; a += 0.05f) Assert.IsTrue(SlipRoll.At(a).Rolling, $"at {a:0.00}");
+            // Its rolling frames are the open's six and the close's 18: a still waits through them, never longer.
+            var rolling = 0;
+            for (var f = 0; f < 150; f++) if (SlipRoll.At(SlipRoll.Roll(f * Frame, 5f - f * Frame)).Rolling) rolling++;
+            Assert.LessOrEqual(rolling, 6 + 18);
+            Assert.GreaterOrEqual(rolling, 6 + 18 - 3);
+        }
+
+        private static float NotBelowZero(float x) => x < 0f ? 0f : x;
     }
 }

@@ -36,6 +36,11 @@
 // never as a dark slab. Pieces that leave it at 0 are unchanged.
 // _Emission (per instance) is light a piece gives off by day and night alike (lava), unlike _Glow (lanterns,
 // night only).
+// _Wood (0..1, set only on the film's desk by its property block) turns flat paper into a desk top: a pool of light
+// round _WoodCentre (world xz, the book) that falls off gently over a couple of metres, broad bands and long streaks of
+// grain running along the piece's own x, the streaks faded where they would shimmer (round 14, V7: act one sat in two
+// flat browns). At most about 16% darker far off and 9% either way in the grain, so the desk stays its own brown.
+// Pieces that leave it at 0 skip the branch.
 // _RoomLight (per instance, 0..1): a piece that belongs to the room and the reader rather than to the island (a
 // villager's speech slip, which hangs above the island) takes neither the island's night blue nor its dusk gold, as
 // the page doesn't: words stay on plain paper at every hour.
@@ -82,6 +87,8 @@ Shader "Worldsmith/Paper"
         _Emission ("Self light (day and night)", Range(0, 3)) = 0
         _BackColor ("Paper back", Color) = (0.965, 0.945, 0.902, 1)
         _RoomLight ("Lit as the room (no island night or dusk)", Range(0, 1)) = 0
+        _Wood ("Desk grain and falloff", Range(0, 1)) = 0
+        _WoodCentre ("Desk light's centre (world xz)", Vector) = (0, 0, 0, 0)
         _InkMarks ("Ink marks: hachures, fold lines (1 box, 2 gable, 3 pyramid), drawn length", Vector) = (0, 0, 1, 0)
         _HatchSpacing ("Hachure spacing (metres)", Float) = 0.006
         _CreaseWidth ("Fold line width (metres)", Float) = 0.0005
@@ -145,6 +152,8 @@ Shader "Worldsmith/Paper"
                 half4 _BackColor;
                 float _HatchSpacing;
                 float _CreaseWidth;
+                half _Wood;
+                float4 _WoodCentre;
             CBUFFER_END
 
             // Set once per frame by DayCycleView: 0 by day, 1 at night. Only lanterns (_Glow > 0) light up.
@@ -550,6 +559,24 @@ Shader "Worldsmith/Paper"
                     half fibre = Noise(i.fibrePos);
                     half strength = _FibreStrength * fade;
                     paper *= 1.0h - strength + fibre * strength * 2.0h;
+                }
+
+                // The film's desk (_Wood): a pool of light round the book falling off away from it, and wood grain.
+                UNITY_BRANCH
+                if (_Wood > 0.001h)
+                {
+                    float2 off = i.positionWS.xz - _WoodCentre.xz;
+                    half fall = (half)smoothstep(0.35, 2.4, length(off));
+                    paper *= 1.0h - _Wood * 0.16h * fall;
+                    // Grain along the piece's x: broad bands a few centimetres across, and finer streaks in them.
+                    float3 band = float3(i.hatch.x * 0.7, i.hatch.y * 7.0, 2.0);
+                    float3 streak = float3(i.hatch.x * 3.0, i.hatch.y * 48.0, 5.0);
+                    // Cell sizes from the derivatives taken above the branches (hatchFw), as a pixel sees them.
+                    half streakFade = 1.0h - (half)smoothstep(0.4, 1.2, max(hatchFw.x * 3.0, hatchFw.y * 48.0));
+                    half bandFade = 1.0h - (half)smoothstep(0.4, 1.2, max(hatchFw.x * 0.7, hatchFw.y * 7.0));
+                    half grain = (Noise(band) - 0.5h) * 0.09h * bandFade
+                               + (Noise(streak) * 0.6h + Noise(streak * float3(2.3, 2.9, 1.0) + 11.0) * 0.4h - 0.5h) * 0.09h * streakFade;
+                    paper *= 1.0h + _Wood * grain;
                 }
 
                 // Edges darken where the sheet turns away from the eye, like printed ink at a fold.

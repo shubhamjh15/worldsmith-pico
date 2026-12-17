@@ -304,7 +304,7 @@ namespace Worldsmith.Tests
         /// One second of a steady bed, then a one-shot (or none) over a second more: what the one-shot added, and the bed's
         /// level, each channel's RMS. Mixed twice, with and without the one-shot, so the difference is the one-shot alone.
         /// </summary>
-        private static (float[] added, double bed, int held) OverABed(float[] shot, float gain, float bedLevel)
+        private static (float[] added, double bed, int held) OverABed(float[] shot, float gain, float bedLevel, double underDb = 0.0)
         {
             var bed = Noise(2, 0.3f, 31).Where((v, i) => i % 2 == 0).ToArray();
             var with = new FilmMix(Rate);
@@ -316,7 +316,7 @@ namespace Worldsmith.Tests
                     m.Render(Rate / 30);
                 }
             var level = with.BedLevel;
-            if (shot != null) with.Play(shot, Rate, gain, 1f, 0.3f);
+            if (shot != null) with.Play(shot, Rate, gain, 1f, 0.3f, underDb);
             var added = new float[Rate * 2];
             for (var frame = 0; frame < 30; frame++)
             {
@@ -355,6 +355,33 @@ namespace Worldsmith.Tests
             Assert.AreEqual(0.0, none, 1e-9);
             Assert.AreEqual(0, heldAlone);
             Assert.Greater(LoudestWindow(alone, 0.1), 0.4);
+        }
+
+        [Test]
+        public void ASoundHeldByTheCeilingIsLoweredOnlyByHoldingItUnder()
+        {
+            // Round 14 (A3): the bridge's plank knocks were taken down 3 dB and stood exactly where they were, because the
+            // ceiling held them at both gains. Lowering a held sound's gain changes nothing heard; holding it under the
+            // ceiling does, by just that much.
+            var knock = Sine(900, 0.9f, 0.3, 1);
+            var (loud, bed, heldLoud) = OverABed(knock, 1f, 0.2f);
+            var (lower, _, heldLower) = OverABed(knock, 0.708f, 0.2f);
+            Assert.AreEqual(1, heldLoud);
+            Assert.AreEqual(1, heldLower);
+            var a = LoudestWindow(loud, FilmMix.LevelWindowSeconds);
+            var b = LoudestWindow(lower, FilmMix.LevelWindowSeconds);
+            Assert.AreEqual(0.0, 20.0 * Math.Log10(b / a), 0.05, "3 dB less gain, held at the same ceiling");
+
+            var (under, _, heldUnder) = OverABed(knock, 0.708f, 0.2f, 4.0);
+            Assert.AreEqual(1, heldUnder);
+            Assert.AreEqual(-4.0, 20.0 * Math.Log10(LoudestWindow(under, FilmMix.LevelWindowSeconds) / a), 0.1, "held 4 dB under");
+
+            // A soft sound under the ceiling plays as set, held under or not.
+            var (soft, _, _) = OverABed(knock, 0.02f, 0.2f);
+            var (softUnder, _, heldSoft) = OverABed(knock, 0.02f, 0.2f, 4.0);
+            Assert.AreEqual(0, heldSoft);
+            Assert.AreEqual(LoudestWindow(soft, 0.1), LoudestWindow(softUnder, 0.1), 1e-9);
+            Assert.Greater(bed, 0.01);
         }
 
         [Test]
