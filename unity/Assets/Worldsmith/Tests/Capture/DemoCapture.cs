@@ -7232,6 +7232,7 @@ namespace Worldsmith.Tests
         private readonly List<CropSpan> _cropFollowKeep = new List<CropSpan>();
         private readonly List<IReadOnlyList<CropSpan>> _cropFollowOthers = new List<IReadOnlyList<CropSpan>>();
         private readonly List<float> _cropFollowTall = new List<float>();
+        private readonly List<CropSpan> _cropFollowIsland = new List<CropSpan>();
         private int _cropSubjects, _cropSubjectAlone, _cropFollowed;
         /// <summary>The least height, as a share of the vertical's, a followed name should stand at in its last frame.</summary>
         private const float VerticalNameLeast = 0.03f;
@@ -7268,6 +7269,7 @@ namespace Worldsmith.Tests
             _cropFollowKeep.Add(keep);
             _cropFollowOthers.Add(others);
             _cropFollowTall.Add(tall);
+            _cropFollowIsland.Add(IslandPoints(_cropIslandPoints) && WholeSpan(_cropIslandPoints, out var isl) ? isl.InFrame() : CropSpan.None);
         }
 
         /// <summary>Ends the crop of the shot before (if any) and starts one for the shot <paramref name="label"/> from this frame.</summary>
@@ -7280,6 +7282,7 @@ namespace Worldsmith.Tests
             _cropFollowKeep.Clear();
             _cropFollowOthers.Clear();
             _cropFollowTall.Clear();
+            _cropFollowIsland.Clear();
             _cropLabel = label;
             _cropStart = _frame;
             _cropMin = 0.5f - AimHalf;
@@ -7706,6 +7709,7 @@ namespace Worldsmith.Tests
             var centres = new float[n];
             var shares = new float[2];
             var tiers = new[] { CropShare, PortraitShare, SquareShare };
+            var holdWithIsland = false;
             for (var part = 0; part < 2; part++)
             {
                 var a = part == 0 ? 0 : split;
@@ -7718,13 +7722,51 @@ namespace Worldsmith.Tests
                 if (!any) continue; // nothing on show here: it takes the other part's window
                 var others = _cropFollowOthers.GetRange(a, b - a);
                 var got = new float[b - a];
-                foreach (var tier in tiers)
+                // Over the hold (the camera still) the world too where it can be: the subject with the island whole, at a
+                // tier that keeps the subject at VerticalNameLeast of the phone's height; else the subject alone with the
+                // island kept out whole (no window edge across it); else the subject alone.
+                if (part == 1)
                 {
-                    if (!VerticalCrop.TryFollow(keep, others, tier, CropMargin, got)) continue;
-                    shares[part] = tier;
-                    Array.Copy(got, 0, centres, a, b - a);
-                    break;
+                    var both = new List<CropSpan>(b - a);
+                    var outs = new List<IReadOnlyList<CropSpan>>(b - a);
+                    var whole = true;
+                    var least = float.MaxValue;
+                    for (var i = a; i < b; i++)
+                    {
+                        var island = _cropFollowIsland[i];
+                        whole &= !island.Empty || _cropFollowKeep[i].Empty;
+                        both.Add(_cropFollowKeep[i].Empty ? CropSpan.None : _cropFollowKeep[i].With(island));
+                        var o = new List<CropSpan>(_cropFollowOthers[i]);
+                        if (!island.Empty) o.Add(island);
+                        outs.Add(o);
+                        if (!_cropFollowKeep[i].Empty) least = Mathf.Min(least, _cropFollowTall[i]);
+                    }
+                    foreach (var tier in tiers)
+                    {
+                        if (!whole || VerticalCrop.TallInVertical(least, tier, FrameW / (float)FrameH) < VerticalNameLeast) continue;
+                        if (!VerticalCrop.TryFollow(both, others, tier, CropMargin, got)) continue;
+                        shares[part] = tier;
+                        Array.Copy(got, 0, centres, a, b - a);
+                        holdWithIsland = true;
+                        break;
+                    }
+                    if (shares[part] < 0f)
+                        foreach (var tier in tiers)
+                        {
+                            if (!VerticalCrop.TryFollow(keep, outs, tier, CropMargin, got)) continue;
+                            shares[part] = tier;
+                            Array.Copy(got, 0, centres, a, b - a);
+                            break;
+                        }
                 }
+                if (shares[part] < 0f)
+                    foreach (var tier in tiers)
+                    {
+                        if (!VerticalCrop.TryFollow(keep, others, tier, CropMargin, got)) continue;
+                        shares[part] = tier;
+                        Array.Copy(got, 0, centres, a, b - a);
+                        break;
+                    }
                 if (shares[part] < 0f)
                 {
                     Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel}: no window follows {subject.What} over frames {start + a} to {start + b} without cutting a word.");
@@ -7766,7 +7808,7 @@ namespace Worldsmith.Tests
             for (var i = n - 1; i >= 0 && tallLast <= 0f; i--) tallLast = VerticalCrop.TallInVertical(_cropFollowTall[i], shares[i < split ? 0 : 1], FrameW / (float)FrameH);
             Debug.Log($"[DemoCapture] Vertical: {_cropLabel}: no one crop holds its subject, {subject.What}, with the island; followed it frame by frame, " +
                       $"{tierName(shares[0])} over the first {split} frames and {tierName(shares[1])} over the last {n - split} ({runs} crops), no word cut, " +
-                      $"the island let go; it stands {tallFirst:P1} of the vertical's height as the shot starts and {tallLast:P1} at its end " +
+                      $"{(holdWithIsland ? "the island whole with it over the hold" : "the island let go")}; it stands {tallFirst:P1} of the vertical's height as the shot starts and {tallLast:P1} at its end " +
                       $"(at least {VerticalNameLeast:P0} wanted).");
             if (tallLast < VerticalNameLeast)
                 Debug.LogWarning($"[DemoCapture] Vertical: {_cropLabel}'s last frame shows {subject.What} {tallLast:P1} of the vertical's height, under {VerticalNameLeast:P0}.");
