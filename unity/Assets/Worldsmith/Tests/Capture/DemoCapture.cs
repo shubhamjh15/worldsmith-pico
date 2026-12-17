@@ -4491,7 +4491,7 @@ namespace Worldsmith.Tests
         /// counts too: a villager (round 15, V5: the green villager's body cut by the bottom at the end of the reef push), and
         /// a building (round 16, V3: an orange roof by the bottom left of the reef push and of still 17).
         /// </summary>
-        private string EdgeCutNow(bool topOrBottom = false, float slack = 0f)
+        private string EdgeCutNow(bool topOrBottom = false, float slack = 0f, int lead = 0)
         {
             // slack: the box read that much bigger each way, so a pose chosen with it leaves room for a villager still walking.
             Rect Grow(Rect q) => slack > 0f ? Rect.MinMaxRect(q.xMin - slack, q.yMin - slack, q.xMax + slack, q.yMax + slack) : q;
@@ -4513,15 +4513,23 @@ namespace Worldsmith.Tests
             foreach (var v in villagers)
             {
                 if (v == null || !v.gameObject.activeInHierarchy) continue;
-                _landmarkPoints.Clear();
-                var half = right * Mathf.Max(0.002f, v.FootRadius);
-                _landmarkPoints.Add(v.transform.position - half);
-                _landmarkPoints.Add(v.transform.position + half);
-                _landmarkPoints.Add(v.HeadTop - half);
-                _landmarkPoints.Add(v.HeadTop + half);
-                if (!ViewRect(_landmarkPoints, out var r)) continue;
-                var cut = CutBy(Grow(r), LandmarkEdgeCut, topOrBottom);
-                if (cut != null) return cut.Length == 0 ? v.name : $"{v.name} (by the frame's {cut})";
+                // With a lead, where the villager walks to in that many frames at the pace of its last frame (round 16's
+                // fourth film: Villager Aru walked in at the caravan's right edge over the last frames, from further out
+                // than any slack, after the guard had chosen its pose).
+                var step = lead > 0 && _villagerSteps.TryGetValue(v, out var s) ? s * lead : Vector3.zero;
+                for (var pass = 0; pass < (step.sqrMagnitude > 1e-10f ? 2 : 1); pass++)
+                {
+                    var shift = pass == 0 ? Vector3.zero : step;
+                    _landmarkPoints.Clear();
+                    var half = right * Mathf.Max(0.002f, v.FootRadius);
+                    _landmarkPoints.Add(v.transform.position + shift - half);
+                    _landmarkPoints.Add(v.transform.position + shift + half);
+                    _landmarkPoints.Add(v.HeadTop + shift - half);
+                    _landmarkPoints.Add(v.HeadTop + shift + half);
+                    if (!ViewRect(_landmarkPoints, out var r)) continue;
+                    var cut = CutBy(Grow(r), LandmarkEdgeCut, topOrBottom);
+                    if (cut != null) return cut.Length == 0 ? v.name : $"{v.name} (by the frame's {cut})";
+                }
             }
             return null;
         }
@@ -4606,6 +4614,7 @@ namespace Worldsmith.Tests
         private void GuardEdges(EdgeGuard g, int i)
         {
             if (g == null || _cam == null) return;
+            NoteVillagerSteps(i == 0);
             var last = Mathf.Max(1, g.Frames - 1);
             if (i / (float)last >= EdgeGuardFrom - 1e-4f)
             {
@@ -4638,7 +4647,7 @@ namespace Worldsmith.Tests
                     foreach (var n in Worldsmith.Core.Design.EdgeCut.Nudges(g.Target, EdgeGuardStep, g.YawMost, EdgeGuardPitchStep, g.PitchMost, backStep, g.BackMost))
                     {
                         g.Pose(ahead, n);
-                        if (EdgeCutNow(topOrBottom: true, slack: slack) != null) continue;
+                        if (EdgeCutNow(topOrBottom: true, slack: slack, lead: Mathf.RoundToInt(ahead * last) - i) != null) continue;
                         if (g.Keeps != null && !g.Keeps()) continue;
                         g.Target = n;
                         found = true;
@@ -4656,6 +4665,24 @@ namespace Worldsmith.Tests
             g.YawMostUsed = Mathf.Max(g.YawMostUsed, Mathf.Abs(g.Yaw));
             g.PitchMostUsed = Mathf.Max(g.PitchMostUsed, Mathf.Abs(g.Pitch));
             g.BackMostUsed = Mathf.Max(g.BackMostUsed, g.Back);
+        }
+
+        // Each villager's walk over the last filmed frame of a guarded move, so the guard can look where it will be.
+        private readonly Dictionary<VillagerView, Vector3> _villagerSteps = new Dictionary<VillagerView, Vector3>();
+        private readonly Dictionary<VillagerView, Vector3> _villagerLast = new Dictionary<VillagerView, Vector3>();
+
+        private void NoteVillagerSteps(bool first)
+        {
+            if (first) { _villagerSteps.Clear(); _villagerLast.Clear(); }
+            var villagers = _app != null && _app.director != null ? _app.director.Villagers : null;
+            if (villagers == null) return;
+            foreach (var v in villagers)
+            {
+                if (v == null || !v.gameObject.activeInHierarchy) continue;
+                var at = v.transform.position;
+                if (_villagerLast.TryGetValue(v, out var was)) _villagerSteps[v] = at - was;
+                _villagerLast[v] = at;
+            }
         }
 
         /// <summary>
