@@ -3941,7 +3941,7 @@ namespace Worldsmith.Tests
                         nudgesTried++;
                     }
                     var te = LandmarkTopEnd(aim, y, d, tops, liftMost, out var fits);
-                    var end = LandmarkClearOfEdges(aim, y, te, tops, liftMost, Mathf.Max(LandmarkFarthest, te * 1.25f), out var cut, buildings: true);
+                    var end = LandmarkClearOfEdges(aim, y, te, tops, liftMost, Mathf.Max(LandmarkFarthest, te * 1.25f), out var cut, buildings: true, topOrBottom: true);
                     if (step == 0) cutAtEdge = cut;
                     if (cut != null) continue;
                     var back = end - te;
@@ -3958,7 +3958,7 @@ namespace Worldsmith.Tests
                 if (!found)
                 {
                     topEnd = LandmarkTopEnd(aim, yaw, distance, tops, liftMost, out topFits);
-                    LandmarkClearOfEdges(aim, yaw, topEnd, tops, liftMost, Mathf.Max(LandmarkFarthest, topEnd * 1.25f), out cutAtEdge, buildings: true);
+                    LandmarkClearOfEdges(aim, yaw, topEnd, tops, liftMost, Mathf.Max(LandmarkFarthest, topEnd * 1.25f), out cutAtEdge, buildings: true, topOrBottom: true);
                 }
                 yaw += nudge;
                 distance = pushedTo;
@@ -3972,25 +3972,48 @@ namespace Worldsmith.Tests
             // drawn back as far as the top then needs (LandmarkTopEnd); then further back, a little at a time, until no
             // villager is cut by the frame's left or right edge (LandmarkClearOfEdges).
             distance = cutAtEdge == null
-                ? LandmarkClearOfEdges(aim, yaw, topEnd, tops, liftMost, Mathf.Max(LandmarkFarthest, topEnd * 1.25f), out _, buildings: true)
+                ? LandmarkClearOfEdges(aim, yaw, topEnd, tops, liftMost, Mathf.Max(LandmarkFarthest, topEnd * 1.25f), out _, buildings: true, topOrBottom: true)
                 : topEnd;
             var nudgeNote = nudge != 0f ? $"; the yaw nudged {nudge:+0;-0} degrees (of {nudgesTried} nudges tried) to keep the buildings and villagers whole or out at its end"
                 : nudgesTried > 0 && cutAtEdge != null ? $"; none of {nudgesTried} yaw nudges kept them clear" : "";
             Debug.Log($"[DemoCapture] {w.Mark}: the push's end at yaw {yaw:F0}{(nudgeNote.Length > 0 ? nudgeNote : "; no nudge needed")}.");
             from = Mathf.Max(from, distance * LandmarkFromLeast);
             var liftUsed = 0f;
-            // The camera at t with extra yaw: the move, and the edge guard's look ahead (GuardEdges), which eases the yaw
-            // aside when a building or a walking villager would be cut in the move's last frames.
-            Func<float, float, float> pose = (t, extraYaw) =>
+            // The camera at t with a nudge: the move, and the edge guard's look ahead (GuardEdges), which eases the yaw aside,
+            // the pitch and a short draw back when a building or a walking villager would be cut by an edge in the move's last
+            // frames. A nudge keeps the pitch band (no further out of it than the move itself) and the landmark's top as
+            // far under the frame's top as LandmarkTopSafe, or as the move itself keeps it (round 16, V3).
+            Func<float, Worldsmith.Core.Design.EdgeCut.Nudge, float> pose = (t, n) =>
             {
-                var d = Mathf.Lerp(from, distance, Ease(t));
-                OrbitAt(aim, yaw + extraYaw, d, d * landmarkRise);
+                var d = Mathf.Lerp(from, distance, Ease(t)) + n.Back;
+                OrbitAt(aim, yaw + n.Yaw, d, d * landmarkRise);
                 var lift = tops != null ? Mathf.Min(liftMost, LandmarkTopLift(tops)) : 0f;
                 if (lift > 0f) _cam.transform.rotation = Quaternion.AngleAxis(-lift, _cam.transform.right) * _cam.transform.rotation;
+                if (Mathf.Abs(n.Pitch) > 1e-4f) _cam.transform.rotation = Quaternion.AngleAxis(n.Pitch, _cam.transform.right) * _cam.transform.rotation;
                 return lift;
             };
-            var edges = GuardFor(w.Mark, MoreWorldLandmarkSeconds, (t, extraYaw) => pose(t, extraYaw));
-            Action<float> move = t => liftUsed = Mathf.Max(liftUsed, pose(t, edges.Yaw));
+            float PitchOut()
+            {
+                var p = CameraPitch();
+                return Mathf.Max(0f, Mathf.Max(leastPitch - p, p - mostPitch));
+            }
+            float TopRoom()
+            {
+                var room = 1f;
+                if (tops == null) return room;
+                foreach (var top in tops)
+                {
+                    var v = _cam.WorldToViewportPoint(top);
+                    if (v.z > _cam.nearClipPlane) room = Mathf.Min(room, 1f - v.y);
+                }
+                return room;
+            }
+            float baseRoom = 1f, basePitchOut = 0f;
+            var edges = GuardFor(w.Mark, MoreWorldLandmarkSeconds, (t, n) => pose(t, n), pitchMost: LandmarkGuardPitch,
+                                 backMost: LandmarkGuardBack * distance,
+                                 measure: () => { baseRoom = TopRoom(); basePitchOut = PitchOut(); },
+                                 keeps: () => PitchOut() <= basePitchOut + 1e-3f && TopRoom() >= Mathf.Min(baseRoom, LandmarkTopSafe) - 1e-3f);
+            Action<float> move = t => liftUsed = Mathf.Max(liftUsed, pose(t, edges.Now));
             // KeepOnDesk may tilt it only as far as the band's most, and draw it in at most half its nearest distance.
             var rise = Mathf.Atan(landmarkRise) * Mathf.Rad2Deg;
             _deskTiltCap = Mathf.Max(0f, mostPitch - rise);
@@ -4153,13 +4176,14 @@ namespace Worldsmith.Tests
             // The camera alone (what the shot's label plan plays through), and the shot's move, which also sends the caravan
             // out on its first frame, before the app's: the departure is filmed from its very start. The edge guard eases the
             // yaw aside when a house or a walking villager would be cut by the frame's side in the move's last frames.
-            Action<float, float> placeAt = (t, extraYaw) =>
+            Action<float, Worldsmith.Core.Design.EdgeCut.Nudge> placeAt = (t, n) =>
             {
-                var d = Mathf.Lerp(start, distance, Ease(t));
-                OrbitAt(aim, yaw + extraYaw, d, d * caravanRise);
+                var d = Mathf.Lerp(start, distance, Ease(t)) + n.Back;
+                OrbitAt(aim, yaw + n.Yaw, d, d * caravanRise);
+                if (Mathf.Abs(n.Pitch) > 1e-4f) _cam.transform.rotation = Quaternion.AngleAxis(n.Pitch, _cam.transform.right) * _cam.transform.rotation;
             };
-            var edges = GuardFor("Caravan", CaravanSeconds, placeAt);
-            Action<float> place = t => placeAt(t, edges.Yaw);
+            var edges = GuardFor("Caravan", CaravanSeconds, placeAt, pitchMost: CaravanGuardPitch, backMost: LandmarkGuardBack * distance);
+            Action<float> place = t => placeAt(t, edges.Now);
             var pace = Worldsmith.Core.Design.Caravan.PaceToCross(CaravanSeconds);
             Action<float> move = t =>
             {
@@ -4397,11 +4421,12 @@ namespace Worldsmith.Tests
         /// width past it, and not wholly out), from the end pose with the top's tilt: <paramref name="distance"/>, or out a
         /// centimetre at a time, at most to <paramref name="most"/>. When none is clear, the
         /// distance it was given, and who is cut there in <paramref name="cut"/>. <paramref name="tops"/> may be null (no tilt).
-        /// With <paramref name="buildings"/>, the island's buildings are kept whole or out too (LandmarkBuildingCut).
+        /// With <paramref name="buildings"/>, the island's buildings are kept whole or out too (LandmarkBuildingCut); with
+        /// <paramref name="topOrBottom"/>, by the frame's bottom and top as well as its sides (EdgeCutNow).
         /// Moves the camera.
         /// </summary>
         private float LandmarkClearOfEdges(Vector3 aim, float yaw, float distance, List<Vector3> tops, float liftMost, float most, out string cut,
-                                           bool buildings = false)
+                                           bool buildings = false, bool topOrBottom = false)
         {
             var villagers = _app.director != null ? _app.director.Villagers : null;
             cut = null;
@@ -4413,7 +4438,7 @@ namespace Worldsmith.Tests
                 OrbitAt(aim, yaw, d, d * _landmarkRise);
                 var lift = tops != null ? Mathf.Min(liftMost, LandmarkTopLift(tops)) : 0f;
                 if (lift > 0f) _cam.transform.rotation = Quaternion.AngleAxis(-lift, _cam.transform.right) * _cam.transform.rotation;
-                return EdgeCutNow();
+                return EdgeCutNow(topOrBottom);
             }
             var first = CutAt(distance);
             if (first == null) return distance;
@@ -4426,8 +4451,9 @@ namespace Worldsmith.Tests
         /// <summary>
         /// The first building (of _edgeBuildings, as EdgeBuildings last found them) or villager the camera, as it stands now,
         /// cuts at the frame's left or right edge (more than LandmarkBuildingCut or LandmarkEdgeCut of its width past it, and
-        /// not wholly out), or null. With <paramref name="topOrBottom"/>, a villager cut as far by the frame's bottom or top
-        /// counts too (round 15, V5: the green villager's body cut by the bottom at the end of the reef push).
+        /// not wholly out: EdgeCut), or null. With <paramref name="topOrBottom"/>, one cut as far by the frame's bottom or top
+        /// counts too: a villager (round 15, V5: the green villager's body cut by the bottom at the end of the reef push), and
+        /// a building (round 16, V3: an orange roof by the bottom left of the reef push and of still 17).
         /// </summary>
         private string EdgeCutNow(bool topOrBottom = false)
         {
@@ -4440,9 +4466,9 @@ namespace Worldsmith.Tests
                 _landmarkPoints.Clear();
                 for (var k = 0; k < 8; k++)
                     _landmarkPoints.Add(new Vector3((k & 1) == 0 ? b.min.x : b.max.x, (k & 2) == 0 ? b.min.y : b.max.y, (k & 4) == 0 ? b.min.z : b.max.z));
-                if (!ViewRect(_landmarkPoints, out var r) || r.width <= 1e-5f || r.yMax < 0f || r.yMin > 1f) continue;
-                var outShare = Mathf.Max(Mathf.Clamp01(-r.xMin / r.width), Mathf.Clamp01((r.xMax - 1f) / r.width));
-                if (outShare > LandmarkBuildingCut && outShare < 1f) return name;
+                if (!ViewRect(_landmarkPoints, out var r)) continue;
+                var cut = CutBy(r, LandmarkBuildingCut, topOrBottom);
+                if (cut != null) return cut.Length == 0 ? name : $"{name} (by the frame's {cut})";
             }
             var villagers = _app != null && _app.director != null ? _app.director.Villagers : null;
             if (villagers == null) return null;
@@ -4455,54 +4481,82 @@ namespace Worldsmith.Tests
                 _landmarkPoints.Add(v.transform.position + half);
                 _landmarkPoints.Add(v.HeadTop - half);
                 _landmarkPoints.Add(v.HeadTop + half);
-                if (!ViewRect(_landmarkPoints, out var r) || r.width <= 1e-5f || r.yMax < 0f || r.yMin > 1f) continue;
-                var outLeft = Mathf.Clamp01(-r.xMin / r.width);
-                var outRight = Mathf.Clamp01((r.xMax - 1f) / r.width);
-                var outShare = Mathf.Max(outLeft, outRight);
-                if (outShare > LandmarkEdgeCut && outShare < 1f) return v.name;
-                if (!topOrBottom || r.height <= 1e-5f || r.xMax < 0f || r.xMin > 1f) continue;
-                var outBottom = Mathf.Clamp01(-r.yMin / r.height);
-                var outTop = Mathf.Clamp01((r.yMax - 1f) / r.height);
-                var outUp = Mathf.Max(outBottom, outTop);
-                if (outUp > LandmarkEdgeCut && outUp < 1f) return $"{v.name} (by the frame's {(outBottom >= outTop ? "bottom" : "top")})";
+                if (!ViewRect(_landmarkPoints, out var r)) continue;
+                var cut = CutBy(r, LandmarkEdgeCut, topOrBottom);
+                if (cut != null) return cut.Length == 0 ? v.name : $"{v.name} (by the frame's {cut})";
             }
             return null;
+        }
+
+        /// <summary>
+        /// Which edge cuts a box on screen (EdgeCut.IsCut, more than <paramref name="most"/> of it past the edge): "" for a
+        /// side, "bottom" or "top" (only with <paramref name="topOrBottom"/>), or null for none. A box wholly off the frame,
+        /// across or up and down, is out, not cut.
+        /// </summary>
+        private static string CutBy(Rect r, float most, bool topOrBottom)
+        {
+            if (r.width <= 1e-5f || r.yMax < 0f || r.yMin > 1f || r.xMax < 0f || r.xMin > 1f) return null;
+            if (Worldsmith.Core.Design.EdgeCut.IsCut(Worldsmith.Core.Design.EdgeCut.OutAcross(r.xMin, r.xMax), most)) return "";
+            if (!topOrBottom || r.height <= 1e-5f) return null;
+            if (!Worldsmith.Core.Design.EdgeCut.IsCut(Worldsmith.Core.Design.EdgeCut.OutUpDown(r.yMin, r.yMax), most)) return null;
+            return Worldsmith.Core.Design.EdgeCut.ByBottom(r.yMin, r.yMax) ? "bottom" : "top";
         }
 
         // ---- edges watched through a move ------------------------------------------------------------------------------
         // Round 15 (V5, 1:30.8 to 1:31.9, 1:39.5 to 1:40.2): the push in and the caravan were checked for cut buildings and
         // villagers only where they were planned to end, before the villagers walked; a tower, a house and two villagers
         // were then cut by the frame's sides (and one by its bottom) in the moves' last frames. Every frame of the move's
-        // last EdgeGuardFrom share is now measured as filmed (EdgeCutNow, the frame's bottom too), and the frame
-        // EdgeGuardLead frames ahead is tried at the yaw the move has now: when it would cut one by a side, the yaw nudge
-        // nearest to the one already taken (EdgeGuardStep at a time, at most EdgeGuardMost either way) that cuts none
-        // becomes the aim, and the move eases toward it (SmoothDamp, EdgeGuardEase, at most EdgeGuardSpeed degrees a
-        // second), so the camera drifts rather than jumps. A cut left in the move's last EdgeGuardLast frames is a warning,
-        // never a failure (the film's subject is still on screen).
-        private const float EdgeGuardFrom = 0.6f;
-        private const int EdgeGuardLead = 4, EdgeGuardLast = 10;
-        private const float EdgeGuardStep = 1f, EdgeGuardMost = 5f;
-        private const float EdgeGuardEase = 0.15f, EdgeGuardSpeed = 18f;
+        // last EdgeGuardFrom share is now measured as filmed (EdgeCutNow, the frame's bottom and top too), and from
+        // EdgeGuardLookFrom on the frame EdgeGuardLead frames ahead is tried with the nudge the move holds now: when it would
+        // cut one by any edge, the nudge nearest the one already held that cuts none (EdgeCut.Nudges: yaw EdgeGuardStep at a
+        // time, at most EdgeGuardMost either way; pitch EdgeGuardPitchStep at a time, at most the guard's PitchMost; drawn back
+        // in EdgeGuardBackSteps steps, at most the guard's BackMost) becomes the aim, and the move eases toward it (SmoothDamp,
+        // EdgeGuardEase), so the camera drifts rather than jumps. A nudge must keep the move's own limits (the guard's Keeps:
+        // the reef push's pitch band and its landmark's top). Round 16 (V3): the search used to leave the bottom out and try
+        // yaw alone, and a cut left in the move's last frames was a warning; a cut left in the last EdgeCut.LastFrames frames
+        // now fails the film.
+        private const float EdgeGuardFrom = 0.6f, EdgeGuardLookFrom = 0.45f;
+        private const int EdgeGuardLead = 4, EdgeGuardLast = Worldsmith.Core.Design.EdgeCut.LastFrames;
+        private const float EdgeGuardStep = 1f, EdgeGuardMost = 5f, EdgeGuardPitchStep = 1f;
+        private const int EdgeGuardBackSteps = 4;
+        private const float EdgeGuardEase = 0.15f, EdgeGuardSpeed = 18f, EdgeGuardBackSpeed = 0.25f;
+        // How far the reef push's guard may pitch (degrees) and draw back (a share of the push's end distance), and the caravan's pitch.
+        private const float LandmarkGuardPitch = 3f, LandmarkGuardBack = 0.15f, CaravanGuardPitch = 2f;
 
         private sealed class EdgeGuard
         {
             public string Name;
             public int Frames;
-            public Action<float, float> Pose; // places the camera at t (0 to 1 through the move) with this many degrees of yaw added
-            public float Yaw, Speed, Target, Most;
+            /// <summary>Places the camera at t (0 to 1 through the move) with this nudge added.</summary>
+            public Action<float, Worldsmith.Core.Design.EdgeCut.Nudge> Pose;
+            /// <summary>Whether the camera, as a nudged pose left it, keeps the move's own limits, against what Measure noted
+            /// on the un-nudged pose; null: any nudge does.</summary>
+            public Func<bool> Keeps;
+            /// <summary>Notes what Keeps compares against, on the un-nudged pose (the landmark's top, the pitch band).</summary>
+            public Action Measure;
+            public float PitchMost, BackMost;
+            public float Yaw, Pitch, Back, YawSpeed, PitchSpeed, BackSpeed;
+            public Worldsmith.Core.Design.EdgeCut.Nudge Target;
+            public float YawMostUsed, PitchMostUsed, BackMostUsed;
             public int Watched, CutFrames, CutLast, Stuck;
             public readonly List<string> Who = new List<string>();
+            public Worldsmith.Core.Design.EdgeCut.Nudge Now => new Worldsmith.Core.Design.EdgeCut.Nudge(Yaw, Pitch, Back);
         }
 
         /// <summary>A guard for a move of <paramref name="seconds"/> (see the section's note); the island's buildings are found now.</summary>
-        private EdgeGuard GuardFor(string name, float seconds, Action<float, float> pose)
+        private EdgeGuard GuardFor(string name, float seconds, Action<float, Worldsmith.Core.Design.EdgeCut.Nudge> pose,
+                                   float pitchMost = 0f, float backMost = 0f, Action measure = null, Func<bool> keeps = null)
         {
             EdgeBuildings();
-            return new EdgeGuard { Name = name, Frames = Mathf.Max(1, Mathf.RoundToInt(seconds * Fps)), Pose = pose };
+            return new EdgeGuard
+            {
+                Name = name, Frames = Mathf.Max(1, Mathf.RoundToInt(seconds * Fps)), Pose = pose,
+                PitchMost = Mathf.Max(0f, pitchMost), BackMost = Mathf.Max(0f, backMost), Measure = measure, Keeps = keeps,
+            };
         }
 
         /// <summary>After frame <paramref name="i"/> of the guarded move: measures it as filmed, aims the nudge for the frames
-        /// ahead and eases the yaw toward it. Puts the camera back as it was, so the frame is written as filmed.</summary>
+        /// ahead and eases toward it. Puts the camera back as it was, so the frame is written as filmed.</summary>
         private void GuardEdges(EdgeGuard g, int i)
         {
             if (g == null || _cam == null) return;
@@ -4519,39 +4573,61 @@ namespace Worldsmith.Tests
                 }
             }
             var ahead = Mathf.Min(1f, (i + 1 + EdgeGuardLead) / (float)last);
-            if (i < g.Frames - 1 && ahead >= EdgeGuardFrom)
+            if (i < g.Frames - 1 && ahead >= EdgeGuardLookFrom)
             {
                 var pos = _cam.transform.position;
                 var rot = _cam.transform.rotation;
-                var steps = Mathf.RoundToInt(2f * EdgeGuardMost / EdgeGuardStep);
-                var found = false;
-                for (var k = 0; k <= steps && !found; k++)
+                if (g.Keeps != null)
                 {
-                    var c = g.Target + (k + 1) / 2 * EdgeGuardStep * (k % 2 == 1 ? 1f : -1f);
-                    if (Mathf.Abs(c) > EdgeGuardMost + 1e-4f) continue;
-                    g.Pose(ahead, c);
-                    if (EdgeCutNow() != null) continue;
-                    g.Target = c;
+                    g.Pose(ahead, default);
+                    g.Measure?.Invoke();
+                }
+                var backStep = g.BackMost > 0f ? g.BackMost / EdgeGuardBackSteps : 0f;
+                var found = false;
+                foreach (var n in Worldsmith.Core.Design.EdgeCut.Nudges(g.Target, EdgeGuardStep, EdgeGuardMost, EdgeGuardPitchStep, g.PitchMost, backStep, g.BackMost))
+                {
+                    g.Pose(ahead, n);
+                    if (EdgeCutNow(topOrBottom: true) != null) continue;
+                    if (g.Keeps != null && !g.Keeps()) continue;
+                    g.Target = n;
                     found = true;
+                    break;
                 }
                 if (!found) g.Stuck++;
                 _cam.transform.SetPositionAndRotation(pos, rot);
             }
-            g.Yaw = Mathf.SmoothDamp(g.Yaw, g.Target, ref g.Speed, EdgeGuardEase, EdgeGuardSpeed, 1f / Fps);
-            g.Most = Mathf.Max(g.Most, Mathf.Abs(g.Yaw));
+            const float dt = 1f / Fps;
+            g.Yaw = Mathf.SmoothDamp(g.Yaw, g.Target.Yaw, ref g.YawSpeed, EdgeGuardEase, EdgeGuardSpeed, dt);
+            g.Pitch = Mathf.SmoothDamp(g.Pitch, g.Target.Pitch, ref g.PitchSpeed, EdgeGuardEase, EdgeGuardSpeed, dt);
+            g.Back = Mathf.SmoothDamp(g.Back, g.Target.Back, ref g.BackSpeed, EdgeGuardEase, EdgeGuardBackSpeed, dt);
+            g.YawMostUsed = Mathf.Max(g.YawMostUsed, Mathf.Abs(g.Yaw));
+            g.PitchMostUsed = Mathf.Max(g.PitchMostUsed, Mathf.Abs(g.Pitch));
+            g.BackMostUsed = Mathf.Max(g.BackMostUsed, g.Back);
         }
 
-        /// <summary>The guard's line for the editor log: a warning when something was still cut in the move's last frames.</summary>
-        private static void ReportEdgeGuard(EdgeGuard g)
+        /// <summary>
+        /// The guard's line for the editor log; a building or villager still cut by an edge in the move's last
+        /// EdgeCut.LastFrames frames fails the film (round 16, V3).
+        /// </summary>
+        private void ReportEdgeGuard(EdgeGuard g)
         {
             if (g == null) return;
-            var line = $"{g.Name}: edges watched on {g.Watched} frames of the move's last {1f - EdgeGuardFrom:P0} (buildings and villagers); " +
-                       (g.Most > 0.05f ? $"the yaw eased up to {g.Most:F1} degrees aside to keep them whole or out" : "no nudge needed") +
-                       $"{(g.Stuck > 0 ? $" ({g.Stuck} frames found no nudge within {EdgeGuardMost:F0} degrees that cleared them)" : "")}; " +
+            var moved = new List<string>();
+            if (g.YawMostUsed > 0.05f) moved.Add($"the yaw up to {g.YawMostUsed:F1} degrees aside");
+            if (g.PitchMostUsed > 0.05f) moved.Add($"the pitch up to {g.PitchMostUsed:F1} degrees");
+            if (g.BackMostUsed > 0.0005f) moved.Add($"drawn back up to {g.BackMostUsed:F3} m");
+            var line = $"{g.Name}: edges watched on {g.Watched} frames of the move's last {1f - EdgeGuardFrom:P0} (buildings and villagers, every edge); " +
+                       (moved.Count > 0 ? $"eased {string.Join(", ", moved)} to keep them whole or out" : "no nudge needed") +
+                       $"{(g.Stuck > 0 ? $" ({g.Stuck} frames found no nudge within {EdgeGuardMost:F0} degrees of yaw, {g.PitchMost:F0} of pitch and {g.BackMost:F2} m back that cleared them)" : "")}; " +
                        $"{g.CutFrames} frames with one cut at the frame's edge, {g.CutLast} in the last {EdgeGuardLast}" +
-                       $"{(g.Who.Count > 0 ? $" ({string.Join(", ", g.Who)})" : "")}.";
-            if (g.CutLast > 0) Debug.LogWarning($"[DemoCapture] {line}");
-            else Debug.Log($"[DemoCapture] {line}");
+                       $"{(g.Who.Count > 0 ? $" ({string.Join(", ", g.Who)})" : "")}";
+            if (!Worldsmith.Core.Design.EdgeCut.FailsAtEnd(g.CutLast))
+            {
+                Debug.Log($"[DemoCapture] {line}.");
+                return;
+            }
+            Debug.LogWarning($"[DemoCapture] {line}: the move ends on a cut.");
+            _subjectFailures.Add($"edges: {line}");
         }
 
         // Each building on the island (its HandTargetable piece) and the box of its meshes in the world, for LandmarkClearOfEdges.
