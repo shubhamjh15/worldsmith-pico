@@ -136,6 +136,9 @@ namespace Worldsmith.World
         {
             if (Simulation == null || hours <= 0f) return;
             Simulation.Advance(Mathf.Min(hours, 24f));
+            // The day's crossings are founded and begun now, not on the next frame: a caller that looks at the outpost
+            // straight after (the film's outpost shot) finds it on the page and its sign named.
+            StepExpansion();
             _nextTick = Time.time;
         }
 
