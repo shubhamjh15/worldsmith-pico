@@ -274,9 +274,10 @@ jobs:
             capture/worldsmith-in-engine-1080p.mp4
           # The vertical cut, shot by shot (round 11's was the 16:9 frame letterboxed for the whole film). DemoCapture
           # writes capture/crops.txt: for every cut, its frames and either a 9:16 crop with its centre and why ("view":
-          # round what the shot keeps in view, the camera's aim and every word on show, with a margin; "slip": a close-up
-          # cropped round its speech slip and speaker, the island's far side let go) or "wide" when no 9:16 window holds
-          # what matters (a book wide, a slip far from its speaker). Cropped shots fill the 1080x1920 frame; wide ones keep the whole
+          # round what the shot keeps in view, the camera's aim and every word on show, with a margin; "subject": a
+          # close-up round its aim, the world's words and cards, the page's words at its edges let go; "slip": a close-up
+          # round its speech slip and speaker, the island's far side let go) or "wide" when no 9:16 window holds what
+          # matters (a book wide, a slip far from its speaker). Cropped shots fill the 1080x1920 frame; wide ones keep the whole
           # 16:9 frame, 1080 wide, across the middle of a blurred, darkened, enlarged copy of itself, so no word the text
           # checks passed is cut (round 5's blind centre crop cut "A deser" and "nbow! Over"). Without crops.txt (or with
           # one that doesn't read) the whole film is letterboxed, as before.
@@ -322,8 +323,8 @@ jobs:
               print("[0:v]%s,format=yuv420p[v]" % tall)
           count = lambda w: sum(1 for s in shots if s[3] == w)
           cropped = len(shots) - count("wide")
-          print("Vertical: %d of %d shots cropped to 9:16 (%d round all they show, %d round a speech slip and its speaker), %d letterboxed"
-                % (cropped, len(shots), cropped - count("slip"), count("slip"), count("wide")), file=sys.stderr)
+          print("Vertical: %d of %d shots cropped to 9:16 (%d round all they show, %d round their subject, %d round a speech slip and its speaker), %d letterboxed"
+                % (cropped, len(shots), count("view"), count("subject"), count("slip"), count("wide")), file=sys.stderr)
           PY
             ); then
               graph="$shot_graph"
