@@ -160,6 +160,67 @@ namespace Worldsmith.Core.Design
             return Cuts(c, half, others) == 0;
         }
 
+        /// <summary>
+        /// Whether a window centred at <paramref name="c"/>, <paramref name="half"/> of the frame wide either side, holds
+        /// <paramref name="what"/> (its part in the frame) whole: a shot's declared subject (the chronicle's day entries, the
+        /// end's name) must be, or the crop has let it go. Nothing to hold is held.
+        /// </summary>
+        public static bool Whole(Span what, float c, float half)
+        {
+            var s = what.InFrame();
+            if (s.Empty || s.Width <= Hair) return true;
+            return c - half <= s.Min + Hair && c + half >= s.Max - Hair;
+        }
+
+        /// <summary>
+        /// A window <paramref name="share"/> of the frame wide that follows <paramref name="keep"/> frame by frame (a subject
+        /// the camera carries across the frame, as the end's draw back carries the name from the middle to the left): its
+        /// centre for each frame in <paramref name="centres"/>, holding that frame's keep with <paramref name="margin"/> and
+        /// cutting none of that frame's <paramref name="others"/> in half. A frame with nothing to keep holds the window
+        /// where the frame before left it (frames before the first kept one, where that one puts it). False when any
+        /// frame's keep can't be held so, or no frame has anything to keep.
+        /// </summary>
+        public static bool TryFollow(IReadOnlyList<Span> keep, IReadOnlyList<IReadOnlyList<Span>> others, float share, float margin,
+                                     float[] centres)
+        {
+            if (keep == null || centres == null || centres.Length < keep.Count || share <= 0f) return false;
+            var first = -1;
+            for (var i = 0; i < keep.Count; i++)
+            {
+                var k = keep[i].InFrame();
+                if (k.Empty || k.Width <= Hair)
+                {
+                    centres[i] = float.NaN;
+                    continue;
+                }
+                var o = others != null && i < others.Count ? others[i] : null;
+                if (!TryCentre(k, share, margin, o, out var c) || Cuts(c, Math.Min(share, 1f) * 0.5f, o) > 0) return false;
+                centres[i] = c;
+                if (first < 0) first = i;
+            }
+            if (first < 0) return false;
+            var last = centres[first];
+            for (var i = 0; i < keep.Count; i++)
+            {
+                if (float.IsNaN(centres[i])) centres[i] = last;
+                else last = centres[i];
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// How tall something <paramref name="tall"/> of the 16:9 frame's height stands in the 9:16 vertical cut, as a share
+        /// of its height, when its shot is cropped to a window <paramref name="share"/> of the frame's width (the frame
+        /// <paramref name="aspect"/> wide to its height): the window is scaled to the vertical's width, so a 9:16 window
+        /// keeps it as tall as in the film, a square one 9/16 of that and the whole frame letterboxed 81/256 of it.
+        /// </summary>
+        public static float TallInVertical(float tall, float share, float aspect)
+        {
+            if (share <= 0f || aspect <= 0f) return 0f;
+            var window = Math.Max(share, 9f / 16f / aspect); // no window is narrower than 9:16: it fills the height
+            return tall * (9f / 16f) / (Math.Min(window, 1f) * aspect);
+        }
+
         /// <summary>One drawn letter of a text: the character, the line it is set on, and its span across the frame.</summary>
         public readonly struct Glyph
         {

@@ -221,5 +221,51 @@ namespace Worldsmith.Tests
             var dense = new List<Span> { new Span(0.33f, 0.47f), new Span(0.44f, 0.55f) };
             Assert.IsFalse(VerticalCrop.TryHold(Span.None, island, 0.92f, Share, Margin, dense, out _));
         }
+
+        [Test]
+        public void ASubjectIsWholeOnlyWhenTheWindowHoldsAllOfIt()
+        {
+            // The chronicle's day entries at 0.10..0.40: a 4:5 window round them holds them; one round the island lets them go.
+            var entries = new Span(0.10f, 0.40f);
+            Assert.IsTrue(VerticalCrop.Whole(entries, 0.26f, 0.225f));
+            Assert.IsFalse(VerticalCrop.Whole(entries, 0.72f, 0.225f), "a crop round the island drops them");
+            Assert.IsFalse(VerticalCrop.Whole(entries, 0.40f, 0.158f), "cut at the window's edge is not whole");
+            // Only the part in the frame counts, and nothing to hold is held.
+            Assert.IsTrue(VerticalCrop.Whole(new Span(-0.2f, 0.1f), 0.158f, 0.158f));
+            Assert.IsTrue(VerticalCrop.Whole(Span.None, 0.9f, 0.1f));
+        }
+
+        [Test]
+        public void AWindowFollowsASubjectAcrossTheFrame()
+        {
+            // The end's name drawn back from the middle to the left, shrinking: a square window follows it every frame.
+            const float square = 9f / 16f;
+            var keep = new List<Span> { new Span(0.26f, 0.74f), Span.None, new Span(0.18f, 0.55f), new Span(0.10f, 0.36f) };
+            var centres = new float[keep.Count];
+            Assert.IsTrue(VerticalCrop.TryFollow(keep, null, square, Margin, centres));
+            for (var i = 0; i < keep.Count; i++)
+                Assert.IsTrue(VerticalCrop.Whole(keep[i], centres[i], square / 2f), $"frame {i}");
+            Assert.AreEqual(centres[0], centres[1], 1e-6, "a frame with nothing to keep holds where the one before left it");
+            Assert.Greater(centres[0], centres[3], "the window moves with the name");
+            // A 9:16 window can't hold the name at its widest.
+            Assert.IsFalse(VerticalCrop.TryFollow(keep, null, Share, Margin, centres));
+            Assert.IsTrue(VerticalCrop.TryFollow(keep.GetRange(3, 1), null, Share, Margin, centres));
+            // A word that every window holding the name would cut in half: no follow.
+            var others = new List<IReadOnlyList<Span>> { new List<Span> { new Span(0.30f, 0.50f) } };
+            Assert.IsFalse(VerticalCrop.TryFollow(new List<Span> { new Span(0.36f, 0.62f) }, others, Share, Margin, centres));
+            Assert.IsFalse(VerticalCrop.TryFollow(new List<Span> { Span.None }, null, Share, Margin, centres), "nothing to follow");
+        }
+
+        [Test]
+        public void ATextsHeightInTheVerticalDependsOnItsCrop()
+        {
+            const float aspect = 16f / 9f;
+            Assert.AreEqual(0.04f, VerticalCrop.TallInVertical(0.04f, Share, aspect), 1e-5, "9:16 keeps it as tall");
+            Assert.AreEqual(0.04f * 9f / 16f, VerticalCrop.TallInVertical(0.04f, 9f / 16f, aspect), 1e-5, "square");
+            Assert.AreEqual(0.04f * 0.703125f, VerticalCrop.TallInVertical(0.04f, 0.45f, aspect), 1e-5, "4:5");
+            // Round 25's letterboxed last shot: a name 2.4% of the film's height stood under 0.8% of the phone's.
+            Assert.AreEqual(0.024f * 81f / 256f, VerticalCrop.TallInVertical(0.024f, 1f, aspect), 1e-5);
+            Assert.AreEqual(0f, VerticalCrop.TallInVertical(0.04f, 0f, aspect));
+        }
     }
 }
