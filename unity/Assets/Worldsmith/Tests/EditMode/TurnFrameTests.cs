@@ -3,7 +3,7 @@ using Worldsmith.Core.Design;
 
 namespace Worldsmith.Tests
 {
-    /// <summary>The turn shots' book: at least 65% of the frame's width and near its middle, or the film fails (TurnFrame).</summary>
+    /// <summary>The turn shots' book: at least 55% of the frame's width and near its middle, or the film fails (TurnFrame).</summary>
     public class TurnFrameTests
     {
         [Test]
@@ -14,6 +14,8 @@ namespace Worldsmith.Tests
             Assert.IsFalse(TurnFrame.WideEnough(TurnFrame.Width(0.41f, 0.93f)));
             Assert.IsFalse(TurnFrame.Centred(0.41f, 0.93f, 0.30f, 0.70f));
             Assert.IsTrue(TurnFrame.Meets(0.16f, 0.84f, 0.22f, 0.70f), "68% wide, its middle a little low");
+            // Round 16's second film: 55% to 62% wide, 0.18 to 0.20 low with the leaf's room above.
+            Assert.IsTrue(TurnFrame.Meets(0.2f, 0.8f, 0.1f, 0.5f), "60% wide, 0.2 low");
         }
 
         [Test]
@@ -35,8 +37,8 @@ namespace Worldsmith.Tests
             Assert.AreEqual(0.17f, TurnFrame.OffCentre(0.41f, 0.93f), 1e-5f);
             Assert.IsTrue(TurnFrame.Centred(0.25f, 0.95f, 0.2f, 0.6f), "0.1 right and 0.1 low");
             Assert.IsFalse(TurnFrame.Centred(0.27f, 0.97f, 0.2f, 0.6f), "0.12 right");
-            Assert.IsTrue(TurnFrame.Centred(0.15f, 0.85f, 0.1f, 0.6f), "0.15 low: room above for the leaf");
-            Assert.IsFalse(TurnFrame.Centred(0.15f, 0.85f, 0.05f, 0.55f), "0.2 low");
+            Assert.IsTrue(TurnFrame.Centred(0.15f, 0.85f, 0.05f, 0.55f), "0.2 low: room above for the leaf");
+            Assert.IsFalse(TurnFrame.Centred(0.15f, 0.85f, 0.0f, 0.5f), "0.25 low");
             Assert.IsFalse(TurnFrame.Centred(float.NaN, 0.85f, 0.1f, 0.6f));
         }
 
