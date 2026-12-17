@@ -816,9 +816,21 @@ namespace Worldsmith.App
             _lookRing.SetFill(Mathf.Clamp01(progress));
         }
 
+        private WorldsmithTour _tourComponent;
+
+        /// <summary>True while a guided tour is playing the book (it adds itself to this object at launch).</summary>
+        private bool TourPlaying
+        {
+            get
+            {
+                if (_tourComponent == null && !TryGetComponent(out _tourComponent)) return false;
+                return !_tourComponent.Over;
+            }
+        }
+
         private void Update()
         {
-            _hands.Update(gestures, _coach, Flow.State, handsHintAfter);
+            _hands.Update(gestures, _coach, Flow.State, handsHintAfter, TourPlaying);
             NoInput();
             FollowGaze();
             WatchCreation();
