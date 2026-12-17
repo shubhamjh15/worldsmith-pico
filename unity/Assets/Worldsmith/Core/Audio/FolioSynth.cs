@@ -1,15 +1,15 @@
-// The sounds FolioAudio plays that PaperSynth doesn't make: a page turning, a soft wooden tick, a breathy whisper,
-// small birds, the rainbow's shimmer, and the looping beds (paper-and-air ambience, the sea or wind round a coast,
-// crickets). Made from numbers, with no engine, so every one of them can be checked outside Unity: each comes back
-// finite and inside -1..1, whatever its maths does at the edges. A shape raised to a power is clamped at zero first
-// (the sine of the float nearest pi is a hair below zero, and a negative number to the power 1.6 is not a number:
-// the page turn was silent NaN for five rounds because of it), and Normalize drops anything that isn't a number
-// instead of letting one bad sample turn the whole clip into NaN.
+// The sounds FolioAudio plays that PaperSynth doesn't make: a page turning, a new page's leaf sliding over, a soft
+// wooden tick, a breathy whisper, small birds, the rainbow's shimmer, and the looping beds (paper-and-air ambience, the
+// sea or wind round a coast, crickets). Made from numbers, with no engine, so every one of them can be checked outside
+// Unity: each comes back finite and inside -1..1, whatever its maths does at the edges. A shape raised to a power is
+// clamped at zero first (the sine of the float nearest pi is a hair below zero, and a negative number to the power 1.6
+// is not a number: the page turn was silent NaN for five rounds because of it), and Normalize drops anything that isn't
+// a number instead of letting one bad sample turn the whole clip into NaN.
 using System;
 
 namespace Worldsmith.Core.Audio
 {
-    public enum FolioSound { PageTurn, Tick, Whisper, Bird, Shimmer, Ambience, Sea, Wind, Crickets, Owl }
+    public enum FolioSound { PageTurn, Tick, Whisper, Bird, Shimmer, Ambience, Sea, Wind, Crickets, Owl, LeafSlide }
 
     public static class FolioSynth
     {
@@ -29,6 +29,7 @@ namespace Worldsmith.Core.Audio
                 case FolioSound.Whisper: return 2;
                 case FolioSound.Bird: return 3;
                 case FolioSound.Owl: return 2;
+                case FolioSound.LeafSlide: return 2;
                 case FolioSound.Ambience:
                 case FolioSound.Sea:
                 case FolioSound.Wind:
@@ -68,6 +69,7 @@ namespace Worldsmith.Core.Audio
                 case FolioSound.Wind: return Shore(sea: false, Side(seed));
                 case FolioSound.Crickets: return Crickets(Side(seed));
                 case FolioSound.Owl: return Owl(seed);
+                case FolioSound.LeafSlide: return LeafSlide(seed);
                 default: throw new ArgumentOutOfRangeException(nameof(sound));
             }
         }
@@ -105,6 +107,51 @@ namespace Worldsmith.Core.Audio
             }
             Fade(s, rate, 0.004f, 0.03f);
             Normalize(s, 0.6f);
+            return s;
+        }
+
+        /// <summary>How long a new page's leaf takes to slide over (BookView.NewPageTurnSeconds), seconds.</summary>
+        public const float LeafSlideTurnSeconds = 0.4f;
+
+        /// <summary>The leaf slide's whole length, seconds: the turn and a short hush after it.</summary>
+        public const float LeafSlideSeconds = 0.5f;
+
+        /// <summary>The leaf slide's top, Hz: rolled off above it, so it is a soft hush of paper on paper, not a hiss.</summary>
+        public const float LeafSlideTop = 2600f;
+
+        /// <summary>
+        /// A new page's leaf sliding over the spine, LeafSlideSeconds: a soft, low band of noise (about 250 Hz to
+        /// LeafSlideTop) that swells and ebbs with the leaf's own speed as it eases over (in from silence, loudest
+        /// mid-turn), with a slow, uneven grain like a sheet's fibres drawn across another, and a short hush after. No
+        /// crackle and no flap: it lies under the page turn's rustle (PageTurn), quieter.
+        /// </summary>
+        public static float[] LeafSlide(int seed)
+        {
+            var rate = SampleRate;
+            var n = (int)(LeafSlideSeconds * rate);
+            var s = new float[n];
+            var rng = new Random(seed * 48611 + 23);
+            float hpState = 0f, hpPrev = 0f, lp = 0f, grain = 0f;
+            var hpA = Exp(-2f * Pi * 250f / rate);
+            var lpA = 1f - Exp(-2f * Pi * LeafSlideTop / rate);
+            var grainA = 1f - Exp(-2f * Pi * 18f / rate);   // the fibres: a slow wander of the level, 18 Hz and under
+            for (var i = 0; i < n; i++)
+            {
+                var t = (float)i / rate;
+                var white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                hpState = hpA * (hpState + white - hpPrev);
+                hpPrev = white;
+                lp += lpA * (hpState - lp);
+                grain += grainA * ((float)(rng.NextDouble() * 2.0 - 1.0) - grain);
+                // The leaf's speed as it eases in and out over the turn, clamped at zero before the power; after it, a hush.
+                var x = Clamp01(t / LeafSlideTurnSeconds);
+                var speed = Pow(Math.Max(0f, 4f * x * (1f - x)), 1.5f);
+                var after = t > LeafSlideTurnSeconds ? 0.12f * Exp(-(t - LeafSlideTurnSeconds) / 0.03f) : 0f;
+                s[i] = lp * (speed + after) * Math.Max(0.2f, 1f + 6f * grain);
+            }
+            LowPass(s, rate, LeafSlideTop);
+            Fade(s, rate, 0.01f, 0.04f);
+            Normalize(s, 0.5f);
             return s;
         }
 

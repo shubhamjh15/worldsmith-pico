@@ -12,9 +12,9 @@ namespace Worldsmith.World
     /// standing and the closing chime land on the same frames in every take. Each pop comes from the
     /// building it belongs to, so in the headset you hear the village unfold around the book.
     /// A few sounds PaperSynth doesn't make come from FolioSynth, made from numbers the same way (and checked outside
-    /// the engine to be finite and inside full scale): a page turning (PageTurn), a soft wooden tick for hover and
-    /// presses (Tick), a breathy whisper (Whisper), and a quiet paper-and-air ambience that breathes under a living
-    /// world and falls silent when the page is blank.
+    /// the engine to be finite and inside full scale): a page turning (PageTurn) and a new page's leaf sliding over
+    /// (LeafSlide), a soft wooden tick for hover and presses (Tick), a breathy whisper (Whisper), and a quiet
+    /// paper-and-air ambience that breathes under a living world and falls silent when the page is blank.
     /// With the comfort setting on, the creation moment plays in about a second, so its many building pops
     /// are left out and only the folds and the closing chime sound.
     /// A living island also has its own quiet life, all synthesised too: the sea washing round a coast (or wind
@@ -141,6 +141,7 @@ namespace Worldsmith.World
         private readonly List<Bed> _beds = new List<Bed>();
         private Bed[] _rainBed, _ambienceBed, _seaBed, _windBed, _cricketBed;
         private AudioClip[] _pageTurn;
+        private AudioClip[] _leafSlide;
         private AudioClip[] _tick;
         private AudioClip[] _whisper;
         private AudioClip[] _bird;
@@ -184,6 +185,7 @@ namespace Worldsmith.World
             _rainBed = NewBedPair("Rain", _clips[PaperSound.Rain][0], _clips[PaperSound.Rain][1], RainTrim, 11);
 
             _pageTurn = Takes(FolioSound.PageTurn, "Page turn");
+            _leafSlide = Takes(FolioSound.LeafSlide, "Leaf slide");
             _tick = Takes(FolioSound.Tick, "Tick");
             _whisper = Takes(FolioSound.Whisper, "Whisper");
             _bird = Takes(FolioSound.Bird, "Bird");
@@ -308,6 +310,18 @@ namespace Worldsmith.World
 
         /// <summary>A page turning: a paper rustle that rises and settles with a soft flap. For new worlds and chronicle pages.</summary>
         public void PageTurn(Vector3 at) => PlayClip(_pageTurn, at, 0.7f, Random.Range(0.94f, 1.06f));
+
+        /// <summary>
+        /// A new page's leaf sliding over the spine (BookView.TurnToNewPage): a soft hush of paper on paper that swells and
+        /// ebbs with the leaf, under the page turn's rustle, at LeafSlideGain.
+        /// </summary>
+        public void LeafSlide(Vector3 at) => PlayClip(_leafSlide, at, LeafSlideGain, Random.Range(0.97f, 1.03f));
+
+        /// <summary>
+        /// The leaf slide's gain: about 9 dB under the page turn it plays beneath (0.7, and a louder clip), so it is felt
+        /// more than heard; the film's mix still holds it to FilmMix.CeilingDb over the beds.
+        /// </summary>
+        public const float LeafSlideGain = 0.3f;
 
         /// <summary>A rainbow inking in over the island: a soft, rising shimmer of four bell notes.</summary>
         public void Rainbow(Vector3 at) => PlayClip(_shimmer, at, 0.34f, 1f);

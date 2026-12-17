@@ -364,8 +364,13 @@ namespace Worldsmith.App
             book.LiftOldPage(director.LiftOffPage());
             director.Clear();
             Chronicle.Add(day, "The page turned.", byPlayer: true);
-            // The leaf lifts off the old world's page, carrying it, and folds over, onto the new one.
-            if (Flow.NewWorld()) book.TurnToNewPage();
+            // The leaf lifts off the old world's page, carrying it, and folds over, onto the new one, with a soft slide of
+            // paper under the page's rustle.
+            if (Flow.NewWorld())
+            {
+                book.TurnToNewPage();
+                if (book.NewPageTurning && sound != null) sound.LeafSlide(book.transform.position);
+            }
             else book.DropOldPage();
             _coach?.Observe(CoachStep.NewPage);
             SaveLearned();
