@@ -65,6 +65,10 @@ namespace Worldsmith.Book
         private const float FooterSize = 0.17f;
         private const float HelpSize = 0.15f;
         private const float DaySize = 0.15f;
+        // The world's name in the footer is set on one line, shrunk to as little as this share of FooterSize rather than
+        // wrapped: round 12's film broke "Lanterns of the Long Dune" as "Lanterns of the Long / Dune", an orphan whose first
+        // line rose under the help line above it. Only a name too long to fit even this small wraps (SetFooter).
+        private const float FooterLeast = 0.75f;
         private const float PageTop = 0.02f;   // the pages are 2 cm blocks
         private const float TextLift = 0.001f; // text floats a hair above the paper
 
@@ -498,7 +502,7 @@ namespace Worldsmith.Book
             _left.maxVisibleCharacters = 0;
             _thinkingInk = 0f;
             _thinkingLetters = 0;
-            _leftFooter.text = "The ink is finding its shape…";
+            SetFooter("The ink is finding its shape…");
             SetReading(false);
             SetFolio("");
             _help.text = "";
@@ -530,10 +534,27 @@ namespace Worldsmith.Book
             _inkLine01 = dry;
         }
 
+        /// <summary>
+        /// Sets the footer's line (the world's name, or the ink's note while it is thought up) on one line that shrinks to
+        /// fit its box, down to FooterLeast of its size, so a name never breaks with one word left under the rest. A line
+        /// that would need to be smaller still wraps, shrinking as before (FitInside), rather than end in an ellipsis.
+        /// </summary>
+        private void SetFooter(string text)
+        {
+            text ??= "";
+            var width = _leftFooter.rectTransform.sizeDelta.x;
+            // TextMeshPro measures a line at its largest size (fontSizeMax: FooterSize) with nothing wrapped.
+            var wide = text.Length == 0 ? 0f : _leftFooter.GetPreferredValues(text).x;
+            var oneLine = wide <= width / FooterLeast;
+            _leftFooter.textWrappingMode = oneLine ? TextWrappingModes.NoWrap : TextWrappingModes.Normal;
+            _leftFooter.fontSizeMin = FooterSize * (oneLine ? FooterLeast : 0.7f);
+            _leftFooter.text = text;
+        }
+
         public void ShowLiving(string title)
         {
             _left.maxVisibleCharacters = 99999;
-            _leftFooter.text = string.IsNullOrEmpty(title) ? "" : title;
+            SetFooter(string.IsNullOrEmpty(title) ? "" : title);
             SetFolio("");
             SetReading(false);
             _help.text = "Pinch the Chronicle ribbon to read what they wrote.";
