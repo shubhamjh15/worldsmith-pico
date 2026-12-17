@@ -74,8 +74,9 @@ This project is built with an AI coding agent (Claude Code) working alongside th
   original GUIDs, and the scene builder refuses to run without them), the open cover hid the left page, and the seed
   cards were stacked in one spot. The book is also placed in view at launch now.
 - After that run, found a pico-cli 1.0.0 bug: the 6.3.1 emulator bundle labels itself 6.3.0 in one file and 6.3.1
-  in another, so `pico-cli emulator start` cannot match it. No later build has run in the emulator. Written up as a
-  known issue in [SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label).
+  in another, so `pico-cli emulator start` cannot match it. Written up as a known issue in
+  [SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label). (A build of `main` ran there again on Dec 17;
+  see below.)
 
 ## Dec 14, cloud build and the production audit (Claude Code, cloud session)
 
@@ -146,3 +147,12 @@ This project is built with an AI coding agent (Claude Code) working alongside th
   `silent`, and the validator keeps them instead of dropping them, so a live world no longer relies on keyword
   rules alone. The PICO SDK, the MCP extensions and Pocket Orbit are pinned to exact commits. Relay tests: 47
   passing.
+
+## Dec 17, the guided tour in the PICO Emulator (Claude Code, local session on the laptop)
+
+- Installed a build of `main` in the PICO Emulator and launched the locked guided tour by `adb` three times. All three
+  takes played every step with none skipped, from the world rising to the chronicle closing, about 69 s each.
+- The emulator rendered at about 2.5 frames a second at 2160×2158, so the takes prove the build runs but are too
+  choppy for the trailer as they are.
+- The takes showed the hands hint ("Hold your hands up in front of you") across the whole tour, where no hands are
+  needed. The coach now stays quiet while the tour plays.

@@ -53,11 +53,17 @@ offline village brain; Claude runs inside the app only in a build configured wit
 > builds in the cloud from a clean checkout. 557 Core tests and 47 relay tests pass, and CI runs them on every push
 > that touches them. An early build launched in the PICO Emulator on the developer's laptop on Dec 13; its
 > screenshots showed text errors and layout problems, which were fixed. The demo plays in the real Unity scene in a
-> CI PlayMode capture (no passthrough).
+> CI PlayMode capture (no passthrough). On Dec 17 a build of `main` ran the whole locked guided tour in the PICO
+> Emulator three times in a row, with no step skipped: the world rises, a villager is whispered to, rain and sun,
+> time runs, the chronicle opens and closes. The emulator renders that build at about 2.5 frames a second on the
+> developer's laptop, so its recordings are proof that it runs, not smooth footage.
 >
-> **Not verified yet:** since that first run, a pico-cli 1.0.0 bug has kept the emulator from starting
-> ([known issue](docs/SETUP.md#known-issue-pico-cli-100-emulator-version-label)), so no build since Dec 13, v0.2.0
-> included, has run in the emulator, and none has ever run on a headset. So passthrough, hand and controller input,
+> ![The PICO Emulator's bedroom: Worldsmith's book lies open in front of the bed, the fishing village and its
+> volcano risen on the right page under a paper rain cloud](docs/media/emulator-dec17-tour.jpg)
+> *PICO Emulator, Dec 17, guided tour.*
+>
+> **Not verified yet:** v0.2.0 itself has not run in the emulator (the Dec 17 run was a newer build of `main`), and
+> nothing has ever run on a headset. So passthrough, real hand and controller input,
 > eye tracking and the room scan are untested on PICO. The relay is ready to deploy but not deployed.
 > Frame rate has not been profiled.
 >
@@ -86,7 +92,7 @@ rain and sun, time runs, the chronicle opens. Any gesture of your own stops it, 
 `--ez tourLock true` (or `-tourLock` on the command line), so a stray pinch from the emulator's webcam hand simulation
 can't end a recording take; every stop is logged with its reason.
 `adb shell am start -S -n com.shubhamjh15.worldsmith/com.unity3d.player.UnityPlayerActivity --ez tour true --ez tourLock true`
-(The tour is new on `main` and, like everything since Dec 13, has not run in the emulator yet.)
+(The tour is new on `main`; it ran start to finish in the PICO Emulator on Dec 17.)
 
 ## How it works
 

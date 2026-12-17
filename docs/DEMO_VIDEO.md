@@ -5,10 +5,10 @@ score is synthesised in `tools/trailer`, so it qualifies) or none. Voiceover is 
 aloud or as captions.
 
 **The video must include footage of Worldsmith running in the PICO Emulator or on a PICO headset.** The rules require
-it, and a video made only of in-engine renders and screen recordings does not meet them, however it is labelled. So
-the emulator has to run again before recording (an early build ran there on Dec 13; see the known issue in
-[SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label)). Nothing has run in the emulator or on a headset
-since, so none of the footage that exists today is emulator footage. In-engine renders may still go in, as short
+it, and a video made only of in-engine renders and screen recordings does not meet them, however it is labelled.
+On Dec 17 a build of `main` ran the whole locked guided tour in the PICO Emulator, three takes of about 163 s each.
+The emulator drew it at about 2.5 frames a second on the laptop, so use those takes sped up (2 to 3 times) and say so
+on screen, or record again on a faster machine. In-engine renders may still go in, as short
 labelled inserts (see the end of this page). Label every shot honestly on screen: "PICO Emulator", "in-engine render,
 no passthrough" or "screen recording".
 
