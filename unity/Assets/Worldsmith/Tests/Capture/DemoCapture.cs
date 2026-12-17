@@ -4310,7 +4310,7 @@ namespace Worldsmith.Tests
                 OrbitAt(aim, yaw + n.Yaw, d, d * caravanRise);
                 if (Mathf.Abs(n.Pitch) > 1e-4f) _cam.transform.rotation = Quaternion.AngleAxis(n.Pitch, _cam.transform.right) * _cam.transform.rotation;
             };
-            var edges = GuardFor("Caravan", CaravanSeconds, placeAt, pitchMost: CaravanGuardPitch, backMost: LandmarkGuardBack * distance,
+            var edges = GuardFor("Caravan", CaravanSeconds, placeAt, pitchMost: CaravanGuardPitch, backMost: CaravanGuardBack * distance,
                                  yawMost: CaravanGuardYaw, slack: CaravanGuardSlack);
             Action<float> place = t => placeAt(t, edges.Now);
             var pace = Worldsmith.Core.Design.Caravan.PaceToCross(CaravanSeconds);
@@ -4674,7 +4674,11 @@ namespace Worldsmith.Tests
         // town's street at the frame's right edge, was cut on one of the caravan's last 10 frames with the yaw eased 3 of
         // its 5 degrees: a villager walking toward the edge outruns a nudge sized for one standing still. The caravan is
         // filmed side on, so turning up to CaravanGuardYaw keeps the caravan itself well in the frame.
-        private const float CaravanGuardYaw = 8f, CaravanGuardSlack = 0.06f;
+        // Round 18 (the film of eac2041): with villagers measured with their 0.4 pad, Aru was cut again on 1 of the last 10
+        // frames, and 3 frames found no nudge within 8 degrees and 0.03 m back. The caravan sits left of middle with room
+        // to spare, so the guard may now turn 12 degrees and draw back a quarter of the shot's distance, enough to take a
+        // villager at the edge whole into the frame or wholly out of it.
+        private const float CaravanGuardYaw = 12f, CaravanGuardSlack = 0.06f, CaravanGuardBack = 0.25f;
 
         private sealed class EdgeGuard
         {
