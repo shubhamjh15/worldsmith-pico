@@ -66,6 +66,65 @@ namespace Worldsmith.Core.Design
             return depth * (1f - width / goal);
         }
 
+        /// <summary>
+        /// The least share of the frame the book's pages should cover. Round 17's judges measured 11% to 15%: a book 65% of
+        /// the frame wide seen from 18 degrees down is a thin sliver under a grey wall, the new sentence writing about
+        /// 20 px high. Width alone let the search lie the camera down to make the book wide.
+        /// </summary>
+        public const float LeastPaper = 0.2f;
+
+        /// <summary>
+        /// The share of the frame (0 to 1) a polygon in viewport coordinates covers once clipped to the frame: the book's
+        /// pages as a quad, not their box (a box counts the empty corners of a book seen at a slant). 0 for fewer than three
+        /// points or anything not a number.
+        /// </summary>
+        public static float FrameShare(float[] xs, float[] ys)
+        {
+            if (xs == null || ys == null || xs.Length != ys.Length || xs.Length < 3) return 0f;
+            for (var i = 0; i < xs.Length; i++) if (!Finite(xs[i]) || !Finite(ys[i])) return 0f;
+            var poly = new System.Collections.Generic.List<(float x, float y)>(xs.Length);
+            for (var i = 0; i < xs.Length; i++) poly.Add((xs[i], ys[i]));
+            // Sutherland-Hodgman against the frame's four edges.
+            poly = Clip(poly, p => p.x, 0f, true);
+            poly = Clip(poly, p => p.x, 1f, false);
+            poly = Clip(poly, p => p.y, 0f, true);
+            poly = Clip(poly, p => p.y, 1f, false);
+            if (poly.Count < 3) return 0f;
+            var area = 0.0;
+            for (var i = 0; i < poly.Count; i++)
+            {
+                var a = poly[i];
+                var b = poly[(i + 1) % poly.Count];
+                area += (double)a.x * b.y - (double)b.x * a.y;
+            }
+            return (float)Math.Min(1.0, Math.Abs(area) * 0.5);
+        }
+
+        /// <summary>Whether a book covering this share of the frame covers enough of it.</summary>
+        public static bool PaperEnough(float share) => Finite(share) && share >= LeastPaper - 1e-4f;
+
+        private static System.Collections.Generic.List<(float x, float y)> Clip(
+            System.Collections.Generic.List<(float x, float y)> poly, Func<(float x, float y), float> axis, float edge, bool keepAbove)
+        {
+            var output = new System.Collections.Generic.List<(float x, float y)>(poly.Count + 4);
+            if (poly.Count == 0) return output;
+            bool Inside((float x, float y) p) => keepAbove ? axis(p) >= edge : axis(p) <= edge;
+            for (var i = 0; i < poly.Count; i++)
+            {
+                var cur = poly[i];
+                var prev = poly[(i + poly.Count - 1) % poly.Count];
+                var curIn = Inside(cur);
+                var prevIn = Inside(prev);
+                if (curIn != prevIn)
+                {
+                    var t = (edge - axis(prev)) / (axis(cur) - axis(prev));
+                    output.Add((prev.x + (cur.x - prev.x) * t, prev.y + (cur.y - prev.y) * t));
+                }
+                if (curIn) output.Add(cur);
+            }
+            return output;
+        }
+
         /// <summary>Whether a turn shot with this many frames short of the book's width or centre fails the film.</summary>
         public static bool Fails(int missFrames) => missFrames > MissMost;
 

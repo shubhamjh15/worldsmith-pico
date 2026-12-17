@@ -64,5 +64,34 @@ namespace Worldsmith.Tests
             Assert.IsTrue(TurnFrame.Fails(TurnFrame.MissMost + 1));
             Assert.IsTrue(TurnFrame.Fails(37), "round 16's whole turn shot");
         }
-    }
+    
+        [Test]
+        public void ThePaperIsMeasuredAsTheQuadItIsNotItsBox()
+        {
+            // A square half the frame on a side, wholly inside: a quarter of the frame.
+            Assert.AreEqual(0.25f, TurnFrame.FrameShare(new[] { 0.25f, 0.75f, 0.75f, 0.25f }, new[] { 0.25f, 0.25f, 0.75f, 0.75f }), 1e-5f);
+            // The same corners in the other winding.
+            Assert.AreEqual(0.25f, TurnFrame.FrameShare(new[] { 0.25f, 0.25f, 0.75f, 0.75f }, new[] { 0.25f, 0.75f, 0.75f, 0.25f }), 1e-5f);
+            // A book seen at a slant (a trapezoid 65% wide at its near edge, 40% at its far, 20% high): its box would say
+            // 13% of the frame, the quad says 10.5%.
+            var slant = TurnFrame.FrameShare(new[] { 0.175f, 0.825f, 0.7f, 0.3f }, new[] { 0.4f, 0.4f, 0.6f, 0.6f });
+            Assert.AreEqual(0.105f, slant, 1e-4f);
+            Assert.IsFalse(TurnFrame.PaperEnough(slant), "round 17's thin page");
+            Assert.IsTrue(TurnFrame.PaperEnough(0.24f));
+        }
+
+        [Test]
+        public void ThePaperPastTheFrameIsNotCounted()
+        {
+            // Half of a quarter-frame square past the right edge.
+            Assert.AreEqual(0.125f, TurnFrame.FrameShare(new[] { 0.75f, 1.25f, 1.25f, 0.75f }, new[] { 0.25f, 0.25f, 0.75f, 0.75f }), 1e-5f);
+            // Wholly outside, and a quad bigger than the frame.
+            Assert.AreEqual(0f, TurnFrame.FrameShare(new[] { 1.2f, 1.6f, 1.6f, 1.2f }, new[] { 0.2f, 0.2f, 0.6f, 0.6f }));
+            Assert.AreEqual(1f, TurnFrame.FrameShare(new[] { -1f, 2f, 2f, -1f }, new[] { -1f, -1f, 2f, 2f }), 1e-5f);
+            // Nothing to measure.
+            Assert.AreEqual(0f, TurnFrame.FrameShare(new[] { 0.1f, 0.2f }, new[] { 0.1f, 0.2f }));
+            Assert.AreEqual(0f, TurnFrame.FrameShare(new[] { 0.1f, float.NaN, 0.3f }, new[] { 0.1f, 0.2f, 0.3f }));
+            Assert.IsFalse(TurnFrame.PaperEnough(float.NaN));
+        }
+}
 }

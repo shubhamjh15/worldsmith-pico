@@ -8500,8 +8500,10 @@ namespace Worldsmith.Tests
         // frames, which the push could not reach without cutting what the turn must keep whole, fails the film.
         private sealed class TurnBook
         {
-            public int Frames, Missed, FirstMiss = -1;
-            public float LeastWidth = float.MaxValue, MostWidth, WorstAcross, WorstUp;
+            public int Frames, Missed, FirstMiss = -1, PaperMissed;
+            public float LeastWidth = float.MaxValue, MostWidth, WorstAcross, WorstUp, LeastPaper = float.MaxValue, MostPaper;
+            /// <summary>Whether SearchTurnPose found a pose that covers TurnFrame.LeastPaper; only then is the paper a gate.</summary>
+            public bool PaperReachable;
         }
         private readonly Dictionary<string, TurnBook> _turnBooks = new Dictionary<string, TurnBook>();
 
@@ -8512,6 +8514,11 @@ namespace Worldsmith.Tests
             var shot = _shotName ?? "";
             if (!_turnBooks.TryGetValue(shot, out var b)) _turnBooks[shot] = b = new TurnBook();
             b.Frames++;
+            b.PaperReachable |= _turnPaperReachable;
+            var paper = PaperNow();
+            b.LeastPaper = Mathf.Min(b.LeastPaper, paper);
+            b.MostPaper = Mathf.Max(b.MostPaper, paper);
+            if (!Worldsmith.Core.Design.TurnFrame.PaperEnough(paper)) b.PaperMissed++;
             var width = Worldsmith.Core.Design.TurnFrame.Width(r.xMin, r.xMax);
             var across = Worldsmith.Core.Design.TurnFrame.OffCentre(r.xMin, r.xMax);
             var up = Worldsmith.Core.Design.TurnFrame.OffCentre(r.yMin, r.yMax);
@@ -8534,8 +8541,12 @@ namespace Worldsmith.Tests
                            $"{b.WorstAcross:+0.00;-0.00} across and {b.WorstUp:+0.00;-0.00} up of the frame's middle, on {b.Frames} frames; " +
                            $"{b.Missed} under {Worldsmith.Core.Design.TurnFrame.LeastWidth:P0} wide or off centre (more than " +
                            $"{Worldsmith.Core.Design.TurnFrame.CentreMostAcross:F2} across or {Worldsmith.Core.Design.TurnFrame.CentreMostUp:F2} up)" +
-                           $"{(b.FirstMiss >= 0 ? $", the first at frame {b.FirstMiss}" : "")} (at most {Worldsmith.Core.Design.TurnFrame.MissMost} to pass)";
-                if (!Worldsmith.Core.Design.TurnFrame.Fails(b.Missed))
+                           $"{(b.FirstMiss >= 0 ? $", the first at frame {b.FirstMiss}" : "")} (at most {Worldsmith.Core.Design.TurnFrame.MissMost} to pass); " +
+                           $"its pages covered {b.LeastPaper:P0} to {b.MostPaper:P0} of the frame, {b.PaperMissed} frames under " +
+                           $"{Worldsmith.Core.Design.TurnFrame.LeastPaper:P0}" +
+                           (b.PaperReachable ? $" (at most {Worldsmith.Core.Design.TurnFrame.MissMost} to pass)" : " (no pose the search tried reached it, so not a gate here)");
+                var paperFails = b.PaperReachable && Worldsmith.Core.Design.TurnFrame.Fails(b.PaperMissed);
+                if (!Worldsmith.Core.Design.TurnFrame.Fails(b.Missed) && !paperFails)
                 {
                     Debug.Log($"[DemoCapture] Turn book: {line}.");
                     continue;
@@ -8741,6 +8752,29 @@ namespace Worldsmith.Tests
             return ViewRect(_bookPoints, out rect);
         }
 
+        private readonly float[] _paperX = new float[4], _paperY = new float[4];
+
+        /// <summary>
+        /// The share of the frame the book's pages cover now, as the quad they are on screen (TurnFrame.FrameShare), not
+        /// their box; 0 without a book or with a corner behind the camera.
+        /// </summary>
+        private float PaperNow()
+        {
+            var book = _app != null ? _app.book : null;
+            if (book == null || _cam == null) return 0f;
+            var w = book.pageWidth;
+            var d = book.pageDepth * 0.5f;
+            for (var k = 0; k < 4; k++)
+            {
+                var local = new Vector3(k == 0 || k == 3 ? -w : w, 0.02f, k < 2 ? -d : d);
+                var v = _cam.WorldToViewportPoint(book.transform.TransformPoint(local));
+                if (v.z <= 0f) return 0f;
+                _paperX[k] = v.x;
+                _paperY[k] = v.y;
+            }
+            return Worldsmith.Core.Design.TurnFrame.FrameShare(_paperX, _paperY);
+        }
+
         /// <summary>The box on screen round every item the pan keeps (PanItems), or false when none is in front of the camera.</summary>
         private bool PanItemsRect(out Rect rect)
         {
@@ -8764,11 +8798,16 @@ namespace Worldsmith.Tests
         }
 
         // What SearchTurnPose tries: pitch, range and yaw round the book, and where on it the camera looks.
-        private const float TurnPitchFrom = 18f, TurnPitchTo = 50f, TurnPitchStep = 4f;
-        private const float TurnRangeFrom = 0.7f, TurnRangeTo = 1.6f, TurnRangeStep = 0.05f;
+        // Round 17's pick sat on three of the grid's edges at once (pitch 18, across -0.09, up +0.08): the grid is wider
+        // now, and the log says when the pick still lands on an edge.
+        private const float TurnPitchFrom = 14f, TurnPitchTo = 62f, TurnPitchStep = 4f;
+        private const float TurnRangeFrom = 0.7f, TurnRangeTo = 1.6f, TurnRangeStep = 0.1f;
         private const float TurnYawMost = 24f, TurnYawStep = 4f;
-        private static readonly float[] TurnAcrossTries = { -0.09f, -0.06f, -0.03f, 0f, 0.03f };
-        private static readonly float[] TurnUpTries = { -0.03f, 0f, 0.04f, 0.08f };
+        private static readonly float[] TurnAcrossTries = { -0.15f, -0.12f, -0.09f, -0.06f, -0.03f, 0f, 0.03f, 0.06f };
+        private static readonly float[] TurnUpTries = { -0.06f, -0.03f, 0f, 0.04f, 0.08f, 0.12f, 0.16f };
+        // The paper a pose must cover at both ends of the drift: TurnFrame.LeastPaper and a little room for the pans.
+        private const float TurnPaperNeed = Worldsmith.Core.Design.TurnFrame.LeastPaper + 0.02f;
+        private bool _turnPaperReachable;
         // What it holds a pose to, at the drift's start and end: everything FitBook keeps (the leaf's whole sweep, the New
         // page tab, the page's words, the island) inside its margins; under TurnFloorMost of floor along the edges (the
         // gate is 6%: room for the shot's own pans); the book's middle within TurnSearchAcross and TurnSearchUp of the frame's
@@ -8789,7 +8828,7 @@ namespace Worldsmith.Tests
             var items = new List<List<Vector3>>(_fitItems);
             var safes = new List<float>(_fitSafes);
             var room = _roomOpen && _table != null;
-            float bestScore = float.MaxValue, bestW = 0f, bestFloor = 0f, bestMiss = 0f;
+            float bestScore = float.MaxValue, bestW = 0f, bestFloor = 0f, bestMiss = 0f, bestPaper = 0f;
             (float p, float r, float y, float a, float u) best = (_turnPitch, _turnRange, _turnYaw, _turnAcross, _turnUp);
             var tried = 0;
             var meeting = 0;
@@ -8800,7 +8839,7 @@ namespace Worldsmith.Tests
             foreach (var u in TurnUpTries)
             {
                 _turnPitch = p; _turnRange = r; _turnYaw = y; _turnAcross = a; _turnUp = u;
-                float miss = 0f, floor = 0f, leastW = 1f, mostW = 0f, offX = 0f, offY = 0f;
+                float miss = 0f, floor = 0f, leastW = 1f, mostW = 0f, offX = 0f, offY = 0f, paper = 1f;
                 for (var end = 0; end < 2; end++)
                 {
                     PlaceTurn(end);
@@ -8812,6 +8851,7 @@ namespace Worldsmith.Tests
                 {
                     PlaceTurn(end);
                     if (room) floor = Mathf.Max(floor, DeskFloorSeen());
+                    paper = Mathf.Min(paper, PaperNow());
                     if (BookRect(out var b))
                     {
                         var w = Worldsmith.Core.Design.TurnFrame.Width(b.xMin, b.xMax);
@@ -8825,12 +8865,15 @@ namespace Worldsmith.Tests
                 tried++;
                 var least = Worldsmith.Core.Design.TurnFrame.LeastWidth + 0.03f;
                 var penalty = miss * 100f + Mathf.Max(0f, floor - TurnFloorMost) * 40f + Mathf.Max(0f, least - leastW) * 20f +
-                              Mathf.Max(0f, offX - TurnSearchAcross) * 20f + Mathf.Max(0f, offY - TurnSearchUp) * 10f;
+                              Mathf.Max(0f, offX - TurnSearchAcross) * 20f + Mathf.Max(0f, offY - TurnSearchUp) * 10f +
+                              Mathf.Max(0f, TurnPaperNeed - paper) * 20f;
                 float score;
                 if (penalty <= 0f)
                 {
                     meeting++;
-                    score = Mathf.Abs((leastW + mostW) * 0.5f - Worldsmith.Core.Design.TurnFrame.AimWidth) + floor * 0.5f + Mathf.Abs(y) * 0.001f;
+                    // Of the poses that meet every need, the most paper on screen (the page the viewer reads), then the
+                    // book nearest AimWidth wide, the least floor, the least turned.
+                    score = -paper + Mathf.Abs((leastW + mostW) * 0.5f - Worldsmith.Core.Design.TurnFrame.AimWidth) * 0.5f + floor * 0.5f + Mathf.Abs(y) * 0.001f;
                 }
                 else score = 1000f + penalty;
                 if (score >= bestScore) continue;
@@ -8839,12 +8882,20 @@ namespace Worldsmith.Tests
                 bestW = (leastW + mostW) * 0.5f;
                 bestFloor = floor;
                 bestMiss = miss;
+                bestPaper = paper;
             }
             (_turnPitch, _turnRange, _turnYaw, _turnAcross, _turnUp) = best;
+            _turnPaperReachable = meeting > 0;
+            var edges = new List<string>();
+            if (Mathf.Abs(_turnPitch - TurnPitchFrom) < 1e-3f || Mathf.Abs(_turnPitch - TurnPitchTo) < 1e-3f) edges.Add("pitch");
+            if (Mathf.Abs(_turnRange - TurnRangeFrom) < 1e-3f || Mathf.Abs(_turnRange - TurnRangeTo) < 1e-3f) edges.Add("range");
+            if (Mathf.Abs(_turnAcross - TurnAcrossTries[0]) < 1e-4f || Mathf.Abs(_turnAcross - TurnAcrossTries[TurnAcrossTries.Length - 1]) < 1e-4f) edges.Add("across");
+            if (Mathf.Abs(_turnUp - TurnUpTries[0]) < 1e-4f || Mathf.Abs(_turnUp - TurnUpTries[TurnUpTries.Length - 1]) < 1e-4f) edges.Add("up");
             cam.SetPositionAndRotation(pos, rot);
             var line = $"{mark}: the turn shot looks from {_turnPitch:F0} degrees down, {_turnRange:F2} m out, {_turnYaw:+0;-0;0} degrees round, " +
                        $"at {_turnAcross:+0.00;-0.00;0} m across and {_turnUp:+0.00;-0.00;0} m over the page; the book {bestW:P0} wide, " +
-                       $"{bestFloor:P1} floor along the edges; {meeting} of {tried} poses met every need";
+                       $"{bestFloor:P1} floor along the edges, its pages {bestPaper:P0} of the frame; {meeting} of {tried} poses met every need" +
+                       (edges.Count > 0 ? $"; the pick sits on the grid's edge in {string.Join(", ", edges)}" : "; the pick inside the grid on every axis");
             if (meeting > 0) Debug.Log($"[DemoCapture] Turn pose: {line}.");
             else Debug.LogWarning($"[DemoCapture] Turn pose: {line}; none did, so the nearest (FitBook's pull needed {bestMiss:F3} m).");
         }
