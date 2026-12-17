@@ -45,8 +45,9 @@
 // _InkMarks.x (0 = none): hachures, the ink strokes an old map draws down a hillside. They run straight down the
 // slope round the piece's own vertical axis (a landmark's tiers are built round theirs, so on a cone they fan out like a
 // map's), one every _HatchSpacing to twice that, thicker on the side turned from the light, all but gone on the lit side
-// and on level ground. Each is broken into dashes (a pen lifting as it goes down the slope), with its own phase, so they
-// read as hand strokes and not as fluted card. Their weight follows the slope's turn from the light alone, never a cast
+// and on level ground. Each is a run of pen strokes down the slope (HachureStroke: a round nib tapering to a point,
+// longer on steeper ground, each a little longer or shorter and its ink a shade lighter or darker than the next), with its
+// own phase, so they read as engraving and not as fluted card or slots. Their weight follows the slope's turn from the light alone, never a cast
 // shadow (which inked a scratchy patch that moved with every house's shadow). They darken the paper itself (toward ink,
 // never lighter), so the night grade dims them with it. Where strokes or dashes would crowd closer than about a pixel
 // they melt into their average tone instead of shimmering. Pieces that leave it at 0 skip the branch.
@@ -248,11 +249,37 @@ Shader "Worldsmith/Paper"
                 return inside * below * (half)saturate(_WorldsmithPalmShadeStrength);
             }
 
+            // One hachure stroke's shape, as Worldsmith.Core.Design.HachureStroke has it (keep the two in step): strokes down
+            // a slope per metre, the share of that pitch drawn on the gentlest and the steepest slope, how much a stroke's
+            // own jitter shortens it, its round nib's share, how its width falls to the tip, its faintest ink, how much it
+            // pales at the tip, its nib's half-width (shares of the spacing) and its mean width over the stroke.
+            static const float HachDashesPerMetre = 62.0;
+            static const half HachShortestShare = 0.5h;
+            static const half HachLongestShare = 0.9h;
+            static const half HachLengthJitter = 0.18h;
+            static const half HachHeadShare = 0.08h;
+            static const half HachTipPower = 0.55h;
+            static const half HachInkLow = 0.82h;
+            static const half HachTipPaling = 0.15h;
+            static const half HachNibWidthLit = 0.06h;
+            static const half HachNibWidthShade = 0.2h;
+            static const half HachTaperMean = 0.628h;
+
+            // A stroke's width t along it (0 at its top, 1 at its tip) as a share of its nib's: a round nib, then narrowing
+            // to a point (HachureStroke.Taper).
+            half HachureTaper(half t)
+            {
+                if (t <= 0.0h || t >= 1.0h) return 0.0h;
+                half k = 1.0h - saturate(t / HachHeadShare);
+                half head = sqrt(saturate(1.0h - k * k));
+                return head * pow(1.0h - t, HachTipPower);
+            }
+
             // How much ink the hachures lay at a point (0..1): p is the object-space x, z in metres, fw its screen-space
             // derivative, down how far down the slope the point lies (metres, about: out from the axis plus down from the
-            // piece's middle, so a steep face dashes as a gentle one does) and downFw its derivative (both derivatives taken
-            // outside any branch), n the world normal, ndl its light term. The tone is the slope's turn from the light alone:
-            // a cast shadow adds no strokes (it raised a smudge of scratches that moved with it).
+            // piece's middle, so a steep face strokes as a gentle one does) and downFw its derivative (both derivatives
+            // taken outside any branch), n the world normal, ndl its light term. The tone is the slope's turn from the light
+            // alone: a cast shadow adds no strokes (it raised a smudge of scratches that moved with it).
             half Hachure(float2 p, float2 fw, float down, float downFw, half3 n, half ndl)
             {
                 // Only on slopes, and on every slope but the one square to the light, boldest in shade, as a map's hachures
@@ -273,29 +300,45 @@ Shader "Worldsmith/Paper"
                 half dist = (half)abs(s - idx);                  // 0 on a stroke, 0.5 halfway to the next
                 half odd = (half)step(0.25, frac(idx * 0.5));
                 half strokeWeight = lerp(1.0h, (half)(level - k), odd);
-                // Widths in metres (a share of the spacing would jump as strokes are added): fine on the half-lit side,
-                // a bold pen line of about a third of the spacing in full shade, so they read at film size.
+                // Widths in metres (a share of the spacing would jump as strokes are added): a fine nib on the half-lit side,
+                // a bold one about half the spacing across in full shade, so the strokes read at film size as they taper.
                 float perMetre = count / (6.2831853 * r);       // strokes per metre round the slope here
                 // Never more than half the spacing, even where strokes crowd toward a spire's point.
-                half halfWidth = (half)min(_HatchSpacing * (0.06 + 0.16 * weight) * perMetre, 0.25);
+                half nib = (half)min(_HatchSpacing * (HachNibWidthLit + HachNibWidthShade * weight) * perMetre, 0.25);
                 // A pixel's width in strokes, from the position's derivative (atan2's seam would spoil fwidth of s).
                 half px = (half)clamp(length(fw) * perMetre, 1e-3, 64.0);
-                half ink = 1.0h - smoothstep(halfWidth - 0.5h * px, halfWidth + 0.5h * px, dist);
-                // Strokes closer than about a pixel: their average cover, so they never shimmer.
+                // Down the slope each line is a run of pen strokes, one every 1 / HachDashesPerMetre, each on its own phase,
+                // drawn over a share of that pitch that grows with the slope (longer on steeper ground), a little shorter by
+                // its own jitter, and tapering from a round nib at its top to a point at its foot, its ink a shade lighter or
+                // darker than its neighbours' and paling toward the tip. Round 22 (V10): one width, one length and full ink
+                // read as rectangular slots. The phase and the jitters are hashed from the stroke's place round the turn
+                // (idx / count), which an old stroke keeps as new ones are added between, and frac makes the seam's two
+                // halves one stroke.
+                float key = frac(idx / count) * 41.0;
+                float phase = Hash(float3(key, 7.0, 3.0));
+                float along = down * HachDashesPerMetre + phase;
+                float dashIdx = floor(along);
+                half u = (half)(along - dashIdx);               // 0 at a stroke's top, toward 1 at the next one's
+                half jitter = (half)Hash(float3(key, dashIdx * 0.618 + 13.0, 5.0));
+                half shade = (half)Hash(float3(key, dashIdx * 0.618 + 29.0, 11.0));
+                half share = lerp(HachShortestShare, HachLongestShare, steep) * (1.0h - HachLengthJitter * jitter);
+                half t = u / share;
+                // Strokes closer than about a pixel down the slope: drawn at their mean width over their share, so a far
+                // slope keeps its tone and never shimmers.
+                half pxDash = (half)clamp(downFw * HachDashesPerMetre, 1e-3, 64.0);
+                half crowdDown = smoothstep(0.3h, 0.7h, pxDash);
+                half halfWidth = nib * lerp(HachureTaper(t), HachTaperMean, crowdDown);
+                // Across: antialiased over a pixel, and a stroke narrower than a pixel (its tip) fades rather than staying a
+                // pixel wide, so it ends in a point.
+                half w = max(halfWidth, 0.5h * px);
+                half ink = (1.0h - smoothstep(w - 0.5h * px, w + 0.5h * px, dist)) * saturate(2.0h * halfWidth / px);
+                // Strokes closer than about a pixel across: their average cover, so they never shimmer.
                 ink = lerp(ink, saturate(2.0h * halfWidth), smoothstep(0.3h, 0.7h, px));
-                // Dashes down the slope, about 11 mm apart with a gap of a third, each stroke on its own phase. The phase is
-                // hashed from the stroke's place round the turn (idx / count), which an old stroke keeps as new ones are
-                // added between, and frac makes the seam's two halves one stroke. Antialiased along the stroke like its width.
-                float phase = Hash(float3(frac(idx / count) * 41.0, 7.0, 3.0));
-                half u = (half)frac(down * 90.0 + phase);
-                half gapDist = min(abs(u - 0.15h), 1.0h - abs(u - 0.15h)); // from the gap's middle, round the period
-                half pxDash = (half)clamp(downFw * 90.0, 1e-3, 64.0);
-                half dash = smoothstep(0.15h - 0.5h * pxDash, 0.15h + 0.5h * pxDash, gapDist);
-                dash = lerp(dash, 0.7h, smoothstep(0.3h, 0.7h, pxDash));
-                // The weight sets each stroke's width (halfWidth, above), not how dark it is: a stroke is ink-dark wherever it
-                // is drawn, fading in only over the faintest slopes so it never starts with a hard edge. Scaling the ink by
-                // weight as well left even a fully shaded slope at under half ink on a quarter-duty stroke.
-                return ink * dash * strokeWeight * smoothstep(0.02h, 0.12h, weight);
+                ink *= lerp(1.0h, share, crowdDown);
+                half inkTone = lerp(HachInkLow, 1.0h, shade) * (1.0h - HachTipPaling * saturate(t));
+                // The weight sets each stroke's width (nib, above), not how dark it is: a stroke is ink-dark wherever it is
+                // drawn, but for its own shade, fading in only over the faintest slopes so it never starts with a hard edge.
+                return ink * inkTone * strokeWeight * smoothstep(0.02h, 0.12h, weight);
             }
 
             // One face plane of a creased piece, dot(pn, p) = c in object space with pn pointing out: lowers d, the distance in
