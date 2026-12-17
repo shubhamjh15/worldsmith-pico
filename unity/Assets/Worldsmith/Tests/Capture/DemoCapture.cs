@@ -2742,6 +2742,8 @@ namespace Worldsmith.Tests
         private const float EndNameGoal = 0.075f, EndNameTall = 0.06f;
         /// <summary>The nearest the name's close comes, metres, and how much of its distance it drifts in over the hold.</summary>
         private const float EndNameNearest = 0.08f, EndNameDrift = 0.04f;
+        /// <summary>How steeply the name's close looks down on the page, degrees up off its plane.</summary>
+        private const float EndNameLook = 62f;
 
         /// <summary>The book's footer showing the last world's name, or null.</summary>
         private TMP_Text EndNameText(string title)
@@ -2761,11 +2763,15 @@ namespace Worldsmith.Tests
             var b = name.textBounds;
             if (b.size.y <= 0f) return null;
             var aim = name.transform.TransformPoint(b.center);
-            var line = _cam.transform.position - aim;
-            var most = line.magnitude;
+            var most = (_cam.transform.position - aim).magnitude;
             if (most < 1e-3f) return null;
-            var dir = line / most;
-            var up = _anchor.up;
+            // Square on to the words, not along the wide's line (round 24's close came in at a slant: the name ran
+            // downhill in a corner of the frame over a band of empty desk): from in front of the line, EndNameLook degrees
+            // up off the page, the frame's up the words' own up, so the name reads level across the middle of the frame.
+            var face = -name.transform.forward;  // the side the words are read from
+            var wordsUp = name.transform.up;
+            var dir = (Mathf.Cos(EndNameLook * Mathf.Deg2Rad) * -wordsUp + Mathf.Sin(EndNameLook * Mathf.Deg2Rad) * face).normalized;
+            var up = wordsUp;
             var distance = most;
             for (var k = 0; k < 3; k++)
             {
