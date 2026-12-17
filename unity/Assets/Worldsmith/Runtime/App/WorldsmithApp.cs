@@ -359,10 +359,14 @@ namespace Worldsmith.App
             }
             var day = director.Simulation != null ? director.Simulation.Day : 1;
             PageSound();
+            // The old page goes over on the leaf: the world is lifted off it whole, and the book keeps its words, before
+            // the page clears. Round 12 (V5): the world blinked off a frame before the leaf lifted, so a blank leaf turned.
+            book.LiftOldPage(director.LiftOffPage());
             director.Clear();
             Chronicle.Add(day, "The page turned.", byPlayer: true);
-            // The leaf lifts off the old world's page and folds over, onto the new one.
+            // The leaf lifts off the old world's page, carrying it, and folds over, onto the new one.
             if (Flow.NewWorld()) book.TurnToNewPage();
+            else book.DropOldPage();
             _coach?.Observe(CoachStep.NewPage);
             SaveLearned();
         }

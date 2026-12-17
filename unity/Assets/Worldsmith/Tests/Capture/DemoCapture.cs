@@ -1778,6 +1778,14 @@ namespace Worldsmith.Tests
         private Vector2 _fitTurn;
         /// <summary>A tab FitBook keeps in the frame as a subject (the New page tab through the more worlds' turn), or null.</summary>
         private string _fitTabSubject;
+        /// <summary>
+        /// Through the more worlds' turn, FitBook frames the New page leaf's whole sweep as a subject (BookView.LeafSweep):
+        /// the leaf over the spine, and the old world it carries up to upright. Round 12 (V5) had half the leaf out of the
+        /// top of the frame. Its load (BookView.LeafLoad) is measured once, as the turn shot starts, so the frame its plan
+        /// played (PlanLabels) is the frame it films.
+        /// </summary>
+        private bool _fitLeafSweep;
+        private Bounds? _fitLeafLoad;
         private readonly List<List<Vector3>> _fitItems = new List<List<Vector3>>();
         private readonly List<Renderer> _hiddenText = new List<Renderer>();
 
@@ -1989,6 +1997,12 @@ namespace Worldsmith.Tests
                 subjects.Add(false);
                 safes.Add(FitSafe);
             }
+            if (_fitLeafSweep && _app.book != null)
+            {
+                var points = new List<Vector3>();
+                _app.book.LeafSweep(_fitLeafLoad, points);
+                if (points.Count > 0) { items.Add(points); subjects.Add(true); safes.Add(FitSafe); }
+            }
         }
 
         /// <summary>The seed sentence on the left page (its words are the seed) or the world's name under it.</summary>
@@ -2043,6 +2057,9 @@ namespace Worldsmith.Tests
                 {
                     if (t == null || t.GetComponentInParent<CardView>() != null || t.GetComponentInParent<VillagerView>() != null) continue;
                     if (island != null && t.transform.IsChildOf(island)) continue;
+                    // The old page on its way over (BookView.LiftOldPage): words the shot before already framed, gone once
+                    // the leaf is upright. Not the book's words to plan, fit or take down.
+                    if (_app.book.OnOldPage(t.transform)) continue;
                     yield return t;
                 }
             if (_app.coachView != null)
@@ -2463,7 +2480,9 @@ namespace Worldsmith.Tests
         /// framed as a subject (FitBook), so it is whole on screen when the ghost hand pinches it at MoreWorldPinchAt: two
         /// pinches on the ribbon (the first arms it, the second turns the page with its sound; the ribbon's own call when no
         /// pinch reaches it from here) clear the page, its leaf lifts and folds over (BookView.TurnToNewPage, filmed at the
-        /// film's own pace), and the world's seed is given as a picked card gives it. The turn is filmed until the next frame
+        /// film's own pace) carrying the old world on it until upright, its whole sweep framed (FitBook, _fitLeafSweep) and
+        /// watched (WatchLeaf, JudgeLeaf: no blank leaf, no leaf out of the frame), and the world's seed is given as a picked
+        /// card gives it. The turn is filmed until the next frame
         /// would show the ink start to bleed (CreationSequence.InkBleedStart); from there the blot runs unfilmed to
         /// MoreWorldCutInto past its end. The rise, wide on <paramref name="camera"/> until the name has been whole in the
         /// frame MoreWorldNameSeconds. Then a push in on the world's landmark (FilmLandmark), with no line up.
@@ -2495,6 +2514,11 @@ namespace Worldsmith.Tests
             HushAllSlips();
             _eachFrame = KeepTurnHandOffWords;
             _fitTabSubject = BookView.NewPageId;
+            // The leaf's whole sweep is framed too, the world it will carry over included (round 12, V5: half the leaf left
+            // the top of the frame), measured now, as the turn's plan is played.
+            _fitLeafSweep = true;
+            _fitLeafLoad = app.book.LeafLoad(out var leafLoad) ? leafLoad : (Bounds?)null;
+            var leaf = new LeafWatch();
             var pinchFrame = Mathf.RoundToInt(MoreWorldPinchAt * Fps);
             var mostFrames = Mathf.RoundToInt(MoreWorldTurnMost * Fps);
             var turnPlan = new ShotPath().Then(MoreWorldTurnMost, turnCamera, true);
@@ -2556,15 +2580,19 @@ namespace Worldsmith.Tests
                     var r = label != null ? label.GetComponent<Renderer>() : null;
                     tabWhole = label != null && r != null && r.enabled && LabelUp(label, out var rect) && Inside(rect, 0f);
                 };
+                Action<int> afterTurnFrame = k => { tabCheck(k); WatchLeaf(leaf); };
                 yield return Shot(1f / Fps, move, mark: i == 0 ? w.Mark : null, fit: true, plan: i == 0 ? turnPlan : null,
-                                  continues: i > 0, afterFrame: tabCheck);
+                                  continues: i > 0, afterFrame: afterTurnFrame);
                 turnFrames++;
             }
             HideGhost();
             _eachFrame = null;
             _fitTabSubject = null;
+            _fitLeafSweep = false;
+            _fitLeafLoad = null;
             if (turnedAt >= 0 && !tabWhole)
                 _subjectFailures.Add($"{w.Mark}: the New page tab was not whole in the frame as the hand pinched it");
+            if (turnedAt >= 0 && !refused) JudgeLeaf(w, leaf);
             if (turnedAt < 0 || refused)
             {
                 director.CreationProgress -= onCreation;
@@ -2633,6 +2661,104 @@ namespace Worldsmith.Tests
                       $"{w.NameShown / (float)Fps:F1} s; the wide shot ran {wide / (float)Fps:F1} s.");
 
             yield return FilmLandmark(w);
+        }
+
+        // ---- the New page leaf: the old world goes over on it ----------------------------------------------------------
+        // Round 12 (V5, 1:28.4 and 1:32.8): the old world blinked off a frame before the leaf lifted, so a blank sheet turned,
+        // half of it out of the top of the frame. The app now carries the old page over on the leaf (BookView.LiftOldPage,
+        // TurnToNewPage) and the turn shot frames the leaf's sweep (FitBook, _fitLeafSweep). Each frame of the turn is
+        // measured: in the turn's first half (the leaf short of upright, BookView.OldPageGoesAt) the old world must stand on
+        // the leaf with LeafWorldInside of its screen box in the frame, on every frame but LeafBlankMost; and the leaf's
+        // paper, whole turn long, may leave the frame by more than LeafCutSlack of its box on at most LeafCutMost frames.
+        private const float LeafWorldInside = 0.6f;   // share of the carried world's screen box that must be in the frame
+        private const float LeafWorldLeast = 0.02f;   // and its least height, as a share of the frame's: there, not a speck
+        private const int LeafBlankMost = 1;          // first-half frames the leaf may be filmed without it (the first frame's own lag)
+        private const float LeafCutSlack = 0.02f;     // a sliver of the leaf's box past the edge is not a cut
+        private const int LeafCutMost = 2;            // frames the leaf may be cut
+
+        /// <summary>What the turn's frames showed of the New page leaf (WatchLeaf), for JudgeLeaf.</summary>
+        private sealed class LeafWatch
+        {
+            public int FirstHalf, Carried, Turning, Cut;
+            public float WorstOut, LeastInside = 1f;
+        }
+
+        private readonly List<Vector3> _leafPoints = new List<Vector3>();
+
+        /// <summary>Notes this frame's leaf, if a new page's leaf is turning: see the section's note.</summary>
+        private void WatchLeaf(LeafWatch watch)
+        {
+            var book = _app != null ? _app.book : null;
+            if (book == null || !book.NewPageTurning) return;
+            var e = book.NewPageTurn;
+            watch.Turning++;
+            if (book.LeafPaper != null && book.LeafPaper.enabled && book.LeafPaper.gameObject.activeInHierarchy)
+            {
+                _leafPoints.Clear();
+                AddCorners(book.LeafPaper.bounds, _leafPoints);
+                if (ViewportBox(_leafPoints, out var box))
+                {
+                    var outShare = 1f - InsideShare(box);
+                    watch.WorstOut = Mathf.Max(watch.WorstOut, outShare);
+                    if (outShare > LeafCutSlack) watch.Cut++;
+                }
+            }
+            if (e >= BookView.OldPageGoesAt) return;
+            watch.FirstHalf++;
+            var world = book.OldWorldOnLeaf;
+            if (world == null) return;
+            _leafPoints.Clear();
+            foreach (var r in world.GetComponentsInChildren<Renderer>())
+                if (r != null && r.enabled && r.gameObject.activeInHierarchy && !(r is ParticleSystemRenderer)) AddCorners(r.bounds, _leafPoints);
+            if (!ViewportBox(_leafPoints, out var worldBox)) return;
+            var inside = InsideShare(worldBox);
+            watch.LeastInside = Mathf.Min(watch.LeastInside, inside);
+            if (inside >= LeafWorldInside && worldBox.height >= LeafWorldLeast) watch.Carried++;
+        }
+
+        /// <summary>Logs what the turn showed of the leaf, and fails the film for a blank leaf or one that left the frame.</summary>
+        private void JudgeLeaf(MoreWorld w, LeafWatch watch)
+        {
+            Debug.Log($"[DemoCapture] {w.Mark}: the New page leaf turned on {watch.Turning} frames; the old world stood on it, in the frame, " +
+                      $"on {watch.Carried} of the {watch.FirstHalf} frames of its first half (at worst {watch.LeastInside:P0} of it in the frame); " +
+                      $"the leaf was cut by the frame on {watch.Cut} frames (at worst {watch.WorstOut:P0} of it out).");
+            if (watch.Turning == 0)
+                _subjectFailures.Add($"{w.Mark}: the New page leaf was never filmed turning");
+            else if (watch.Carried < watch.FirstHalf - LeafBlankMost || watch.FirstHalf == 0)
+                _subjectFailures.Add($"{w.Mark}: the New page leaf turned blank: the old world stood on it in the frame on {watch.Carried} " +
+                                     $"of {watch.FirstHalf} frames of the turn's first half");
+            if (watch.Cut > LeafCutMost)
+                _subjectFailures.Add($"{w.Mark}: the New page leaf left the frame on {watch.Cut} of {watch.Turning} frames as it turned " +
+                                     $"(at worst {watch.WorstOut:P0} of it out)");
+        }
+
+        /// <summary>The viewport box (0 to 1 across the frame) round world points in front of the camera; false if none is.</summary>
+        private bool ViewportBox(List<Vector3> points, out Rect box)
+        {
+            box = default;
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            var any = false;
+            foreach (var w in points)
+            {
+                var p = _cam.WorldToViewportPoint(w);
+                if (p.z <= 0f) continue;
+                any = true;
+                x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x);
+                y0 = Mathf.Min(y0, p.y); y1 = Mathf.Max(y1, p.y);
+            }
+            if (!any) return false;
+            box = Rect.MinMaxRect(x0, y0, x1, y1);
+            return true;
+        }
+
+        /// <summary>The share of a viewport box that lies inside the frame (1 for a box with no area inside it).</summary>
+        private static float InsideShare(Rect box)
+        {
+            var area = box.width * box.height;
+            if (area <= 1e-9f) return box.xMin >= 0f && box.xMax <= 1f && box.yMin >= 0f && box.yMax <= 1f ? 1f : 0f;
+            var w = Mathf.Max(0f, Mathf.Min(1f, box.xMax) - Mathf.Max(0f, box.xMin));
+            var h = Mathf.Max(0f, Mathf.Min(1f, box.yMax) - Mathf.Max(0f, box.yMin));
+            return w * h / area;
         }
 
         /// <summary>

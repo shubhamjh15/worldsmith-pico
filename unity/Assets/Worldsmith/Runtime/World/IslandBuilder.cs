@@ -614,6 +614,26 @@ namespace Worldsmith.World
             }
         }
 
+        /// <summary>
+        /// Lifts the standing island off the page whole, for a new page's leaf to carry over (BookView.TurnToNewPage), and
+        /// returns it: the island and its struts under one LiftedWorld, held still where they stand, owning the world's
+        /// coastline meshes. Null when no island stands. Call Clear next: what is lifted is no longer this builder's, so
+        /// Clear leaves it be. Round 12 (V5): the page was cleared first, so the leaf that turned was blank.
+        /// </summary>
+        public LiftedWorld LiftOff()
+        {
+            if (_root == null) return null;
+            var go = new GameObject("Old world");
+            go.transform.SetParent(transform, false);
+            _root.SetParent(go.transform, true);
+            if (_struts != null) _struts.SetParent(go.transform, true);
+            _root = null;
+            _struts = null;
+            _trace = null;
+            _pen = null;
+            return go.AddComponent<LiftedWorld>();
+        }
+
         public void Clear()
         {
             _buildId++; // a build still in progress stops at its next step

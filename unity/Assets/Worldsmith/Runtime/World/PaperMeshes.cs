@@ -343,6 +343,22 @@ namespace Worldsmith.World
         }
 
         /// <summary>
+        /// Empties the coastline cache as ClearContours does, but destroys nothing: the meshes are handed to the caller, who
+        /// owns them from here and destroys them. For a world lifted off the page whole (IslandBuilder.LiftOff), whose sheets
+        /// and inked outline must outlive the cleared page until the leaf carrying them has turned.
+        /// </summary>
+        public static List<Mesh> TakeContours()
+        {
+            var taken = new List<Mesh>();
+            foreach (var m in _contours.Values) if (m != null) taken.Add(m);
+            foreach (var m in _outlines.Values) if (m != null && !taken.Contains(m)) taken.Add(m);
+            _contours.Clear();
+            _outlines.Clear();
+            _rings.Clear();
+            return taken;
+        }
+
+        /// <summary>
         /// An uncached sheet cut along a polar coastline (IslandShape radii, scaled by <paramref name="scale"/>, centred
         /// on x, z), between two heights. The caller owns the mesh and destroys it.
         /// </summary>
