@@ -122,6 +122,73 @@ namespace Worldsmith.Tests
         }
     }
 
+    public class PaperRoomTests
+    {
+        [Test]
+        public void PanelsRunEdgeToEdgeAndNoneIsTooWide()
+        {
+            foreach (var length in new[] { 0.3f, 0.7f, 1f, 6f, 6.05f })
+            {
+                var middles = PaperRoom.PanelMiddles(length, out var width);
+                Assert.Greater(middles.Length, 0, $"a {length} m wall has panels");
+                Assert.LessOrEqual(width, PaperRoom.PanelWidth + 1e-5f, $"a {length} m wall's panels");
+                Assert.AreEqual(-0.5f * length, middles[0] - 0.5f * width, 1e-5f, "the first panel starts at the wall's end");
+                Assert.AreEqual(0.5f * length, middles[middles.Length - 1] + 0.5f * width, 1e-5f, "the last panel ends at the other");
+                for (var i = 1; i < middles.Length; i++)
+                    Assert.AreEqual(width, middles[i] - middles[i - 1], 1e-5f, "panels meet without a gap or an overlap");
+            }
+        }
+
+        [Test]
+        public void AWallOfNoLengthHasNoPanels()
+        {
+            Assert.AreEqual(0, PaperRoom.PanelMiddles(0f, out var w).Length);
+            Assert.AreEqual(0f, w);
+            Assert.AreEqual(0, PaperRoom.PanelMiddles(float.NaN, out _).Length);
+        }
+
+        [Test]
+        public void FourWallsCloseTheRoomAndFaceIntoIt()
+        {
+            var walls = PaperRoom.Walls();
+            Assert.AreEqual(4, walls.Length);
+            foreach (var w in walls)
+            {
+                // Facing in: a step from the wall along its facing goes toward the book, under it at the room's middle.
+                var before = w.X * w.X + w.Z * w.Z;
+                var after = (w.X + w.InX) * (w.X + w.InX) + (w.Z + w.InZ) * (w.Z + w.InZ);
+                Assert.Less(after, before);
+                // Long enough to reach the two walls beside it, so no corner is open.
+                var across = System.Math.Abs(w.InX) > 0.5f ? PaperRoom.HalfDepth : PaperRoom.HalfWidth;
+                Assert.AreEqual(2f * across, w.Length, 1e-5f);
+            }
+        }
+
+        [Test]
+        public void TheWallsStandClearOfEveryFallbackTableAndTheCeilingClearOfTheBook()
+        {
+            var book = new Vec3(0f, 0.8f, 0f);
+            var room = RoomMap.VirtualFallback(book);
+            foreach (var s in room.Surfaces)
+            {
+                if (s.Kind == SurfaceKind.Floor) continue;
+                foreach (var gx in new[] { -1f, 1f })
+                    foreach (var gz in new[] { -1f, 1f })
+                        Assert.IsTrue(PaperRoom.Inside(s.Center.x - book.x + gx * s.HalfX, s.Center.z - book.z + gz * s.HalfZ, 1f),
+                                      $"{s.Id}'s corner is a metre or more inside the walls");
+            }
+            Assert.GreaterOrEqual(PaperRoom.CeilingOver(book.y), book.y + PaperRoom.Headroom);
+            Assert.AreEqual(PaperRoom.Ceiling, PaperRoom.CeilingOver(book.y), 1e-5f, "an ordinary desk keeps the usual ceiling");
+            Assert.AreEqual(1.9f + PaperRoom.Headroom, PaperRoom.CeilingOver(1.9f), 1e-5f, "a book on a tall stand raises it");
+        }
+
+        [Test]
+        public void TheBandsLeaveTheWallsMostlyPanels()
+        {
+            Assert.Less(PaperRoom.Skirting + PaperRoom.CeilingBand, 0.25f * PaperRoom.Ceiling);
+        }
+    }
+
     public class ExpansionPlannerTests
     {
         private static List<Expansion> RunUntilDone(ExpansionPlanner p, int lastDay)
