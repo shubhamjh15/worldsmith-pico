@@ -1252,6 +1252,8 @@ namespace Worldsmith.Tests
                 _shotLabel = label;
                 File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "shots.txt"), $"{label} {_frame}\n");
                 StartCrop(label);
+                // The soundtrack is checked for a click on every one of these (FilmSound.MarkCut, FilmSplice).
+                if (_sound != null) _sound.MarkCut(_frame);
             }
             if (!continues) _shotStart = _frame; // a cut: the text check holds the next OpeningFrames frames to no problem at all
             var frames = Mathf.RoundToInt(seconds * Fps);
