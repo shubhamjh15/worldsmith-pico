@@ -98,6 +98,7 @@ namespace Worldsmith.World
         private Vector3 _routeFrom, _routeTo;
         private float _routeGap;          // the camels' spacing at a stand, a share of the route
         private float _setOutAt = -1f;    // Time.time the caravan last set out, or below zero while it waits
+        private float _pace = 1f;         // how fast the caravan's own clock runs while it is out (SetOut)
         private int _setOutDay = -1;      // the village day it last set out, so it goes once a day
         private float _lastHour = -1f;    // the village clock when last looked at, to see it pass the caravan's hour
         private float _caravanBorn = -1f; // when the landmark stood and the caravan unfolded at the town's edge
@@ -114,13 +115,22 @@ namespace Worldsmith.World
         // side), and how far apart its footprints go down. Its card is a dark ochre so it reads on the pale sand, the lead's
         // saddle cloth vermilion and the others' in the world's washes; the lantern glows the lit windows' gold at night,
         // with a moving pool of its light (GlowPool) on the sand under it.
-        private const float CamelSize = 0.011f, CamelGap = 1.55f, RouteFrom = 0.95f, RouteTo = 0.85f;
+        // Round 13 (V4, 1:38.0): by night the camels' card took the same blue-grey as the sand and they read as grey blobs,
+        // with no line round them and footprints nobody could see. So each camel is inked like the town's buildings (a
+        // line round each folded piece, CamelLine, and its folds), lit warm by the lantern at night (CamelLit, the lead
+        // most), and its footprints are pressed in ink, larger. The route runs on to RouteTo (0.85 before), so the lead
+        // walks further than the line is long: the lead's front still stops short of the coast, which stands at least 0.01
+        // of the island's size past the dune field (IslandShape).
+        private const float CamelSize = 0.011f, CamelGap = 1.55f, RouteFrom = 0.95f, RouteTo = 0.95f;
+        private const float CamelLine = 0.0003f;
+        private static readonly float[] CamelLit = { 0.7f, 0.58f, 0.48f };
         private const float PrintGap = 0.0055f, PrintSide = 0.0014f, PrintLift = 0.0003f;
+        private static readonly Vector3 PrintSize = new Vector3(0.0034f, 0.0002f, 0.0046f);
         private const int TrailPrints = 16;
         private const float CamelClimb = 30f, CamelSettle = 12f; // how quickly a camel climbs onto a sheet, and steps down off one
         private const float LanternGlow = 2f, CaravanPoolSize = 0.034f, StepLift = 0.12f;
         private static readonly Color CamelCard = Color.Lerp(FolioPalette.Glow, FolioPalette.Ink, 0.42f);
-        private static readonly Color PrintInk = Color.Lerp(FolioPalette.Glow, FolioPalette.Ink, 0.72f); // a footprint's colour; its alpha is Caravan.TrailAlpha
+        private static readonly Color PrintInk = FolioPalette.Ink; // a footprint's colour; its alpha is Caravan.TrailAlpha
 
         // The sheet around the island.
         private readonly List<Transform> _seaPieces = new List<Transform>();
@@ -612,7 +622,7 @@ namespace Worldsmith.World
                 for (var i = 0; i < TrailPrints; i++)
                 {
                     var print = Piece("Footprint", PaperMeshes.Blot, _caravan, ink, new Color(0f, 0f, 0f, 0f), false);
-                    print.localScale = new Vector3(0.0026f, 0.0002f, 0.0036f);
+                    print.localScale = PrintSize;
                     print.GetComponent<Renderer>().receiveShadows = false;
                     print.gameObject.SetActive(false);
                     _prints[i] = print;
@@ -649,18 +659,55 @@ namespace Worldsmith.World
             var head = Piece("Head", PaperMeshes.Box, camel, _paper, shade, false);
             head.localPosition = new Vector3(0f, 0.96f * s, 0.71f * s);
             head.localScale = new Vector3(0.16f * s, 0.14f * s, 0.32f * s);
+            var lit = CamelLit[Mathf.Clamp(index, 0, CamelLit.Length - 1)];
+            foreach (var part in new[] { body, saddle, hump, neck, head })
+            {
+                SetGlow(part.GetComponent<Renderer>(), lit);
+                InkPiece(part, CamelLine);
+            }
             return camel;
         }
 
         /// <summary>
-        /// The caravan sets out across the dunes now, if it is waiting at the town's edge (once a village day; the app's own
-        /// clock sends it at Caravan.DepartHour, a film may send it on cue). False with no caravan, before the dunes have
-        /// stood, or while it is already out.
+        /// Inks a folded piece as the town's buildings are (IslandBuilder.InkBox): its folds drawn in ink, and a line round it,
+        /// a back-face copy <paramref name="line"/> larger on every side (named like a hover shell, so the hover outline skips it).
         /// </summary>
-        public bool SetOut()
+        private static void InkPiece(Transform piece, float line)
+        {
+            var mf = piece != null ? piece.GetComponent<MeshFilter>() : null;
+            var r = piece != null ? piece.GetComponent<Renderer>() : null;
+            if (mf == null || r == null || mf.sharedMesh == null) return;
+            var mesh = mf.sharedMesh;
+            var kind = mesh == PaperMeshes.Box ? 1f : mesh == PaperMeshes.GableRoof ? 2f : mesh == PaperMeshes.PyramidRoof ? 3f : 0f;
+            if (kind > 0f)
+            {
+                if (_block == null) _block = new MaterialPropertyBlock();
+                r.GetPropertyBlock(_block);
+                _block.SetVector(InkMarksId, new Vector4(0f, kind, 1f, 0f)); // folds only: no hachures, drawn whole
+                r.SetPropertyBlock(_block);
+            }
+            var material = FolioMaterials.BackFaces;
+            var size = Vector3.Scale(mesh.bounds.size, piece.localScale);
+            if (material == null || size.x <= 1e-6f || size.y <= 1e-6f || size.z <= 1e-6f) return;
+            var shell = Piece(PaperDoll.OutlineShellName, mesh, piece, material, FolioPalette.Ink, false);
+            var grow = new Vector3(1f + 2f * line / size.x, 1f + 2f * line / size.y, 1f + 2f * line / size.z);
+            var centre = mesh.bounds.center;
+            shell.localPosition = centre - Vector3.Scale(centre, grow);
+            shell.localScale = grow;
+            shell.GetComponent<Renderer>().receiveShadows = false;
+        }
+
+        /// <summary>
+        /// The caravan sets out across the dunes now, if it is waiting at the town's edge (once a village day; the app's own
+        /// clock sends it at Caravan.DepartHour, a film may send it on cue). <paramref name="pace"/> runs its own clock
+        /// faster until it is back (a film's short shot sends it across at a brisk walk). False with no caravan, before the
+        /// dunes have stood, or while it is already out.
+        /// </summary>
+        public bool SetOut(float pace = 1f)
         {
             if (_camels.Count == 0 || !_live || CaravanAge >= 0f) return false;
             _setOutAt = Time.time;
+            _pace = float.IsNaN(pace) || pace <= 0f ? 1f : pace;
             _setOutDay = _director != null && _director.Simulation != null ? _director.Simulation.Day : -1;
             _sincePrint = 0f;
             _lastFoot = _camels[_camels.Count - 1].localPosition;
@@ -687,8 +734,8 @@ namespace Worldsmith.World
         /// <summary>Whether this island has a caravan (the dune world's).</summary>
         public bool HasCaravan => _camels.Count > 0;
 
-        /// <summary>Seconds since the caravan set out, or -1 while it waits at the town's edge.</summary>
-        public float CaravanAge => _setOutAt < 0f ? -1f : Time.time - _setOutAt;
+        /// <summary>Seconds since the caravan set out, on its own clock (SetOut's pace), or -1 while it waits at the town's edge.</summary>
+        public float CaravanAge => _setOutAt < 0f ? -1f : (Time.time - _setOutAt) * _pace;
 
         /// <summary>Where the caravan's route runs, in world space: the last camel's place at the start, the lead's at the far side.</summary>
         public bool CaravanRoute(out Vector3 from, out Vector3 to)
@@ -740,7 +787,7 @@ namespace Worldsmith.World
                 _lastHour = hour;
             }
             var age = CaravanAge;
-            if (age >= Caravan.CycleSeconds) { _setOutAt = -1f; age = -1f; }
+            if (age >= Caravan.CycleSeconds) { _setOutAt = -1f; _pace = 1f; age = -1f; }
             var unfold = Mathf.SmoothStep(0f, 1f, (Time.time - _caravanBorn) / Caravan.FoldSeconds);
             PlaceCaravan(age, Mathf.Min(unfold, Caravan.Shown(age)), dt, false);
 

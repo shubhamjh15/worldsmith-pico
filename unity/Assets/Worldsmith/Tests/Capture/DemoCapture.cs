@@ -3170,12 +3170,20 @@ namespace Worldsmith.Tests
         // (BiomeDressing.CaravanOnCue keeps it waiting till then) and walks on through the end page and the fade. No line is
         // up and no sound is added. The frames with the caravan in the frame (CaravanInside of its box, at least
         // CaravanLeast of the frame's height) are counted and logged; too few is a warning, not a failure.
+        // Round 13 (V4, 1:38.0): from 0.14 m, at its own walk, the caravan drifted a few percent of the frame in 2.4 s,
+        // with the far desk over it. Now it sets out at the pace that brings its lead across in the shot
+        // (Caravan.PaceToCross), the camera stands further off (CaravanNearest; about 0.2 m along its line of sight) and is
+        // turned CaravanTurn from side on toward the route's far end, so it looks back past the camels at the lit town;
+        // it aims at the route's middle, where they walk. The share of the frame the lead walked across is logged, and
+        // under CaravanWalkLeast is a warning.
         private const float CaravanSeconds = 2.4f;
-        private const float CaravanNearest = 0.13f, CaravanFarthest = 0.3f, CaravanFrom = 1.08f;
+        private const float CaravanNearest = 0.17f, CaravanFarthest = 0.3f, CaravanFrom = 1.1f;
         private const float CaravanInside = 0.9f, CaravanLeast = 0.03f, CaravanSeenShare = 0.6f;
         private const float CaravanSafe = 0.12f;        // the route's ends this far inside the frame's edges
-        private const float CaravanAimAlong = 0.4f;     // where along the route the camera aims: the camels' first stretch
+        private const float CaravanAimAlong = 0.5f;     // where along the route the camera aims: the middle, which it crosses
         private const float CaravanTall = 0.03f;        // a camel with its lantern up on the highest dune sheet, the island's metres
+        private const float CaravanTurn = 25f;          // degrees from side on toward the route's far end: the town behind
+        private const float CaravanWalkLeast = 0.2f;    // share of the frame's width the lead should walk across
 
         /// <summary>
         /// The dune town's caravan sets out on camera: see the section's note. Nothing on an island without a caravan.
@@ -3201,29 +3209,29 @@ namespace Worldsmith.Tests
             if (Vector3.Dot(side, -_anchor.forward) < 0f) side = -side;
             var sideYaw = Vector3.SignedAngle(-_anchor.forward, side, up);
 
+            // Turned toward the route's far end: the camera stands out past the camels and looks back across them at the town.
+            var toward = Vector3.Dot(Quaternion.AngleAxis(CaravanTurn, up) * side, heading) >= 0f ? 1f : -1f;
+
             var rise = _landmarkRise;
             _landmarkRise = LandmarkRise;
             Physics.SyncTransforms();
-            var turns = new[] { 0f, 15f, -15f, 30f, -30f, 45f, -45f };
-            var yaw = sideYaw;
-            var distance = CaravanDistance(aim, from, to, sideYaw, tall);
+            // The first turn from which the route's middle is in plain sight; the room stands round the desk, so the frame
+            // needn't keep on it (KeepFrameOnDesk), and the void gate holds the shot.
+            var turns = new[] { CaravanTurn, CaravanTurn - 15f, CaravanTurn + 15f, 0f, -15f, CaravanTurn + 30f, -30f };
+            var yaw = sideYaw + toward * CaravanTurn;
+            var distance = CaravanDistance(aim, from, to, yaw, tall);
             var clear = false;
-            var onDesk = false;
-            for (var pass = 0; pass < 2 && !clear; pass++)
-                foreach (var turn in turns)
-                {
-                    var y = sideYaw + turn;
-                    var d = CaravanDistance(aim, from, to, y, tall);
-                    if (!LandmarkSeen(LandmarkPlace(aim, y, d), aim, 0.01f, tall) ||
-                        !LandmarkSeen(LandmarkPlace(aim, y, d * CaravanFrom), aim, 0.01f, tall)) continue;
-                    var desk = LandmarkOnDesk(aim, y, d) && LandmarkOnDesk(aim, y, d * CaravanFrom);
-                    if (pass == 0 && !desk) continue;
-                    yaw = y;
-                    distance = d;
-                    clear = true;
-                    onDesk = desk;
-                    break;
-                }
+            foreach (var turn in turns)
+            {
+                var y = sideYaw + toward * turn;
+                var d = CaravanDistance(aim, from, to, y, tall);
+                if (!LandmarkSeen(LandmarkPlace(aim, y, d), aim, 0.01f, tall) ||
+                    !LandmarkSeen(LandmarkPlace(aim, y, d * CaravanFrom), aim, 0.01f, tall)) continue;
+                yaw = y;
+                distance = d;
+                clear = true;
+                break;
+            }
             DropSightColliders();
             var caravanRise = _landmarkRise;
             var start = distance * CaravanFrom;
@@ -3235,10 +3243,11 @@ namespace Worldsmith.Tests
                 var d = Mathf.Lerp(start, distance, Ease(t));
                 OrbitAt(aim, yaw, d, d * caravanRise);
             };
+            var pace = Worldsmith.Core.Design.Caravan.PaceToCross(CaravanSeconds);
             Action<float> move = t =>
             {
                 place(t);
-                if (!setOut) setOut = biome.SetOut();
+                if (!setOut) setOut = biome.SetOut(pace);
             };
             _deskTiltCap = Mathf.Max(0f, LandmarkMostPitch - Mathf.Atan(caravanRise) * Mathf.Rad2Deg);
             _deskInCap = Mathf.Min(DeskMostIn, distance * 0.5f);
@@ -3248,9 +3257,16 @@ namespace Worldsmith.Tests
             var seen = 0;
             var tallest = 0f;
             var points = new List<Vector3>();
+            float walkFrom = float.NaN, walkTo = float.NaN;
             Action<int> watch = _ =>
             {
                 frames++;
+                var lead = _cam.WorldToViewportPoint(biome.LanternAt);
+                if (lead.z > 0f)
+                {
+                    if (float.IsNaN(walkFrom)) walkFrom = lead.x;
+                    walkTo = lead.x;
+                }
                 if (!biome.CaravanBox(out var box)) return;
                 points.Clear();
                 AddCorners(box, points);
@@ -3271,12 +3287,16 @@ namespace Worldsmith.Tests
             w.Closing = _ => place(1f);
             w.ClosingFit = false;
             var age = biome.CaravanAge;
-            Debug.Log($"[DemoCapture] Caravan: {w.Title}'s caravan {(setOut ? "set out across the dunes on the shot's first frame" : "did NOT set out (already out, or the dunes not yet stood)")}, " +
-                      $"filmed side on from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; side on")}{(clear && !onDesk ? ", no clear turn kept on the desk" : "")}), " +
+            var walked = float.IsNaN(walkFrom) ? 0f : Mathf.Abs(walkTo - walkFrom);
+            Debug.Log($"[DemoCapture] Caravan: {w.Title}'s caravan {(setOut ? $"set out across the dunes on the shot's first frame, at {pace:F1} times its walk" : "did NOT set out (already out, or the dunes not yet stood)")}, " +
+                      $"filmed from yaw {yaw:F0}, {Mathf.Abs(Mathf.DeltaAngle(sideYaw, yaw)):F0} degrees from side on ({(clear ? "in plain sight" : "no turn clear of the village")}), " +
                       $"from {start:F2} m to {distance:F2} m; seen whole in the frame on {seen} of {frames} frames (at most {tallest:P0} of the frame's height), " +
-                      $"{(age >= 0f ? $"{age:F1} s out" : "waiting")}, its lantern lit, {biome.CaravanPrints} footprints left behind it.");
+                      $"the lead walked {walked:P0} of the frame across, {(age >= 0f ? $"{age:F1} s out on its clock" : "waiting")}, its lantern lit, " +
+                      $"{biome.CaravanPrints} footprints left behind it.");
             if (!setOut || seen < Mathf.RoundToInt(frames * CaravanSeenShare))
                 Debug.LogWarning($"[DemoCapture] Caravan: the caravan was seen on only {seen} of {frames} frames{(setOut ? "" : " and never set out")}.");
+            if (setOut && walked < CaravanWalkLeast)
+                Debug.LogWarning($"[DemoCapture] Caravan: the lead walked only {walked:P0} of the frame across, not {CaravanWalkLeast:P0}.");
         }
 
         /// <summary>
