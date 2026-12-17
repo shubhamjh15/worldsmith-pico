@@ -46,10 +46,23 @@ namespace Worldsmith.Tests
         private const int StillW = 3840, StillH = 2160;
         private const float TableSize = 40f;
         private static readonly Color TableColour = new Color(0.23f, 0.19f, 0.17f);
-        // The room for the expansion shots: a desk in a lighter oak, so it reads as a desk against the dark room and the
-        // drop beyond its edge, and a floor well below it, darker than anything on the desk.
+        // The room for the expansion shots: a desk in a lighter oak, so it reads as a desk against the room and the drop
+        // beyond its edge, and a floor well below it, darker than anything on the desk but never black: round 21's floor
+        // (0.075) went to black under the dawn light and read as a void, 21% of the bridge shot's first frame. Lit as the
+        // room (FolioMaterials.LitAsRoom) and with a little light of its own (RoomGlow), it stays dark boards at every hour.
         private static readonly Color DeskColour = new Color(0.50f, 0.37f, 0.26f);
-        private static readonly Color FloorColour = new Color(0.075f, 0.062f, 0.058f);
+        private static readonly Color FloorColour = new Color(0.15f, 0.125f, 0.11f);
+        // The room's walls round the desk (PaperRoom): card panels in a muted warm paper, every other one a shade darker
+        // as the panels of a folding screen are, with an ink seam between them, a dark skirting board, a paler band of card
+        // under the ceiling with an ink line along its foot, and the ceiling. Quieter than the desk, so the eye stays on it.
+        private static readonly Color WallPaper = new Color(0.33f, 0.29f, 0.25f);
+        private static readonly Color WallSkirting = new Color(0.20f, 0.16f, 0.14f);
+        private static readonly Color WallBand = new Color(0.42f, 0.38f, 0.33f);
+        private static readonly Color CeilingPaper = new Color(0.30f, 0.27f, 0.24f);
+        private static readonly Color RoomInk = new Color(0.12f, 0.106f, 0.14f);
+        private const float WallFoldShade = 0.92f;  // every other panel's colour, times this
+        private const float RoomGlow = 0.15f;       // the room's own light (the paper shader's _Emission), so no hour blacks it out
+        private const float WallCard = 0.02f, WallSeam = 0.006f, WallTrim = 0.03f, RoomInkLine = 0.004f;
         private const string Seed = "A fishing village built on the slopes of a sleeping volcano";
 
         private Camera _cam;
@@ -5672,7 +5685,9 @@ namespace Worldsmith.Tests
         // corners of the frame are cast onto the desk's top: their wide arcs are turned until no pose of the drift sees past
         // its edge (YawsOnDesk), and any frame whose fit still does is drawn in along its line of sight, as little as it takes
         // (KeepOnDesk). Then every frame of their shots is measured (NoteDeskVoid): near-black pixels in a corner of the frame
-        // whose ray misses the desk are floor past its edge, and more than DeskVoidMost of the frame fails the film.
+        // whose ray misses the desk are floor past its edge, and more than DeskVoidMost of the frame fails the film. Since
+        // round 22 the floor is dark boards in a walled room, not near black, so this now catches only a black that comes
+        // back past the desk.
         private const float DeskMostIn = 0.25f;        // metres the camera may be drawn in to keep the frame on the desk
         private const float DeskMostTilt = 14f;        // degrees the camera may tilt up over its aim to keep the frame on the desk
         // What KeepOnDesk may tilt and draw in now: DeskMostTilt and DeskMostIn but in the landmark push in (FilmLandmark),
@@ -6195,8 +6210,9 @@ namespace Worldsmith.Tests
         /// For the expansion shots the endless capture table becomes a desk with an edge a little way past the
         /// right page, over a floor at the room's floor height, so the village's paper table stands on the floor
         /// across a real drop and the bridge spans it, the way it would beside a desk in a room. The desk is a lighter
-        /// oak with a clean inked edge, the floor far below it near black, and nothing else stands under it: its legs
-        /// are out of every shot, so none is drawn to stand in the gap as an odd dark panel.
+        /// oak with a clean inked edge, the floor far below it dark boards, and nothing else stands under it: its legs
+        /// are out of every shot, so none is drawn to stand in the gap as an odd dark panel. Walls and a ceiling close the
+        /// room round it (BuildWalls), so nothing past the desk is empty dark.
         /// </summary>
         private void OpenTheRoom()
         {
@@ -6225,6 +6241,83 @@ namespace Worldsmith.Tests
             var floorY = room != null ? room.ToWorld(new Worldsmith.Core.Room.Vec3(0f, 0f, 0f)).y : 0f;
             var floor = SetPiece("Capture floor", new Vector3(TableSize, 0.02f, TableSize), new Vector3(book.position.x, floorY - 0.01f, book.position.z), FloorColour);
             floor.transform.rotation = Quaternion.Euler(0f, book.eulerAngles.y, 0f);
+            RoomPaper(floor.GetComponent<Renderer>());
+            BuildWalls(book, floorY);
+        }
+
+        /// <summary>
+        /// The room's walls and ceiling round the desk (PaperRoom's layout, centred under the book and turned with it), so a
+        /// shot that looks up past the desk sees a room and not the dark beyond the floor (round 21: the outpost kept 7.6% of
+        /// its frame near black in its top corners). Drawn as paper like the rest of the set: card panels with ink seams, a
+        /// skirting board and a band under the ceiling, each with an ink line. Nothing of it casts a shadow (the ceiling
+        /// would put the whole room in one), and it has no colliders, so no sight test meets it.
+        /// </summary>
+        private void BuildWalls(Transform book, float floorY)
+        {
+            var room = new GameObject("Capture room").transform;
+            room.SetPositionAndRotation(new Vector3(book.position.x, floorY, book.position.z), Quaternion.Euler(0f, book.eulerAngles.y, 0f));
+            var ceiling = Worldsmith.Core.Room.PaperRoom.CeilingOver(book.position.y - floorY);
+            var panelHigh = ceiling - Worldsmith.Core.Room.PaperRoom.Skirting - Worldsmith.Core.Room.PaperRoom.CeilingBand;
+            foreach (var w in Worldsmith.Core.Room.PaperRoom.Walls())
+            {
+                // The wall's own frame: x along it, z into the room, y up from the floor, its origin at the middle of its foot.
+                var wall = new GameObject("Capture wall").transform;
+                wall.SetParent(room, false);
+                wall.localPosition = new Vector3(w.X, 0f, w.Z);
+                wall.localRotation = Quaternion.LookRotation(new Vector3(w.InX, 0f, w.InZ), Vector3.up);
+                var middles = Worldsmith.Core.Room.PaperRoom.PanelMiddles(w.Length, out var width);
+                var midY = Worldsmith.Core.Room.PaperRoom.Skirting + panelHigh * 0.5f;
+                for (var i = 0; i < middles.Length; i++)
+                {
+                    var tone = (i & 1) == 0 ? WallPaper : new Color(WallPaper.r * WallFoldShade, WallPaper.g * WallFoldShade, WallPaper.b * WallFoldShade);
+                    RoomPiece(wall, new Vector3(width, panelHigh, WallCard), new Vector3(middles[i], midY, -WallCard * 0.5f), tone);
+                    if (i > 0)
+                        RoomPiece(wall, new Vector3(WallSeam, panelHigh, 0.002f), new Vector3(middles[i] - width * 0.5f, midY, 0.001f), RoomInk);
+                }
+                // The trims stop short of the corners by their depth, so two walls' trims never share a face there.
+                var trim = w.Length - 2f * WallTrim;
+                var skirting = Worldsmith.Core.Room.PaperRoom.Skirting;
+                var band = Worldsmith.Core.Room.PaperRoom.CeilingBand;
+                RoomPiece(wall, new Vector3(trim, skirting, WallTrim), new Vector3(0f, skirting * 0.5f, WallTrim * 0.5f), WallSkirting);
+                RoomPiece(wall, new Vector3(trim, RoomInkLine, WallTrim + 0.002f), new Vector3(0f, skirting, WallTrim * 0.5f), RoomInk);
+                RoomPiece(wall, new Vector3(trim, band, WallTrim), new Vector3(0f, ceiling - band * 0.5f, WallTrim * 0.5f), WallBand);
+                RoomPiece(wall, new Vector3(trim, RoomInkLine, WallTrim + 0.002f), new Vector3(0f, ceiling - band, WallTrim * 0.5f), RoomInk);
+            }
+            RoomPiece(room, new Vector3(2f * Worldsmith.Core.Room.PaperRoom.HalfWidth, 0.02f, 2f * Worldsmith.Core.Room.PaperRoom.HalfDepth),
+                      new Vector3(0f, ceiling + 0.01f, 0f), CeilingPaper);
+        }
+
+        /// <summary>One piece of the room: a paper box under <paramref name="parent"/>, casting no shadow, with no collider.</summary>
+        private static void RoomPiece(Transform parent, Vector3 size, Vector3 localPos, Color colour)
+        {
+            var go = new GameObject("Room paper");
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = size;
+            go.AddComponent<MeshFilter>().sharedMesh = PaperMeshes.Box;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = FolioMaterials.Paper;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            var block = new MaterialPropertyBlock();
+            block.SetColor("_BaseColor", colour);
+            r.SetPropertyBlock(block);
+            RoomPaper(r);
+        }
+
+        /// <summary>
+        /// Paper that belongs to the room: lit as the room (no night blue, never dimmed below most of its daylight), with a
+        /// little light of its own (RoomGlow) and no darkening toward grazing angles (a wall seen along its length would
+        /// otherwise fade to an ink band), so it never sinks to black at any hour.
+        /// </summary>
+        private static void RoomPaper(Renderer r)
+        {
+            if (r == null) return;
+            var block = new MaterialPropertyBlock();
+            r.GetPropertyBlock(block);
+            block.SetFloat("_Emission", RoomGlow);
+            if (r.sharedMaterial != null && r.sharedMaterial.HasProperty("_EdgeDarken")) block.SetFloat("_EdgeDarken", 0f);
+            r.SetPropertyBlock(block);
+            FolioMaterials.LitAsRoom(r);
         }
 
         private static GameObject SetPiece(string name, Vector3 size, Vector3 position, Color colour)
