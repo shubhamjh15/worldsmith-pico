@@ -813,6 +813,9 @@ namespace Worldsmith.Tests
             //    stretch on its first frame, small talk after), the faith question too, which the village now asks after
             //    dark: it is heard (OnVillagerSpoke), the village holds its turns (FaithHoldVillage), and the close asks it.
             _faithNight = true;
+            // The village's own owl waits through the night's faith scene: the one call there is the one put under the answer
+            // (NoteFaithAnswer). Round 12 (A1) heard two, at 1:07.2 and 1:10.3, and neither carried.
+            if (_app.sound != null) _app.sound.OwlsHeld = true;
             if (_faithAsked && FaithStillOwed()) FaithHoldVillage("for the close, the question asked before the night");
             _eachFrame = HushAllSlips;
             yield return Shot(NightSeconds, t =>
@@ -869,6 +872,7 @@ namespace Worldsmith.Tests
             }
             FaithReleaseVillage();
             _faithNight = false;
+            if (_app.sound != null) _app.sound.OwlsHeld = false;
             WatchFaith(director, false);
             var faithNote = _faithAsked
                 ? $"{_faithAsker ?? "someone"} asked {_faithAskedOf}; {(_faithAnswerer != null ? $"{_faithAnswerer.name} answered ({_faithWords} words)" : "no answer came")}, " +
@@ -3375,12 +3379,31 @@ namespace Worldsmith.Tests
             if (_faithClosing && _faithAskedInClose && FaithQuestionUp && SlipWhole(_faithAskerView)) _faithQuestionSeen++;
             // The slip must carry the answer, not an older line: it went up at or after the answer was given.
             if (!FaithAnswerUp) return;
-            // A soft owl under the answer, once, so the night's payoff has a sound of its own (FolioAudio.NightCall).
-            if (_faithClosing && !_faithOwl && _app != null && _app.sound != null) _faithOwl = _app.sound.NightCall();
+            // The owl under the answer, once, so the night's payoff has a sound of its own (FolioAudio.NightCall). Round 12
+            // (A1, 1:10.3): called at the answer's first frame at the owl's own gain, it was 1.5 dB over the night's median and
+            // went unheard. Now it calls in the gap after the answer's first second (FaithOwlAfter), from the shrine the
+            // tenet raised (so it is panned toward it), at OwlCueGain, about 5 dB over the bed; the film mix's ceiling still
+            // holds it under FilmMix.CeilingDb over the beds.
+            if (_faithClosing && !_faithOwl && _app != null && _app.sound != null)
+            {
+                if (_faithOwlFrom < 0) _faithOwlFrom = _frame + Mathf.RoundToInt(FaithOwlAfter * Fps);
+                else if (_frame >= _faithOwlFrom)
+                {
+                    var island = _app.director != null && _app.director.island != null ? _app.director.island.transform : null;
+                    var shrine = island != null ? NewestShrine(island) : null;
+                    var at = shrine != null ? shrine.position + _anchor.up * 0.06f : Vector3.zero;
+                    _faithOwl = shrine != null ? _app.sound.NightCall(at, FolioAudio.OwlCueGain) : _app.sound.NightCall();
+                    if (_faithOwl)
+                        Debug.Log($"[DemoCapture] Faith: the owl called under the answer at frame {_frame}, {FaithOwlAfter:F1} s after it was up, " +
+                                  $"{(shrine != null ? $"from the shrine \"{shrine.name}\" at gain {FolioAudio.OwlCueGain:F2}" : "from the island's edge (no shrine)")}.");
+                }
+            }
             if (SlipWhole(_faithAnswerer)) _faithSeen++;
         }
 
         private bool _faithOwl;
+        private int _faithOwlFrom = -1; // the frame the owl calls on, once the answer is up (FaithOwlAfter)
+        private const float FaithOwlAfter = 1f;
 
         /// <summary>Whether the asker's slip is up now with the question's words, as the close asked it.</summary>
         private bool FaithQuestionUp =>

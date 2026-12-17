@@ -357,10 +357,11 @@ namespace Worldsmith.Tests
         }
 
         [Test]
-        public void ASoundCutIntoMidWayRampsInOverThirtyMs()
+        public void ASoundCutIntoMidWayRampsInOverSixtyMs()
         {
             // Round 11, 1:29.67 and 1:33.8: a rise skipped unheard with the unfilmed frames came in mid-sound at the cut,
-            // a 0.41 step. At a cut what is already sounding ramps back in.
+            // a 0.41 step. At a cut what is already sounding ramps back in. Round 12 (A2, 1:33.3): a straight 30 ms ramp
+            // still climbed 9 dB in 15 ms, so it is 60 ms now, on an S-curve that is slow at its foot.
             var mix = new FilmMix(Rate);
             mix.Play(Enumerable.Repeat(1f, Rate).ToArray(), Rate, 1f, 1f, -1f);
             mix.Render(Rate / 5);   // unheard frames: the sound is well under way
@@ -371,8 +372,11 @@ namespace Worldsmith.Tests
             var fade = (int)(FilmMix.CutFadeSeconds * Rate);
             Assert.Less(a[0], 0.01f, "no hard onset at the cut");
             for (var i = 1; i < fade; i++) Assert.GreaterOrEqual(a[i * 2], a[(i - 1) * 2], "ramps in smoothly");
-            Assert.AreEqual(0.5f, a[(fade / 2) * 2], 0.01f, "halfway in at 15 ms");
-            Assert.AreEqual(1f, a[(fade + 10) * 2], 1e-4f, "fully in after 30 ms");
+            Assert.AreEqual(0.06, FilmMix.CutFadeSeconds, 1e-9);
+            Assert.AreEqual(0.5f, a[(fade / 2) * 2], 0.01f, "halfway in at 30 ms");
+            Assert.Less(a[(fade / 4) * 2], 0.2f, "a gentle foot: under a fifth of the way in at 15 ms");
+            Assert.Less(a[(fade / 8) * 2], 0.05f, "and under a twentieth at 7.5 ms");
+            Assert.AreEqual(1f, a[(fade + 10) * 2], 1e-4f, "fully in after 60 ms");
             var edge = (int)(FilmMix.EdgeSeconds * Rate);
             Assert.AreEqual(1f, a[(edge + 2) * 2 + 1], 1e-4f, "a sound starting at the cut keeps its own 2 ms edge only");
         }

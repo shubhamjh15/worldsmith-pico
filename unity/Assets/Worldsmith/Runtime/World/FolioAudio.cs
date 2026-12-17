@@ -342,14 +342,34 @@ namespace Worldsmith.World
         /// played) if a call started less than OwlGap ago. The village calls it by itself after dark (Update); call it
         /// to put one under a moment, such as a villager's answer in the night.
         /// </summary>
-        public bool NightCall(Vector3 at)
+        public bool NightCall(Vector3 at) => NightCall(at, OwlGain);
+
+        /// <summary>
+        /// The owl from <paramref name="at"/> at a gain of its own (OwlCueGain for a call put under a moment). False (and
+        /// nothing played) if a call started less than OwlGap ago.
+        /// </summary>
+        public bool NightCall(Vector3 at, float gain)
         {
             if (_owl == null || Time.time - _lastOwl < OwlGap) return false;
             _lastOwl = Time.time;
             _nextOwl = Time.time + Random.Range(OwlLeast, OwlMost); // the village's own calls wait their turn after it
-            PlayClip(_owl, at, OwlGain, Random.Range(0.97f, 1.03f));
+            PlayClip(_owl, at, gain, Random.Range(0.97f, 1.03f));
             return true;
         }
+
+        /// <summary>
+        /// The owl's gain when it is called under a moment (the faith answer in the night): about 5 dB over OwlGain. Round
+        /// 12's film (A1, 1:10.3) had the owl 1.5 dB over the night's median, heard only in a 250 to 700 Hz band, so the
+        /// payoff landed on bed and crickets alone; the film mix's ceiling (FilmMix.CeilingDb) still holds it under 7 dB
+        /// over the beds.
+        /// </summary>
+        public const float OwlCueGain = 0.25f;
+
+        /// <summary>
+        /// While true, the village's own owl calls (Update) wait: a moment that puts its own call under it (NightCall) has
+        /// the night to itself, so the owl is heard once there, not as one of two.
+        /// </summary>
+        public bool OwlsHeld { get; set; }
 
         /// <summary>
         /// The Glass Reef sings out (BiomeDressing.SingOut): a soft glass chime from the middle spire, the chime high and
@@ -425,7 +445,7 @@ namespace Worldsmith.World
             MixBed(_windBed, sea ? 0f : shore * 0.8f, dt, volume * BedMix.ShoreLevel);
             MixBed(_cricketBed, crickets, dt, volume * BedMix.CricketLevel);
             Birds(alive && !raining && night < 0.25f);
-            Owls(alive && !raining && night >= OwlNight);
+            Owls(alive && !raining && night >= OwlNight && !OwlsHeld);
 
             if (_rainBed == null) return;
             // Swells in with the shower; fades with its cloud when it ends, and quickly (never a click) when cleared.
