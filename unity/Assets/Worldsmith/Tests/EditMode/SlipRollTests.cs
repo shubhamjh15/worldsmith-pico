@@ -165,6 +165,34 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void ThePaperFadesOnTheWordsOwnCurveAndGoesOnTheirFrame()
+        {
+            // Round 16 (V5, 0:45.6): with the paper on a curve of its own, three frames of an empty, fading card followed
+            // "I'd never. Not about you.". The paper is now as strong as the words at every moment of the roll.
+            for (var a = 0f; a <= 1.0001f; a += 0.0025f)
+            {
+                var s = SlipRoll.At(a);
+                Assert.AreEqual(s.Words, s.Paper, 1e-6f, $"at {a:0.0000}");
+            }
+            Assert.AreEqual(SlipRoll.WordsWholeAcross, SlipRoll.At(SlipRoll.PaperFadeFrom).Across, 1e-3f);
+            Assert.AreEqual(SlipRoll.WordsGoneAcross, SlipRoll.At(SlipRoll.PaperGoneAt).Across, 1e-3f);
+            Assert.Less(SlipRoll.PaperGoneAt, SlipRoll.PaperFadeFrom);
+            Assert.AreEqual(0f, SlipRoll.RollAt(0f), 1e-5f);
+            Assert.AreEqual(1f, SlipRoll.RollAt(1f), 1e-5f);
+            // Closing and opening at 30 fps, frame by frame: no frame shows paper without words.
+            for (var f = 0; f <= 18; f++)
+            {
+                var close = SlipRoll.At(SlipRoll.Roll(4f, SlipRoll.CloseSeconds - f * Frame));
+                Assert.IsFalse(close.Paper > 0f && close.Words <= 0f, $"closing frame {f}: an empty card");
+            }
+            for (var f = 0; f <= 6; f++)
+            {
+                var open = SlipRoll.At(SlipRoll.Roll(f * Frame, 4f));
+                Assert.IsFalse(open.Paper > 0f && open.Words <= 0f, $"opening frame {f}: an empty card");
+            }
+        }
+
+        [Test]
         public void ASlipIsRollingOnlyBetweenWholeAndGone()
         {
             Assert.IsFalse(SlipRoll.At(1f).Rolling, "whole");
@@ -176,7 +204,8 @@ namespace Worldsmith.Tests
             var rolling = 0;
             for (var f = 0; f < 150; f++) if (SlipRoll.At(SlipRoll.Roll(f * Frame, 5f - f * Frame)).Rolling) rolling++;
             Assert.LessOrEqual(rolling, 6 + 18);
-            Assert.GreaterOrEqual(rolling, 4 + 12 - 2);
+            // With the paper gone on its words' frame (round 16, V5), about the open's last three and the close's first ten.
+            Assert.GreaterOrEqual(rolling, 3 + 9 - 2);
         }
 
         private static float NotBelowZero(float x) => x < 0f ? 0f : x;

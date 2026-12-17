@@ -3,8 +3,9 @@
 // across with the paper only as far as letters still read (GlyphsLeast), and are gone by the time the paper is under
 // half its width, so the last of the roll is a short strip of paper closing on its thread (round 11 filmed four slips
 // closing as empty full-size cards; round 21's roll squeezed the words to 30% of their width before they faded, then
-// showed a bare sliver). The paper itself fades with the words and is gone a few frames after them (PaperFadeFrom to
-// PaperGoneAt; round 14, V9: four slips still lingered as blank cards once their words had gone).
+// showed a bare sliver). The paper itself fades on the words' own curve and is gone with them (PaperFadeFrom to
+// PaperGoneAt; round 14, V9: four slips still lingered as blank cards once their words had gone; round 16, V5: three frames
+// of an empty card while the paper had a curve of its own).
 // One curve does both: Shape(a) for a from 1 (whole) down to 0 (gone). Closing runs it over CloseSeconds; opening runs
 // the same curve the other way over OpenSeconds (six frames of the 30 fps film). Engine-free and tested; VillagerView
 // uses it.
@@ -33,18 +34,19 @@ namespace Worldsmith.Core.Design
         public const float PinchFrom = 0.2f;
 
         /// <summary>
-        /// The paper fades out from this share of the roll (and in to it as it unrolls): as the words begin to fade, so the
-        /// paper thins with them and no bare card is left. Round 14 asked for about the last 30%; round 25 faded it over the
-        /// last 60%, which still left it near opaque when the words went (87%), and a blank card showed for six or seven frames
-        /// after them (the rain close, 1370).
+        /// The paper fades out from this share of the roll (and in to it as it unrolls): where the words begin to fade, as
+        /// the paper is on the words' own curve. Round 14 asked for about the last 30%; round 25 faded it over the last 60%,
+        /// which still left it near opaque when the words went (87%), and a blank card showed for six or seven frames after
+        /// them (the rain close, 1370); round 16 (V5, 0:45.6) still saw three frames of an empty, fading card with the paper
+        /// on a curve of its own.
         /// </summary>
-        public const float PaperFadeFrom = 0.7f;
+        public static readonly float PaperFadeFrom = RollAt(WordsWholeAcross);
 
         /// <summary>
-        /// ... and is gone by this share of the roll: three or four frames of the 30 fps close after the words (gone at about
-        /// 0.47 of the roll, under a tenth of their strength from about 0.51), so a slip never outlives its words as a card.
+        /// ... and is gone by this share of the roll, the moment its words are (WordsGoneAcross of its width), so a slip never
+        /// outlives its words as a card.
         /// </summary>
-        public const float PaperGoneAt = 0.32f;
+        public static readonly float PaperGoneAt = RollAt(WordsGoneAcross);
 
         /// <summary>A hair of time, seconds: a frame clock that lands on the sixth frame a little short still opens whole.</summary>
         private const float Slack = 1e-3f;
@@ -88,8 +90,25 @@ namespace Worldsmith.Core.Design
         {
             a = Clamp01(a);
             var across = Smooth(0f, 1f, a);
-            return new Shape(across, Smooth(0f, PinchFrom, a), Smooth(WordsGoneAcross, WordsWholeAcross, across),
-                             Math.Max(across, GlyphsLeast), Smooth(PaperGoneAt, PaperFadeFrom, a));
+            // The paper on the words' own curve: as strong as they are at every moment of the roll, so it fades with them and
+            // is gone on the same frame (round 16, V5: three frames of an empty card after "I'd never. Not about you.").
+            var words = Smooth(WordsGoneAcross, WordsWholeAcross, across);
+            return new Shape(across, Smooth(0f, PinchFrom, a), words, Math.Max(across, GlyphsLeast), words);
+        }
+
+        /// <summary>The share of the roll at which the paper shows <paramref name="across"/> of its width (the width's
+        /// ease, inverted): 0 for 0, 1 for 1.</summary>
+        public static float RollAt(float across)
+        {
+            if (!(across > 0f)) return 0f;
+            if (across >= 1f) return 1f;
+            float lo = 0f, hi = 1f;
+            for (var i = 0; i < 40; i++)
+            {
+                var mid = 0.5f * (lo + hi);
+                if (Smooth(0f, 1f, mid) < across) lo = mid; else hi = mid;
+            }
+            return 0.5f * (lo + hi);
         }
 
         /// <summary>
