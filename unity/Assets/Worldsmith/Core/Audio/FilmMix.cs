@@ -12,7 +12,8 @@
 // played that much quieter, the whole sound, so nothing pumps), so a close-up chime can't be the loudest moment of the
 // film again (round 11: +10.5 and +10.8 dB). And a cut: the film's unheard frames are mixed too, to keep every sound in
 // step, so a sound that started in them would come in mid-way, with a hard onset, on the first heard frame; Cut ramps
-// every one-shot already sounding back in over CutFadeSeconds there instead.
+// every one-shot already sounding back in over CutFadeSeconds there instead, on an S-curve, slow at its foot (round 12,
+// A2, 1:33.3: over 30 ms on a straight ramp the third world's rise still climbed 9 dB in its first 15 ms).
 using System;
 using System.Collections.Generic;
 
@@ -37,8 +38,12 @@ namespace Worldsmith.Core.Audio
         /// <summary>Beds quieter than this (RMS, each channel) are no measure: before any bed sounds the one-shots play as set.</summary>
         public const double QuietBed = 1e-4;
 
-        /// <summary>Seconds over which a one-shot already sounding is ramped back in at a cut (Cut).</summary>
-        public const double CutFadeSeconds = 0.03;
+        /// <summary>
+        /// Seconds over which a one-shot already sounding is ramped back in at a cut (Cut), on a smoothstep: a quarter of the
+        /// way in, it is at about a sixth of its level. Round 12 (A2): 30 ms on a straight ramp still let a rise cut into at
+        /// 1:33.3 climb 9 dB in 15 ms.
+        /// </summary>
+        public const double CutFadeSeconds = 0.06;
 
         private readonly List<Voice> _voices = new List<Voice>();
         private readonly Dictionary<string, Voice> _beds = new Dictionary<string, Voice>();
@@ -229,7 +234,11 @@ namespace Worldsmith.Core.Audio
                         {
                             var since = v.Played - v.CutAt + 1;
                             if (since >= v.CutFade) v.CutFade = 0.0;
-                            else edge = Math.Min(edge, since / v.CutFade);
+                            else
+                            {
+                                var x = since / v.CutFade;
+                                edge = Math.Min(edge, x * x * (3.0 - 2.0 * x));
+                            }
                         }
                         s *= (float)Math.Max(0.0, edge);
                     }

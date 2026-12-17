@@ -134,6 +134,27 @@ namespace Worldsmith.World
             _nextTick = Time.time;
         }
 
+        /// <summary>
+        /// Lifts the standing world off the page whole, villagers and all, and hands it over held still (LiftedWorld), so a
+        /// new page's leaf can carry it over (BookView.TurnToNewPage) instead of the world blinking off before the leaf
+        /// lifts (round 12, V5). Null when no world stands. Call Clear next, which leaves what was lifted alone.
+        /// </summary>
+        public Transform LiftOffPage()
+        {
+            var lifted = island != null ? island.LiftOff() : null;
+            if (lifted == null) return null;
+            foreach (var v in _villagers)
+            {
+                if (v == null) continue;
+                v.HideSpeech(); // no line goes over on the leaf
+                v.transform.SetParent(lifted.transform, true);
+            }
+            _villagers.Clear();
+            // Its coastlines go with it: the cleared page no longer keeps them, and the lifted world destroys them when it goes.
+            lifted.Still(PaperMeshes.TakeContours());
+            return lifted.transform;
+        }
+
         public void Clear()
         {
             StopWork();

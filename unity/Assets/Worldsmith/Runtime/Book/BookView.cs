@@ -113,6 +113,13 @@ namespace Worldsmith.Book
         private bool _turnSwapped;
         private int _turnTo;
         private float _newLeaf = -1f;    // seconds into a new page's turn (TurnToNewPage), or < 0 when none is turning
+        private Renderer _leafPaper;
+        // What the new page's leaf carries over (LiftOldPage): the last world, its inked coast, and the left page's words as
+        // they stood, until the leaf passes upright. Round 12 (V5): the page cleared first and a blank leaf turned.
+        private Transform _oldPage;      // on the leaf: the world and its coast
+        private Transform _oldWorld;     // the world itself, under _oldPage
+        private readonly List<GameObject> _oldWords = new List<GameObject>(); // copies of the left page's words, lying where they were
+        private readonly List<GameObject> _wordsHeld = new List<GameObject>(); // the new page's own words, out of sight until then
         private Transform _cover;
         private Transform _feather;
         private TextMeshPro _comfortLabel, _newPageLabel, _chronicleLabel;
@@ -302,8 +309,9 @@ namespace Worldsmith.Book
             _leafPivot.SetParent(spine, false);
             _leafPivot.localPosition = new Vector3(0f, PageTop + 0.0004f, 0f);
             // Just under the text when it lies flat, so a lifting leaf never hides a line it rests on.
-            Piece("Leaf", _leafPivot, PaperMeshes.Box, new Vector3(-pageWidth * 0.49f, 0f, 0f), Quaternion.identity,
-                  new Vector3(pageWidth * 0.98f, 0.0006f, pageDepth * 0.97f), FolioPalette.Paper, shadows: false);
+            var leaf = Piece("Leaf", _leafPivot, PaperMeshes.Box, new Vector3(-pageWidth * 0.49f, 0f, 0f), Quaternion.identity,
+                             new Vector3(pageWidth * 0.98f, 0.0006f, pageDepth * 0.97f), FolioPalette.Paper, shadows: false);
+            _leafPaper = leaf.GetComponent<Renderer>();
             _leafPivot.gameObject.SetActive(false);
         }
 
@@ -586,6 +594,7 @@ namespace Worldsmith.Book
             if (_pages == null || _pages.Count == 0) return;
             if (_turn >= 0f) FinishTurn(); // a second swipe mid-turn lands the first page at once
             _newLeaf = -1f;
+            DropOldPage();
             var to = Mathf.Clamp(_page + delta, 0, _pages.Count - 1);
             if (to == _page) return;
             _turnTo = to;
@@ -623,20 +632,185 @@ namespace Worldsmith.Book
 
         /// <summary>
         /// The page turns to a new one: the paper leaf lifts off the right page, where the last world stood, and folds over
-        /// the spine onto the left over NewPageTurnSeconds, easing in and out. Only the leaf moves: the pages beneath already
-        /// show the new page. Call it after the page has cleared (the blank page's own state drops a chronicle turn).
+        /// the spine onto the left over NewPageTurnSeconds, easing in and out. The pages beneath already show the new page.
+        /// Call it after the page has cleared (the blank page's own state drops a chronicle turn). What LiftOldPage took up
+        /// before the page cleared goes over on the leaf: the last world and its inked coast stand on the leaf as it lifts,
+        /// and the left page's old words lie where they were, the new page's words out of sight, until the leaf passes
+        /// upright (OldPageGoesAt), when all of it clears and the new page shows. Round 12 (V5, 1:28.4 and 1:32.8): the
+        /// world blinked off a frame before the leaf lifted, so the film turned a blank sheet.
         /// </summary>
         public void TurnToNewPage()
         {
-            if (_leafPivot == null) return;
+            if (_leafPivot == null) { DropOldPage(); return; }
             _turn = -1f;
             _newLeaf = 0f;
             _leafPivot.localRotation = Quaternion.Euler(0f, 0f, -180f);
             _leafPivot.gameObject.SetActive(true);
+            if (_oldPage != null)
+            {
+                // A hair above the leaf's paper, which lies over the right page now: the coast's ink isn't hidden under it.
+                _oldPage.position += _oldPage.up * OldPageLift;
+                _oldPage.SetParent(_leafPivot, true);
+            }
+            if (_oldWords.Count > 0)
+            {
+                // The new page's words wait under the old ones until the leaf is upright, so the two never lie over each other.
+                foreach (var t in LeftWords)
+                    if (t != null && t.gameObject.activeSelf) { t.gameObject.SetActive(false); _wordsHeld.Add(t.gameObject); }
+            }
         }
+
+        /// <summary>How far (eased, 0 to 1) a new page's leaf has turned when what it carries clears: upright, over the spine.</summary>
+        public const float OldPageGoesAt = 0.5f;
+        /// <summary>Metres the carried world and its ink are raised off the page, onto the leaf lying over it.</summary>
+        private const float OldPageLift = 0.0008f;
 
         /// <summary>Whether a new page's leaf is still turning (TurnToNewPage).</summary>
         public bool NewPageTurning => _newLeaf >= 0f;
+
+        /// <summary>How far a new page's leaf has turned, eased: 0 lying on the right page, 1 over on the left; -1 when none turns.</summary>
+        public float NewPageTurn => _newLeaf >= 0f ? CubicBezier.EaseInOut.Evaluate(Mathf.Clamp01(_newLeaf / NewPageTurnSeconds)) : -1f;
+
+        /// <summary>The last world while a new page's leaf carries it over (TurnToNewPage), or null.</summary>
+        public Transform OldWorldOnLeaf => _oldWorld;
+
+        /// <summary>The turning leaf's own paper (for the film's checks).</summary>
+        public Renderer LeafPaper => _leafPaper;
+
+        /// <summary>Whether this is part of the old page on its way over (the carried world, its ink, the old words).</summary>
+        public bool OnOldPage(Transform t)
+        {
+            if (t == null) return false;
+            if (_oldPage != null && t.IsChildOf(_oldPage)) return true;
+            foreach (var w in _oldWords) if (w != null && t.IsChildOf(w.transform)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Before the page clears for a new one: takes up the old page for the leaf to carry over (TurnToNewPage). The
+        /// world lifted off it (WorldDirector.LiftOffPage, or null) and a copy of its inked coast go onto the leaf; a copy
+        /// of the left page's words as they stand stays where they lie. Anything held from an earlier turn goes first.
+        /// If no turn follows, DropOldPage clears it.
+        /// </summary>
+        public void LiftOldPage(Transform world)
+        {
+            DropOldPage();
+            var spine = _leafPivot != null ? _leafPivot.parent : transform;
+            if (world != null || (_inkLine != null && _inkLine.gameObject.activeSelf))
+            {
+                _oldPage = new GameObject("Old page").transform;
+                _oldPage.SetParent(spine, false);
+                if (world != null)
+                {
+                    _oldWorld = world;
+                    world.SetParent(_oldPage, true);
+                }
+                if (_inkLine != null && _inkLine.gameObject.activeSelf)
+                {
+                    var ink = Instantiate(_inkLine.gameObject, _oldPage, true);
+                    ink.name = "Ink outline (old page)";
+                    // A property block isn't copied with the object: the outline's colour and opacity are.
+                    var block = new MaterialPropertyBlock();
+                    _inkLineRenderer.GetPropertyBlock(block);
+                    var r = ink.GetComponent<Renderer>();
+                    if (r != null) r.SetPropertyBlock(block);
+                }
+            }
+            foreach (var t in LeftWords)
+            {
+                if (t == null || !t.gameObject.activeSelf || t.alpha < 0.01f || string.IsNullOrWhiteSpace(t.text)) continue;
+                var copy = Instantiate(t.gameObject, t.transform.parent, false);
+                copy.name = t.name + " (old page)";
+                _oldWords.Add(copy);
+            }
+        }
+
+        /// <summary>
+        /// Clears what the leaf carried over (LiftOldPage) and shows the new page's own words: when the leaf passes upright,
+        /// or at once if the turn stops or never starts.
+        /// </summary>
+        public void DropOldPage()
+        {
+            if (_oldPage != null) Destroy(_oldPage.gameObject);
+            else if (_oldWorld != null) Destroy(_oldWorld.gameObject);
+            _oldPage = null;
+            _oldWorld = null;
+            foreach (var w in _oldWords) if (w != null) Destroy(w);
+            _oldWords.Clear();
+            foreach (var w in _wordsHeld) if (w != null) w.SetActive(true);
+            _wordsHeld.Clear();
+        }
+
+        /// <summary>The left page's words, as LiftOldPage copies them: the body, the footer, the day, the page count and the help line.</summary>
+        private IEnumerable<TextMeshPro> LeftWords
+        {
+            get
+            {
+                yield return _left;
+                yield return _leftFooter;
+                yield return _day;
+                yield return _folio;
+                yield return _help;
+            }
+        }
+
+        /// <summary>
+        /// What a new page's leaf will carry, or carries, over: the bounds, in the spine's frame about the leaf's hinge, of
+        /// what stands on the right page (the world, or the old page on the leaf, laid back flat as it started). False when
+        /// nothing stands there: the leaf turns bare. The film frames the leaf's whole sweep with it (LeafSweep).
+        /// </summary>
+        public bool LeafLoad(out Bounds load)
+        {
+            load = default;
+            if (_leafPivot == null) return false;
+            var spine = _leafPivot.parent;
+            var on = _oldPage != null ? _oldPage : Island != null ? Island.transform : null;
+            if (on == null) return false;
+            // On the leaf it has turned with it: measure it as it lay at the start, flat on the right page.
+            var back = Quaternion.Inverse(Quaternion.Euler(0f, 0f, _oldPage != null ? 180f - 180f * (1f - Mathf.Max(0f, NewPageTurn)) : 0f));
+            var found = false;
+            foreach (var r in on.GetComponentsInChildren<Renderer>())
+            {
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                // The world itself, not the sky over it (the weather hangs under the island's object too) or its motes.
+                if (r is ParticleSystemRenderer || r.GetComponentInParent<WeatherView>() != null) continue;
+                var b = r.bounds;
+                for (var k = 0; k < 8; k++)
+                {
+                    var w = b.center + Vector3.Scale(b.extents, new Vector3((k & 1) == 0 ? -1f : 1f, (k & 2) == 0 ? -1f : 1f, (k & 4) == 0 ? -1f : 1f));
+                    var p = back * (spine.InverseTransformPoint(w) - _leafPivot.localPosition);
+                    if (!found) { load = new Bounds(p, Vector3.zero); found = true; }
+                    else load.Encapsulate(p);
+                }
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// Points round the whole sweep of a new page's leaf, in world space, into <paramref name="into"/>: the leaf's far
+        /// edge from the right page over the spine to the left, and the corners of its <paramref name="load"/> (LeafLoad,
+        /// when it has one) from lying flat to upright, where the load clears (OldPageGoesAt).
+        /// </summary>
+        public void LeafSweep(Bounds? load, List<Vector3> into)
+        {
+            if (_leafPivot == null || into == null) return;
+            var spine = _leafPivot.parent;
+            var half = pageDepth * 0.485f;
+            var edge = pageWidth * 0.98f;
+            for (var a = 0; a <= 180; a += 15)
+            {
+                var turn = Quaternion.Euler(0f, 0f, a);
+                foreach (var z in new[] { -half, half })
+                    into.Add(spine.TransformPoint(_leafPivot.localPosition + turn * new Vector3(edge, 0f, z)));
+                if (load == null || a > 90) continue;
+                var b = load.Value;
+                for (var k = 0; k < 8; k++)
+                {
+                    var p = b.center + Vector3.Scale(b.extents, new Vector3((k & 1) == 0 ? -1f : 1f, (k & 2) == 0 ? -1f : 1f, (k & 4) == 0 ? -1f : 1f));
+                    into.Add(spine.TransformPoint(_leafPivot.localPosition + turn * p));
+                }
+            }
+        }
 
         public void CloseChronicle(string title)
         {
@@ -1064,10 +1238,14 @@ namespace Worldsmith.Book
                 _newLeaf += dt;
                 var e = CubicBezier.EaseInOut.Evaluate(Mathf.Clamp01(_newLeaf / NewPageTurnSeconds));
                 if (_leafPivot != null) _leafPivot.localRotation = Quaternion.Euler(0f, 0f, -180f * (1f - e));
+                // Upright: the old world would face down into the left page from here, and the leaf now hides it from the
+                // reader, so what it carried clears and the new page's words show under it.
+                if (e >= OldPageGoesAt) DropOldPage();
                 // Out of sight just before it would lie down over the new sentence on the left page.
                 if (_newLeaf >= NewPageTurnSeconds || e > 0.93f)
                 {
                     _newLeaf = -1f;
+                    DropOldPage();
                     if (_leafPivot != null) _leafPivot.gameObject.SetActive(false);
                 }
             }

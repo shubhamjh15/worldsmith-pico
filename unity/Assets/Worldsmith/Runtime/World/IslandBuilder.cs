@@ -245,6 +245,18 @@ namespace Worldsmith.World
         /// <summary>The island's biome dressing (its landmark, sea, smoke and lights), or null before it is built.</summary>
         public BiomeDressing Biome => _biome;
 
+        /// <summary>
+        /// The crystals sing out once (BiomeDressing.SingOut), if this island has any; <paramref name="at"/> is the middle
+        /// spire, where a glass chime would ring. False, and nothing sings, otherwise.
+        /// </summary>
+        public bool SingOut(out Vector3 at)
+        {
+            at = transform.position;
+            if (_biome == null || !_biome.SingOut()) return false;
+            at = _biome.SongAt;
+            return true;
+        }
+
         public Transform FindStructure(string id) => id != null && _structures.TryGetValue(id, out var t) ? t : null;
 
         /// <summary>
@@ -615,6 +627,26 @@ namespace Worldsmith.World
                 var p = shrine.localPosition;
                 _footprints.Add(Footprint.Circle(p.x, p.z, CellSize * Shrine.KeepOffInCells));
             }
+        }
+
+        /// <summary>
+        /// Lifts the standing island off the page whole, for a new page's leaf to carry over (BookView.TurnToNewPage), and
+        /// returns it: the island and its struts under one LiftedWorld, held still where they stand, owning the world's
+        /// coastline meshes. Null when no island stands. Call Clear next: what is lifted is no longer this builder's, so
+        /// Clear leaves it be. Round 12 (V5): the page was cleared first, so the leaf that turned was blank.
+        /// </summary>
+        public LiftedWorld LiftOff()
+        {
+            if (_root == null) return null;
+            var go = new GameObject("Old world");
+            go.transform.SetParent(transform, false);
+            _root.SetParent(go.transform, true);
+            if (_struts != null) _struts.SetParent(go.transform, true);
+            _root = null;
+            _struts = null;
+            _trace = null;
+            _pen = null;
+            return go.AddComponent<LiftedWorld>();
         }
 
         public void Clear()

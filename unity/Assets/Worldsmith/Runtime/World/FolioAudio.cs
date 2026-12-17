@@ -342,14 +342,49 @@ namespace Worldsmith.World
         /// played) if a call started less than OwlGap ago. The village calls it by itself after dark (Update); call it
         /// to put one under a moment, such as a villager's answer in the night.
         /// </summary>
-        public bool NightCall(Vector3 at)
+        public bool NightCall(Vector3 at) => NightCall(at, OwlGain);
+
+        /// <summary>
+        /// The owl from <paramref name="at"/> at a gain of its own (OwlCueGain for a call put under a moment). False (and
+        /// nothing played) if a call started less than OwlGap ago.
+        /// </summary>
+        public bool NightCall(Vector3 at, float gain)
         {
             if (_owl == null || Time.time - _lastOwl < OwlGap) return false;
             _lastOwl = Time.time;
             _nextOwl = Time.time + Random.Range(OwlLeast, OwlMost); // the village's own calls wait their turn after it
-            PlayClip(_owl, at, OwlGain, Random.Range(0.97f, 1.03f));
+            PlayClip(_owl, at, gain, Random.Range(0.97f, 1.03f));
             return true;
         }
+
+        /// <summary>
+        /// The owl's gain when it is called under a moment (the faith answer in the night): about 5 dB over OwlGain. Round
+        /// 12's film (A1, 1:10.3) had the owl 1.5 dB over the night's median, heard only in a 250 to 700 Hz band, so the
+        /// payoff landed on bed and crickets alone; the film mix's ceiling (FilmMix.CeilingDb) still holds it under 7 dB
+        /// over the beds.
+        /// </summary>
+        public const float OwlCueGain = 0.25f;
+
+        /// <summary>
+        /// While true, the village's own owl calls (Update) wait: a moment that puts its own call under it (NightCall) has
+        /// the night to itself, so the owl is heard once there, not as one of two.
+        /// </summary>
+        public bool OwlsHeld { get; set; }
+
+        /// <summary>
+        /// The Glass Reef sings out (BiomeDressing.SingOut): a soft glass chime from the middle spire, the chime high and
+        /// light with a quieter one a fifth over it, like a struck glass and its ring. Well under the notice chime, and held
+        /// under the film mix's ceiling (FilmMix.CeilingDb) as every one-shot is. Round 12 (V6, 1:31.0): the reef's song
+        /// was neither seen nor heard.
+        /// </summary>
+        public void Glass(Vector3 at)
+        {
+            PlayAt(PaperSound.Chime, at, GlassGain, GlassPitch);
+            PlayAt(PaperSound.Chime, at, GlassGain * 0.45f, GlassPitch * 1.5f);
+        }
+
+        /// <summary>The glass chime's gain (its fifth plays at under half of it), and its pitch against the village's chime.</summary>
+        public const float GlassGain = 0.12f, GlassPitch = 1.7f;
 
         /// <summary>A soft owl from the edge of the island (NightCall), or false if there is no island or one just called.</summary>
         public bool NightCall() => OwlPerch(out var at) && NightCall(at);
@@ -410,7 +445,7 @@ namespace Worldsmith.World
             MixBed(_windBed, sea ? 0f : shore * 0.8f, dt, volume * BedMix.ShoreLevel);
             MixBed(_cricketBed, crickets, dt, volume * BedMix.CricketLevel);
             Birds(alive && !raining && night < 0.25f);
-            Owls(alive && !raining && night >= OwlNight);
+            Owls(alive && !raining && night >= OwlNight && !OwlsHeld);
 
             if (_rainBed == null) return;
             // Swells in with the shower; fades with its cloud when it ends, and quickly (never a click) when cleared.

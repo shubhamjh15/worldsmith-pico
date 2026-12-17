@@ -1,0 +1,71 @@
+using NUnit.Framework;
+using Worldsmith.Core.Design;
+
+namespace Worldsmith.Tests
+{
+    public class CrystalSingTests
+    {
+        [Test]
+        public void TheSlowSongStaysBetweenItsLeastAndMostAndIsMostlyDim()
+        {
+            var dim = 0;
+            const int steps = 320;
+            for (var i = 0; i < steps; i++)
+            {
+                var v = CrystalSing.Song(i * CrystalSing.Period / steps, 0.7f);
+                Assert.That(v, Is.InRange(CrystalSing.Least - 1e-5f, CrystalSing.Most + 1e-5f));
+                if (v < CrystalSing.Least + 0.25f * (CrystalSing.Most - CrystalSing.Least)) dim++;
+            }
+            Assert.Greater(dim, steps / 2, "eased toward its peak: dim most of the time, like a struck glass");
+        }
+
+        [Test]
+        public void ASwellComesUpOverSixTenthsOfASecondHoldsAndGivesBack()
+        {
+            // Round 12 (V6, 1:31.0): the reef's song moved the spires' brightness about 4%, invisible on film.
+            Assert.AreEqual(0f, CrystalSing.Swell(-1f, 0f), "no swell sung");
+            Assert.AreEqual(0f, CrystalSing.Swell(0f, 0f));
+            Assert.AreEqual(0.5f, CrystalSing.Swell(CrystalSing.SwellRise * 0.5f, 0f), 1e-4f, "halfway up at 0.3 s");
+            Assert.AreEqual(1f, CrystalSing.Swell(CrystalSing.SwellRise, 0f), 1e-4f, "up at 0.6 s");
+            Assert.AreEqual(1f, CrystalSing.Swell(CrystalSing.SwellRise + CrystalSing.SwellHold * 0.9f, 0f), 1e-4f, "held");
+            Assert.AreEqual(0f, CrystalSing.Swell(CrystalSing.SwellSeconds + 0.01f, 0f), "over");
+            var last = 0f;
+            for (var t = 0f; t <= CrystalSing.SwellRise; t += 0.01f)
+            {
+                var k = CrystalSing.Swell(t, 0f);
+                Assert.GreaterOrEqual(k, last - 1e-6f, "comes up without a dip");
+                last = k;
+            }
+            Assert.AreEqual(0.6f, CrystalSing.SwellRise, 1e-6f);
+            Assert.That(CrystalSing.SwellMost, Is.InRange(0.75f, 0.85f), "about 0.8: well over the slow song's 0.3");
+        }
+
+        [Test]
+        public void ASwellRunsOutFromTheMiddleSpire()
+        {
+            var t = CrystalSing.SwellRise * 0.4f;
+            var middle = CrystalSing.Swell(t, 0f);
+            var edge = CrystalSing.Swell(t, 1f);
+            Assert.Greater(middle, edge, "the middle spire leads");
+            Assert.AreEqual(1f, CrystalSing.Swell(CrystalSing.SwellRise + CrystalSing.SwellSpread, 1f), 1e-4f,
+                            "the outermost one is up SwellSpread later");
+            Assert.AreEqual(CrystalSing.Swell(0.2f, 1f), CrystalSing.Swell(0.2f, 5f), 1e-6f, "past the bed's edge counts as its edge");
+        }
+
+        [Test]
+        public void ASpiresLightIsTheSongBroughtUpByTheSwellNeverOverItsHeight()
+        {
+            for (var i = 0; i < 200; i++)
+            {
+                var time = i * 0.037f;
+                var song = CrystalSing.Song(time, 1.3f);
+                Assert.AreEqual(song, CrystalSing.Light(time, 1.3f, -100f, 0.5f), 1e-6f, "no swell: the song alone");
+                var sung = CrystalSing.Light(time, 1.3f, time - 0.1f * (i % 30), 0.5f);
+                Assert.GreaterOrEqual(sung, song - 1e-6f, "never under the song");
+                Assert.LessOrEqual(sung, CrystalSing.SwellMost + 1e-6f, "never over the swell's height");
+            }
+            Assert.AreEqual(CrystalSing.SwellMost, CrystalSing.Light(5f, 0f, CrystalSing.SwellRise + 0.1f, 0f), 1e-5f);
+            Assert.AreEqual(0f, CrystalSing.Swell(float.NaN, 0f));
+        }
+    }
+}

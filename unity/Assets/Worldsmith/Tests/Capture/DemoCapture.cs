@@ -816,6 +816,9 @@ namespace Worldsmith.Tests
             //    stretch on its first frame, small talk after), the faith question too, which the village now asks after
             //    dark: it is heard (OnVillagerSpoke), the village holds its turns (FaithHoldVillage), and the close asks it.
             _faithNight = true;
+            // The village's own owl waits through the night's faith scene: the one call there is the one put under the answer
+            // (NoteFaithAnswer). Round 12 (A1) heard two, at 1:07.2 and 1:10.3, and neither carried.
+            if (_app.sound != null) _app.sound.OwlsHeld = true;
             if (_faithAsked && FaithStillOwed()) FaithHoldVillage("for the close, the question asked before the night");
             _eachFrame = HushAllSlips;
             yield return Shot(NightSeconds, t =>
@@ -872,6 +875,7 @@ namespace Worldsmith.Tests
             }
             FaithReleaseVillage();
             _faithNight = false;
+            if (_app.sound != null) _app.sound.OwlsHeld = false;
             WatchFaith(director, false);
             var faithNote = _faithAsked
                 ? $"{_faithAsker ?? "someone"} asked {_faithAskedOf}; {(_faithAnswerer != null ? $"{_faithAnswerer.name} answered ({_faithWords} words)" : "no answer came")}, " +
@@ -1986,6 +1990,14 @@ namespace Worldsmith.Tests
         private Vector2 _fitTurn;
         /// <summary>A tab FitBook keeps in the frame as a subject (the New page tab through the more worlds' turn), or null.</summary>
         private string _fitTabSubject;
+        /// <summary>
+        /// Through the more worlds' turn, FitBook frames the New page leaf's whole sweep as a subject (BookView.LeafSweep):
+        /// the leaf over the spine, and the old world it carries up to upright. Round 12 (V5) had half the leaf out of the
+        /// top of the frame. Its load (BookView.LeafLoad) is measured once, as the turn shot starts, so the frame its plan
+        /// played (PlanLabels) is the frame it films.
+        /// </summary>
+        private bool _fitLeafSweep;
+        private Bounds? _fitLeafLoad;
         private readonly List<List<Vector3>> _fitItems = new List<List<Vector3>>();
         private readonly List<Renderer> _hiddenText = new List<Renderer>();
 
@@ -2197,6 +2209,12 @@ namespace Worldsmith.Tests
                 subjects.Add(false);
                 safes.Add(FitSafe);
             }
+            if (_fitLeafSweep && _app.book != null)
+            {
+                var points = new List<Vector3>();
+                _app.book.LeafSweep(_fitLeafLoad, points);
+                if (points.Count > 0) { items.Add(points); subjects.Add(true); safes.Add(FitSafe); }
+            }
         }
 
         /// <summary>The seed sentence on the left page (its words are the seed) or the world's name under it.</summary>
@@ -2251,6 +2269,9 @@ namespace Worldsmith.Tests
                 {
                     if (t == null || t.GetComponentInParent<CardView>() != null || t.GetComponentInParent<VillagerView>() != null) continue;
                     if (island != null && t.transform.IsChildOf(island)) continue;
+                    // The old page on its way over (BookView.LiftOldPage): words the shot before already framed, gone once
+                    // the leaf is upright. Not the book's words to plan, fit or take down.
+                    if (_app.book.OnOldPage(t.transform)) continue;
                     yield return t;
                 }
             if (_app.coachView != null)
@@ -2619,6 +2640,14 @@ namespace Worldsmith.Tests
         private const float MoreWorldLandmarkSeconds = 1.1f;
         private const float LandmarkFrom = 1.45f, LandmarkRise = 0.55f;
         private const float LandmarkLeastPitch = 25f, LandmarkMostPitch = 35f;
+        // Round 12 (V6, 1:31.0): that band, right for the Star Stone, turned the Glass Reef's low look up its spires (round
+        // 11) into a look down on them. A drawn landmark taller than it is wide (TallLandmark: the reef's spires, a peak) is
+        // pushed in on TallLandmarkLower degrees lower, from TallRise, its pitch held to the same band moved down as far;
+        // when no turn from there has it in plain sight with the frame on the desk, it goes back to the usual rise and band.
+        private const float TallLandmarkLower = 12f;
+        private static readonly float TallRise = Mathf.Tan((Mathf.Atan(LandmarkRise) * Mathf.Rad2Deg - TallLandmarkLower) * Mathf.Deg2Rad);
+        /// <summary>The push in's rise now (height over distance): LandmarkRise, or TallRise for a tall landmark.</summary>
+        private float _landmarkRise = LandmarkRise;
         private const float LandmarkNearest = 0.2f, LandmarkFarthest = 0.55f;
         private const float LandmarkContext = 2.2f, LandmarkContextLeast = 0.05f;
         /// <summary>A world with no drawn landmark (a volcano, a peak, crystals) is pushed in on its tallest kind of building.</summary>
@@ -2674,7 +2703,9 @@ namespace Worldsmith.Tests
         /// framed as a subject (FitBook), so it is whole on screen when the ghost hand pinches it at MoreWorldPinchAt: two
         /// pinches on the ribbon (the first arms it, the second turns the page with its sound; the ribbon's own call when no
         /// pinch reaches it from here) clear the page, its leaf lifts and folds over (BookView.TurnToNewPage, filmed at the
-        /// film's own pace), and the world's seed is given as a picked card gives it. The turn is filmed until the next frame
+        /// film's own pace) carrying the old world on it until upright, its whole sweep framed (FitBook, _fitLeafSweep) and
+        /// watched (WatchLeaf, JudgeLeaf: no blank leaf, no leaf out of the frame), and the world's seed is given as a picked
+        /// card gives it. The turn is filmed until the next frame
         /// would show the ink start to bleed (CreationSequence.InkBleedStart); from there the blot runs unfilmed to
         /// MoreWorldCutInto past its end. The rise, wide on <paramref name="camera"/> until the name has been whole in the
         /// frame MoreWorldNameSeconds. Then a push in on the world's landmark (FilmLandmark), with no line up.
@@ -2706,6 +2737,11 @@ namespace Worldsmith.Tests
             HushAllSlips();
             _eachFrame = KeepTurnHandOffWords;
             _fitTabSubject = BookView.NewPageId;
+            // The leaf's whole sweep is framed too, the world it will carry over included (round 12, V5: half the leaf left
+            // the top of the frame), measured now, as the turn's plan is played.
+            _fitLeafSweep = true;
+            _fitLeafLoad = app.book.LeafLoad(out var leafLoad) ? leafLoad : (Bounds?)null;
+            var leaf = new LeafWatch();
             var pinchFrame = Mathf.RoundToInt(MoreWorldPinchAt * Fps);
             var mostFrames = Mathf.RoundToInt(MoreWorldTurnMost * Fps);
             var turnPlan = new ShotPath().Then(MoreWorldTurnMost, turnCamera, true);
@@ -2767,15 +2803,19 @@ namespace Worldsmith.Tests
                     var r = label != null ? label.GetComponent<Renderer>() : null;
                     tabWhole = label != null && r != null && r.enabled && LabelUp(label, out var rect) && Inside(rect, 0f);
                 };
+                Action<int> afterTurnFrame = k => { tabCheck(k); WatchLeaf(leaf); };
                 yield return Shot(1f / Fps, move, mark: i == 0 ? w.Mark : null, fit: true, plan: i == 0 ? turnPlan : null,
-                                  continues: i > 0, afterFrame: tabCheck);
+                                  continues: i > 0, afterFrame: afterTurnFrame);
                 turnFrames++;
             }
             HideGhost();
             _eachFrame = null;
             _fitTabSubject = null;
+            _fitLeafSweep = false;
+            _fitLeafLoad = null;
             if (turnedAt >= 0 && !tabWhole)
                 _subjectFailures.Add($"{w.Mark}: the New page tab was not whole in the frame as the hand pinched it");
+            if (turnedAt >= 0 && !refused) JudgeLeaf(w, leaf);
             if (turnedAt < 0 || refused)
             {
                 director.CreationProgress -= onCreation;
@@ -2872,6 +2912,104 @@ namespace Worldsmith.Tests
             yield return FilmLandmark(w);
         }
 
+        // ---- the New page leaf: the old world goes over on it ----------------------------------------------------------
+        // Round 12 (V5, 1:28.4 and 1:32.8): the old world blinked off a frame before the leaf lifted, so a blank sheet turned,
+        // half of it out of the top of the frame. The app now carries the old page over on the leaf (BookView.LiftOldPage,
+        // TurnToNewPage) and the turn shot frames the leaf's sweep (FitBook, _fitLeafSweep). Each frame of the turn is
+        // measured: in the turn's first half (the leaf short of upright, BookView.OldPageGoesAt) the old world must stand on
+        // the leaf with LeafWorldInside of its screen box in the frame, on every frame but LeafBlankMost; and the leaf's
+        // paper, whole turn long, may leave the frame by more than LeafCutSlack of its box on at most LeafCutMost frames.
+        private const float LeafWorldInside = 0.6f;   // share of the carried world's screen box that must be in the frame
+        private const float LeafWorldLeast = 0.02f;   // and its least height, as a share of the frame's: there, not a speck
+        private const int LeafBlankMost = 1;          // first-half frames the leaf may be filmed without it (the first frame's own lag)
+        private const float LeafCutSlack = 0.02f;     // a sliver of the leaf's box past the edge is not a cut
+        private const int LeafCutMost = 2;            // frames the leaf may be cut
+
+        /// <summary>What the turn's frames showed of the New page leaf (WatchLeaf), for JudgeLeaf.</summary>
+        private sealed class LeafWatch
+        {
+            public int FirstHalf, Carried, Turning, Cut;
+            public float WorstOut, LeastInside = 1f;
+        }
+
+        private readonly List<Vector3> _leafPoints = new List<Vector3>();
+
+        /// <summary>Notes this frame's leaf, if a new page's leaf is turning: see the section's note.</summary>
+        private void WatchLeaf(LeafWatch watch)
+        {
+            var book = _app != null ? _app.book : null;
+            if (book == null || !book.NewPageTurning) return;
+            var e = book.NewPageTurn;
+            watch.Turning++;
+            if (book.LeafPaper != null && book.LeafPaper.enabled && book.LeafPaper.gameObject.activeInHierarchy)
+            {
+                _leafPoints.Clear();
+                AddCorners(book.LeafPaper.bounds, _leafPoints);
+                if (ViewportBox(_leafPoints, out var box))
+                {
+                    var outShare = 1f - InsideShare(box);
+                    watch.WorstOut = Mathf.Max(watch.WorstOut, outShare);
+                    if (outShare > LeafCutSlack) watch.Cut++;
+                }
+            }
+            if (e >= BookView.OldPageGoesAt) return;
+            watch.FirstHalf++;
+            var world = book.OldWorldOnLeaf;
+            if (world == null) return;
+            _leafPoints.Clear();
+            foreach (var r in world.GetComponentsInChildren<Renderer>())
+                if (r != null && r.enabled && r.gameObject.activeInHierarchy && !(r is ParticleSystemRenderer)) AddCorners(r.bounds, _leafPoints);
+            if (!ViewportBox(_leafPoints, out var worldBox)) return;
+            var inside = InsideShare(worldBox);
+            watch.LeastInside = Mathf.Min(watch.LeastInside, inside);
+            if (inside >= LeafWorldInside && worldBox.height >= LeafWorldLeast) watch.Carried++;
+        }
+
+        /// <summary>Logs what the turn showed of the leaf, and fails the film for a blank leaf or one that left the frame.</summary>
+        private void JudgeLeaf(MoreWorld w, LeafWatch watch)
+        {
+            Debug.Log($"[DemoCapture] {w.Mark}: the New page leaf turned on {watch.Turning} frames; the old world stood on it, in the frame, " +
+                      $"on {watch.Carried} of the {watch.FirstHalf} frames of its first half (at worst {watch.LeastInside:P0} of it in the frame); " +
+                      $"the leaf was cut by the frame on {watch.Cut} frames (at worst {watch.WorstOut:P0} of it out).");
+            if (watch.Turning == 0)
+                _subjectFailures.Add($"{w.Mark}: the New page leaf was never filmed turning");
+            else if (watch.Carried < watch.FirstHalf - LeafBlankMost || watch.FirstHalf == 0)
+                _subjectFailures.Add($"{w.Mark}: the New page leaf turned blank: the old world stood on it in the frame on {watch.Carried} " +
+                                     $"of {watch.FirstHalf} frames of the turn's first half");
+            if (watch.Cut > LeafCutMost)
+                _subjectFailures.Add($"{w.Mark}: the New page leaf left the frame on {watch.Cut} of {watch.Turning} frames as it turned " +
+                                     $"(at worst {watch.WorstOut:P0} of it out)");
+        }
+
+        /// <summary>The viewport box (0 to 1 across the frame) round world points in front of the camera; false if none is.</summary>
+        private bool ViewportBox(List<Vector3> points, out Rect box)
+        {
+            box = default;
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            var any = false;
+            foreach (var w in points)
+            {
+                var p = _cam.WorldToViewportPoint(w);
+                if (p.z <= 0f) continue;
+                any = true;
+                x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x);
+                y0 = Mathf.Min(y0, p.y); y1 = Mathf.Max(y1, p.y);
+            }
+            if (!any) return false;
+            box = Rect.MinMaxRect(x0, y0, x1, y1);
+            return true;
+        }
+
+        /// <summary>The share of a viewport box that lies inside the frame (1 for a box with no area inside it).</summary>
+        private static float InsideShare(Rect box)
+        {
+            var area = box.width * box.height;
+            if (area <= 1e-9f) return box.xMin >= 0f && box.xMax <= 1f && box.yMin >= 0f && box.yMax <= 1f ? 1f : 0f;
+            var w = Mathf.Max(0f, Mathf.Min(1f, box.xMax) - Mathf.Max(0f, box.xMin));
+            var h = Mathf.Max(0f, Mathf.Min(1f, box.yMax) - Mathf.Max(0f, box.yMin));
+            return w * h / area;
+        }
+
         /// <summary>
         /// The push in on a more world's landmark (LandmarkOf) for MoreWorldLandmarkSeconds, cut in from the reader's side
         /// nearest the wide shot's own, at the first turn from which the landmark is in plain sight. No line is up in it:
@@ -2896,35 +3034,60 @@ namespace Worldsmith.Tests
             // first in plain sight.
             var turns = new[] { 0f, 15f, -15f, 30f, -30f, 45f, -45f, 60f, -60f, 90f, -90f };
             var yaw = baseYaw;
-            var distance = LandmarkDistance(aim, centre, radius, height, baseYaw);
+            var distance = 0f;
             var clear = false;
             var onDesk = false;
-            for (var pass = 0; pass < 2 && !clear; pass++)
-                foreach (var turn in turns)
-                {
-                    if (pass == 1 && Mathf.Abs(turn) > 45f) break;
-                    var y = baseYaw + turn;
-                    var d = LandmarkDistance(aim, centre, radius, height, y);
-                    if (!LandmarkSeen(LandmarkPlace(aim, y, d), centre, radius, height) ||
-                        !LandmarkSeen(LandmarkPlace(aim, y, d * LandmarkFrom), centre, radius, height)) continue;
-                    var desk = LandmarkOnDesk(aim, y, d) && LandmarkOnDesk(aim, y, d * LandmarkFrom);
-                    if (pass == 0 && !desk) continue;
-                    yaw = y;
-                    distance = d;
-                    clear = true;
-                    onDesk = desk;
-                    break;
-                }
+            // Each pass at the rise now (_landmarkRise): first the turns that keep the frame on the desk, then any in plain sight.
+            void Find(int passes)
+            {
+                yaw = baseYaw;
+                distance = LandmarkDistance(aim, centre, radius, height, baseYaw);
+                clear = onDesk = false;
+                for (var pass = 0; pass < passes && !clear; pass++)
+                    foreach (var turn in turns)
+                    {
+                        if (pass == 1 && Mathf.Abs(turn) > 45f) break;
+                        var y = baseYaw + turn;
+                        var d = LandmarkDistance(aim, centre, radius, height, y);
+                        if (!LandmarkSeen(LandmarkPlace(aim, y, d), centre, radius, height) ||
+                            !LandmarkSeen(LandmarkPlace(aim, y, d * LandmarkFrom), centre, radius, height)) continue;
+                        var desk = LandmarkOnDesk(aim, y, d) && LandmarkOnDesk(aim, y, d * LandmarkFrom);
+                        if (pass == 0 && !desk) continue;
+                        yaw = y;
+                        distance = d;
+                        clear = true;
+                        onDesk = desk;
+                        break;
+                    }
+            }
+            // A tall landmark is looked at from lower (TallLandmarkLower), but only from a turn in plain sight that keeps the
+            // frame on the desk; otherwise from the usual rise, as every other landmark.
+            var tall = TallLandmark(what, radius, height);
+            var lower = 0f;
+            if (tall)
+            {
+                _landmarkRise = TallRise;
+                Find(1);
+                if (clear && onDesk) lower = TallLandmarkLower;
+            }
+            if (lower <= 0f)
+            {
+                _landmarkRise = LandmarkRise;
+                Find(2);
+            }
+            var leastPitch = LandmarkLeastPitch - lower;
+            var mostPitch = LandmarkMostPitch - lower;
+            var landmarkRise = _landmarkRise;
             DropSightColliders();
             var from = distance * LandmarkFrom;
             Action<float> move = t =>
             {
                 var d = Mathf.Lerp(from, distance, Ease(t));
-                OrbitAt(aim, yaw, d, d * LandmarkRise);
+                OrbitAt(aim, yaw, d, d * landmarkRise);
             };
-            // KeepOnDesk may tilt it only as far as LandmarkMostPitch, and draw it in at most half its nearest distance.
-            var rise = Mathf.Atan(LandmarkRise) * Mathf.Rad2Deg;
-            _deskTiltCap = Mathf.Max(0f, LandmarkMostPitch - rise);
+            // KeepOnDesk may tilt it only as far as the band's most, and draw it in at most half its nearest distance.
+            var rise = Mathf.Atan(landmarkRise) * Mathf.Rad2Deg;
+            _deskTiltCap = Mathf.Max(0f, mostPitch - rise);
             _deskInCap = Mathf.Min(DeskMostIn, distance * 0.5f);
             float pitchLeast = float.MaxValue, pitchMost = float.MinValue;
             Action<int> pitch = _ =>
@@ -2935,6 +3098,15 @@ namespace Worldsmith.Tests
             };
             HushAllSlips();
             _eachFrame = HushAllSlips;
+            // The Glass Reef sings out on the push in's first frame, under a soft glass chime: round 12 (V6, 1:31.0) filmed
+            // its slow song moving the spires' brightness about 4%, which nobody could see (BiomeDressing.SingOut).
+            var sang = false;
+            var island = _app.director != null ? _app.director.island : null;
+            if (island != null && island.SingOut(out var songAt))
+            {
+                sang = true;
+                if (_app.sound != null) _app.sound.Glass(songAt);
+            }
             try
             {
                 yield return Shot(MoreWorldLandmarkSeconds, move, afterFrame: pitch);
@@ -2946,20 +3118,34 @@ namespace Worldsmith.Tests
             }
             w.Closing = _ => move(1f);
             w.ClosingFit = false;
+            var low = lower > 0f ? $", a tall landmark looked at {lower:F0} degrees lower" : tall ? ", a tall landmark but no lower turn kept the desk, so from the usual rise" : "";
             Debug.Log($"[DemoCapture] {w.Mark}: pushed in on {what} from yaw {yaw:F0} ({(clear ? "in plain sight" : "no turn clear of the village; straight on")}" +
-                      $"{(clear && !onDesk ? ", no clear turn kept on the desk" : "")}), from {from:F2} m to {distance:F2} m, " +
-                      $"pitched {pitchLeast:F1} to {pitchMost:F1} degrees down.");
-            if (pitchLeast < LandmarkLeastPitch - 0.5f || pitchMost > LandmarkMostPitch + 0.5f)
+                      $"{(clear && !onDesk ? ", no clear turn kept on the desk" : "")}{low}), from {from:F2} m to {distance:F2} m, " +
+                      $"pitched {pitchLeast:F1} to {pitchMost:F1} degrees down{(sang ? $"; its crystals sang out to {Worldsmith.Core.Design.CrystalSing.SwellMost:F1} over {Worldsmith.Core.Design.CrystalSing.SwellRise:F1} s under a glass chime" : "")}.");
+            if (pitchLeast < leastPitch - 0.5f || pitchMost > mostPitch + 0.5f)
                 _subjectFailures.Add($"{w.Mark}: the push in on {what} pitched {pitchLeast:F1} to {pitchMost:F1} degrees down, " +
-                                     $"not {LandmarkLeastPitch:F0} to {LandmarkMostPitch:F0}");
+                                     $"not {leastPitch:F0} to {mostPitch:F0}");
         }
 
         /// <summary>Whether the push in's pose at this yaw and distance keeps every corner of the frame on the desk (or the room isn't open). Moves the camera.</summary>
         private bool LandmarkOnDesk(Vector3 aim, float yaw, float distance)
         {
             if (!_roomOpen || _table == null) return true;
-            OrbitAt(aim, yaw, distance, distance * LandmarkRise);
+            OrbitAt(aim, yaw, distance, distance * _landmarkRise);
             return !CornersPastDesk();
+        }
+
+        /// <summary>
+        /// Whether a push in's landmark is a tall one, looked at from lower (TallLandmarkLower): a drawn landmark (crystal
+        /// spires, a peak) or one taller than it is wide. Never a building (the Star Stone keeps the band that suits it).
+        /// </summary>
+        private bool TallLandmark(string what, float radius, float height)
+        {
+            if (what != "its landmark") return false;
+            var shape = _app.director != null && _app.director.island != null ? _app.director.island.Shape : null;
+            if (shape != null && (shape.Landmark == Worldsmith.Core.Design.Landmark.Crystals || shape.Landmark == Worldsmith.Core.Design.Landmark.Peak))
+                return true;
+            return height > 2f * radius;
         }
 
         /// <summary>How far the camera looks down, degrees below the anchor's level.</summary>
@@ -3025,7 +3211,7 @@ namespace Worldsmith.Tests
         }
 
         private Vector3 LandmarkPlace(Vector3 aim, float yaw, float distance) =>
-            aim + Quaternion.AngleAxis(yaw, _anchor.up) * -_anchor.forward * distance + _anchor.up * (distance * LandmarkRise);
+            aim + Quaternion.AngleAxis(yaw, _anchor.up) * -_anchor.forward * distance + _anchor.up * (distance * _landmarkRise);
 
         /// <summary>
         /// How far out the push in ends at this yaw: as near as LandmarkNearest, drawn back as far as the landmark, top to
@@ -3034,7 +3220,7 @@ namespace Worldsmith.Tests
         /// </summary>
         private float LandmarkDistance(Vector3 aim, Vector3 centre, float radius, float height, float yaw)
         {
-            OrbitAt(aim, yaw, LandmarkNearest, LandmarkNearest * LandmarkRise);
+            OrbitAt(aim, yaw, LandmarkNearest, LandmarkNearest * _landmarkRise);
             var up = _anchor.up;
             var reach = Mathf.Max(radius * LandmarkContext, LandmarkContextLeast);
             var foot = centre - up * (height * 0.5f);
@@ -3046,7 +3232,7 @@ namespace Worldsmith.Tests
                 _pullPoints.Add(centre + up * (height * 0.5f) + side * radius);
             }
             var pull = PullNeeded(_pullPoints, 0.1f);
-            var along = Mathf.Sqrt(1f + LandmarkRise * LandmarkRise);
+            var along = Mathf.Sqrt(1f + _landmarkRise * _landmarkRise);
             return Mathf.Clamp(LandmarkNearest + pull / along, LandmarkNearest, LandmarkFarthest);
         }
 
@@ -3439,12 +3625,31 @@ namespace Worldsmith.Tests
             if (_faithClosing && _faithAskedInClose && FaithQuestionUp && SlipWhole(_faithAskerView)) _faithQuestionSeen++;
             // The slip must carry the answer, not an older line: it went up at or after the answer was given.
             if (!FaithAnswerUp) return;
-            // A soft owl under the answer, once, so the night's payoff has a sound of its own (FolioAudio.NightCall).
-            if (_faithClosing && !_faithOwl && _app != null && _app.sound != null) _faithOwl = _app.sound.NightCall();
+            // The owl under the answer, once, so the night's payoff has a sound of its own (FolioAudio.NightCall). Round 12
+            // (A1, 1:10.3): called at the answer's first frame at the owl's own gain, it was 1.5 dB over the night's median and
+            // went unheard. Now it calls in the gap after the answer's first second (FaithOwlAfter), from the shrine the
+            // tenet raised (so it is panned toward it), at OwlCueGain, about 5 dB over the bed; the film mix's ceiling still
+            // holds it under FilmMix.CeilingDb over the beds.
+            if (_faithClosing && !_faithOwl && _app != null && _app.sound != null)
+            {
+                if (_faithOwlFrom < 0) _faithOwlFrom = _frame + Mathf.RoundToInt(FaithOwlAfter * Fps);
+                else if (_frame >= _faithOwlFrom)
+                {
+                    var island = _app.director != null && _app.director.island != null ? _app.director.island.transform : null;
+                    var shrine = island != null ? NewestShrine(island) : null;
+                    var at = shrine != null ? shrine.position + _anchor.up * 0.06f : Vector3.zero;
+                    _faithOwl = shrine != null ? _app.sound.NightCall(at, FolioAudio.OwlCueGain) : _app.sound.NightCall();
+                    if (_faithOwl)
+                        Debug.Log($"[DemoCapture] Faith: the owl called under the answer at frame {_frame}, {FaithOwlAfter:F1} s after it was up, " +
+                                  $"{(shrine != null ? $"from the shrine \"{shrine.name}\" at gain {FolioAudio.OwlCueGain:F2}" : "from the island's edge (no shrine)")}.");
+                }
+            }
             if (SlipWhole(_faithAnswerer)) _faithSeen++;
         }
 
         private bool _faithOwl;
+        private int _faithOwlFrom = -1; // the frame the owl calls on, once the answer is up (FaithOwlAfter)
+        private const float FaithOwlAfter = 1f;
 
         /// <summary>Whether the asker's slip is up now with the question's words, as the close asked it.</summary>
         private bool FaithQuestionUp =>
