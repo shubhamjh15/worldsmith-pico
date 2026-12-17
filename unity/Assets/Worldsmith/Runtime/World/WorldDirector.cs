@@ -67,6 +67,11 @@ namespace Worldsmith.World
         /// <summary>Set false to freeze the clock, e.g. while the player reads the chronicle.</summary>
         public bool Running { get; set; } = true;
         /// <summary>
+        /// Set to hold the village's turns while the clock runs on: no villager speaks up until it is cleared, and the turn
+        /// due meanwhile starts then. The filmed demo sets it while a line on screen is still being read.
+        /// </summary>
+        public bool HoldTurns { get; set; }
+        /// <summary>
         /// Set while the app is paused or loses focus (headset off, system menu): no clock, no village turns,
         /// and a village turn still waiting on the relay is dropped. A world being written is left to finish.
         /// </summary>
@@ -377,7 +382,7 @@ namespace Worldsmith.World
                 _turn++; // the lost turn may still wake up: it must not apply
             }
 
-            if (!_tickInFlight && Time.time >= _nextTick)
+            if (!_tickInFlight && !HoldTurns && Time.time >= _nextTick)
             {
                 _nextTick = Time.time + tickIntervalSeconds;
                 StartCoroutine(TakeTurn());

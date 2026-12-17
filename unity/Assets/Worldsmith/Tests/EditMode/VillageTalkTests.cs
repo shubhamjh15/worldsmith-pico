@@ -231,6 +231,27 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheOutpostSaysItsLineByTheNameOnItsSignWhenTheSimHasMovedOn()
+        {
+            // Round 13's film: a second crossing begun cleared NewGround, so "Far Table" stood silent under its own sign.
+            var sim = new VillageSimulation(Feast());
+            var bridge = new Expansion("home", "t1", SurfaceKind.Table, LinkKind.Bridge, "Far Table", 1, 2);
+            sim.RecordVillageEvent(ExpansionPlanner.StartedLine(bridge, 1));
+            sim.RecordVillageEvent(ExpansionPlanner.FoundedLine(bridge, 1));
+            var rope = new Expansion("t1", "t2", SurfaceKind.Table, LinkKind.Rope, "Low Shelf", 2, 3);
+            sim.RecordVillageEvent(ExpansionPlanner.StartedLine(rope, 2));
+            Assert.IsNull(sim.NewGround, "the next crossing is still being laid");
+            Assert.IsNull(OfflineVillageBrain.OutpostCall(sim));
+            Assert.AreEqual("Far Table needs a well, I think.", OfflineVillageBrain.OutpostCall(sim, "Far Table"));
+            Assert.AreEqual("Far Table needs a well, I think.", OfflineVillageBrain.OutpostCall(null, " Far Table "), "no sim: the bridge's line");
+            Assert.IsNull(OfflineVillageBrain.OutpostCall(sim, " "));
+            Assert.IsNull(OfflineVillageBrain.OutpostCall(sim, null));
+            // The sign's name wins over the sim's, so the line names the ground on screen.
+            sim.RecordVillageEvent(ExpansionPlanner.FoundedLine(rope, 3));
+            Assert.AreEqual("Far Table needs a well, I think.", OfflineVillageBrain.OutpostCall(sim, "Far Table"));
+        }
+
+        [Test]
         public void ALongGroundNameGivesTheOutpostTheFeastsShortLine()
         {
             var sim = new VillageSimulation(Feast());

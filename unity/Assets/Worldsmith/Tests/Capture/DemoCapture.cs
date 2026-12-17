@@ -23,6 +23,7 @@ using CropSpan = Worldsmith.Core.Design.VerticalCrop.Span;
 using RainOver = Worldsmith.Core.Design.RainOver;
 using SlipMotion = Worldsmith.Core.Design.SlipMotion;
 using FrameVoid = Worldsmith.Core.Design.FrameVoid;
+using SafeTop = Worldsmith.Core.Design.SafeTop;
 
 namespace Worldsmith.Tests
 {
@@ -1270,8 +1271,11 @@ namespace Worldsmith.Tests
                 // for the last shot's view until their next check (the rainbow gate allows a slip two frames on the arc).
                 if (i == 0 && !continues) VillagerView.PlaceSlipsAgain();
                 if (_sound != null) _sound.Follow(_cam.transform, Subject());
-                // Let the app run its frame first (WaitForEndOfFrame never fires in a batch-mode editor).
+                // Let the app run its frame first (WaitForEndOfFrame never fires in a batch-mode editor), its village taking
+                // no turn while a line on screen is still being read (NoteReading).
+                HoldTurnsForReading(_holdForReading);
                 yield return null;
+                HoldTurnsForReading(false);
                 // A speech slip the frame's edge would cut comes down rather than be filmed in half; the page's own words,
                 // hints and tabs keep to the shot's plan (KeepLabelsToPlan).
                 HushCutSlips();
@@ -1842,6 +1846,13 @@ namespace Worldsmith.Tests
         // screen for less than ReadingTime (0.33 s a word, at least 1.5 s). A line that ends by itself, or is replaced by
         // the villager's next line, or comes down mid-shot (HushCutSlips) is not cut by a cut. Shots that end on a line
         // hold for it where they can (the more worlds' wide shots: LinesToRead).
+        // Round 13's film put "Talking about me again, Ilsa?" up whole for 0.4 s before the village's next turn replaced it
+        // with "Listen. Rain on the roofs.", and the gate (cuts only) passed it. Now a line whole on screen when anything
+        // else takes it down (another villager's turn, the speaker's own next line, a hush) before its reading time fails
+        // the film too, unless the same villager says the same words again later (a line the film holds back and says
+        // again: the rainbow's, the stretch's). Lines never whole on screen (chatter out of the frame) are not judged. And
+        // while a line on screen is still being read, the village takes no turns (WorldDirector.HoldTurns, each filmed
+        // frame only), so the next voice waits for it.
         private sealed class LineSeen
         {
             public string Words;
@@ -1854,9 +1865,39 @@ namespace Worldsmith.Tests
         private readonly Dictionary<VillagerView, LineSeen> _lines = new Dictionary<VillagerView, LineSeen>();
         private readonly List<VillagerView> _linesGone = new List<VillagerView>();
         private readonly List<string> _linesCut = new List<string>();
+        private readonly List<(VillagerView who, string words, string note)> _linesDown = new List<(VillagerView, string, string)>();
+        private bool _holdForReading;
         private int _linesSeen, _linesRead;
 
-        /// <summary>Follows each villager's line on screen this frame (before it is written), and notes a line a cut took down unread.</summary>
+        /// <summary>
+        /// Notes a line whole on screen that <paramref name="how"/> took down before its reading time; it fails the film
+        /// at the end unless the same villager says the same words again first.
+        /// </summary>
+        private void NoteLineDown(VillagerView v, LineSeen line, string how)
+        {
+            var name = v != null ? v.name : "a villager";
+            var note = $"{_shotLabel} at frame {_frame}: {name}'s \"{line.Words}\" whole {line.Whole / (float)Fps:F1} s of the " +
+                       $"{line.Need / (float)Fps:F1} s its {ReadingTime.Words(line.Words)} words need, then {how}";
+            _linesDown.Add((v, line.Words, note));
+            Debug.LogWarning($"[DemoCapture] Reading: {note}.");
+            line.Read = true; // judged: counted once
+        }
+
+        private string DownNotes()
+        {
+            var notes = new List<string>();
+            foreach (var d in _linesDown) notes.Add(d.note);
+            return string.Join("; ", notes);
+        }
+
+        /// <summary>The filmed frame's hold on the village's turns while a line on screen is being read (none between frames).</summary>
+        private void HoldTurnsForReading(bool hold)
+        {
+            var director = _app != null ? _app.director : null;
+            if (director != null) director.HoldTurns = hold;
+        }
+
+        /// <summary>Follows each villager's line on screen this frame (before it is written), and notes a line a cut, or anything else, took down unread.</summary>
         private void NoteReading()
         {
             var cut = _frame == _shotStart; // the first frame of a new shot
@@ -1867,7 +1908,11 @@ namespace Worldsmith.Tests
                 if (v == null || !v.Speaking) continue;
                 var words = SpokenWords(v)?.Trim() ?? "";
                 if (_lines.TryGetValue(v, out var seen) && seen.Words == words) continue;
-                // A new line (or the villager's next one, which takes the last one's place: not a cut).
+                // A new line (or the villager's next one, which takes the last one's place: not a cut, but it took the last
+                // one down if that was on screen and unread).
+                if (seen != null && seen.WholeLast && !seen.Read) NoteLineDown(v, seen, "replaced by their next line");
+                // The same words said again by the same villager: the earlier showing is not judged, this one is.
+                _linesDown.RemoveAll(d => d.who == v && d.words == words);
                 _lines[v] = new LineSeen { Words = words, Need = ReadingTime.Frames(words, Fps) };
             }
             _linesGone.Clear();
@@ -1888,6 +1933,8 @@ namespace Worldsmith.Tests
                                      $"words need {line.Need / (float)Fps:F1} s.");
                     line.Read = true; // judged: counted once
                 }
+                else if (line.WholeLast && !up && !line.Read)
+                    NoteLineDown(v, line, v == null ? "its villager was gone" : "taken down mid-shot");
                 if (whole)
                 {
                     if (line.Whole++ == 0) _linesSeen++;
@@ -1897,6 +1944,10 @@ namespace Worldsmith.Tests
                 if (!up) _linesGone.Add(v);
             }
             foreach (var v in _linesGone) _lines.Remove(v);
+            // Held while any line still up has been whole on screen and is not yet read.
+            _holdForReading = false;
+            foreach (var pair in _lines)
+                if (pair.Value.Whole > 0 && !pair.Value.Read) _holdForReading = true;
         }
 
         /// <summary>
@@ -1921,9 +1972,13 @@ namespace Worldsmith.Tests
         {
             Debug.Log($"[DemoCapture] Reading: {_linesSeen} villager lines seen whole on screen, {_linesRead} of them for their reading time " +
                       $"({ReadingTime.PerWord:F2} s a word, at least {ReadingTime.Least:F1} s); {_linesCut.Count} taken down by a cut sooner" +
-                      $"{(_linesCut.Count > 0 ? ": " + string.Join("; ", _linesCut) : "")}.");
+                      $"{(_linesCut.Count > 0 ? ": " + string.Join("; ", _linesCut) : "")}; {_linesDown.Count} taken down sooner otherwise, and not said again" +
+                      $"{(_linesDown.Count > 0 ? ": " + DownNotes() : "")}.");
             if (_linesCut.Count > 0)
                 _subjectFailures.Add($"reading: {_linesCut.Count} villager lines cut before {ReadingTime.PerWord:F2} s a word: {string.Join("; ", _linesCut)}");
+            if (_linesDown.Count > 0)
+                _subjectFailures.Add($"reading: {_linesDown.Count} villager lines taken down before {ReadingTime.PerWord:F2} s a word: " +
+                                     DownNotes());
         }
 
         // ---- no hint at the film's end ---------------------------------------------------------------------------
@@ -5243,6 +5298,18 @@ namespace Worldsmith.Tests
 
         private bool Opening => _frame - _shotStart < OpeningFrames;
 
+        /// <summary>
+        /// Whether a text running into the safe margin is a problem that can fail the film (when it lasts, as any other):
+        /// in the outpost shot, the outpost's own words (its sign) and the line said there. Round 13 passed "Far Table" in
+        /// the top of the frame for 9 frames as a note. Elsewhere it is only noted.
+        /// </summary>
+        private bool SafeAreaFails(TMP_Text t, string kind)
+        {
+            if (_shotName != "outpost") return false;
+            var built = _app != null && _app.director != null ? _app.director.expansion : null;
+            return kind == "slip" || built != null && t.transform.IsChildOf(built.transform);
+        }
+
         private void CheckText()
         {
             if (_frame % TextEvery != 0 && !Opening) return;
@@ -5270,7 +5337,7 @@ namespace Worldsmith.Tests
                 if (outX > 0.02f * rect.width || outY > 0.02f * rect.height)
                     TextProblem(t, kind, "is cut by the frame's edge", serious: Opening || !_leaving.Contains(t));
                 else if (rect.xMin < TextSafe || rect.xMax > 1f - TextSafe || rect.yMin < TextSafe || rect.yMax > 1f - TextSafe)
-                    TextProblem(t, kind, "runs out of the safe area", serious: false);
+                    TextProblem(t, kind, "runs out of the safe area", serious: SafeAreaFails(t, kind));
                 // Hidden: the screen alone can't tell a slip in front of the volcano from one behind it (round 12 filmed
                 // three of the five spoken lines sliced by the island's own houses and peak, and passed them).
                 if (kind != "text")
@@ -6878,6 +6945,32 @@ namespace Worldsmith.Tests
             // Pitched down OutpostPitch degrees as it pushes in, so the dark room past the far table's edge doesn't lie in a
             // band across the top of the frame (rounds 6 to 12).
             _cam.transform.rotation = Quaternion.AngleAxis(OutpostPitch * w, _cam.transform.right) * _cam.transform.rotation;
+            // But never so far that the sign rides up out of the safe area (round 13: "Far Table" in the top 6% of the frame
+            // for 9 frames): lifted back just enough (SafeTop) to keep the board OutpostSignSafe below the top, at most the
+            // whole pitch.
+            var lift = Mathf.Min(OutpostSignLift(), OutpostPitch * w);
+            if (lift > 0f) _cam.transform.rotation = Quaternion.AngleAxis(-lift, _cam.transform.right) * _cam.transform.rotation;
+        }
+
+        /// <summary>The share of the frame's height the outpost's sign keeps clear below the top (the text check's is 3%).</summary>
+        private const float OutpostSignSafe = 0.05f;
+        private readonly List<Vector3> _signCorners = new List<Vector3>();
+
+        /// <summary>Degrees the camera must tilt up for the outpost's sign to sit OutpostSignSafe below the frame's top; 0 with no sign.</summary>
+        private float OutpostSignLift()
+        {
+            var sign = _app != null && _app.director != null && _app.director.expansion != null ? _app.director.expansion.OutpostSign : null;
+            if (sign == null) return 0f;
+            _signCorners.Clear();
+            foreach (var r in sign.GetComponentsInChildren<Renderer>())
+                if (r != null && r.enabled && r.bounds.size.sqrMagnitude > 1e-10f) AddCorners(r.bounds, _signCorners);
+            var lift = 0f;
+            foreach (var c in _signCorners)
+            {
+                var p = _cam.transform.InverseTransformPoint(c);
+                lift = Mathf.Max(lift, SafeTop.LiftDegrees(p.y, p.z, _cam.fieldOfView, OutpostSignSafe));
+            }
+            return lift;
         }
 
         // ---- a line at the outpost ----------------------------------------------------------------------------------
@@ -6901,12 +6994,18 @@ namespace Worldsmith.Tests
         /// <summary>The outpost shot (PushInOnOutpost) with a villager's line said at the outpost: see the section's note.</summary>
         private IEnumerator FilmOutpost(WorldDirector director)
         {
-            var line = Worldsmith.Core.OfflineVillageBrain.OutpostCall(director.Simulation);
+            // The ground's name is the one on the sign the shot looks at (round 13: the sim's NewGround had been cleared by a
+            // later crossing begun, so "Far Table" stood silent under its own sign); the sim's only when there is no sign.
+            var ground = director.expansion != null ? director.expansion.OutpostName : null;
+            if (string.IsNullOrWhiteSpace(ground)) ground = director.Simulation?.NewGround;
+            var line = Worldsmith.Core.OfflineVillageBrain.OutpostCall(director.Simulation, ground);
             var spot = default(Vector2);
             var speaker = line != null ? StandAtOutpost(director, line, out spot) : null;
             if (speaker == null)
             {
-                Debug.LogWarning($"[DemoCapture] Outpost: no villager line at the outpost ({(line == null ? "the new ground has no name" : "no villager or no outpost")}).");
+                var why = $"no villager line at the outpost ({(line == null ? "neither its sign nor the village names the new ground" : "no villager or no outpost")})";
+                Debug.LogWarning($"[DemoCapture] Outpost: {why}.");
+                _subjectFailures.Add($"outpost: {why}");
                 yield return Shot(OutpostSeconds, PushInOnOutpost, at: 3.2f, still: "12-outpost", mark: "outpost", continues: true);
                 yield break;
             }
@@ -6921,7 +7020,8 @@ namespace Worldsmith.Tests
                 PushInOnOutpost(t);
                 if (saidAt < 0 && t >= OutpostSayFrom)
                 {
-                    ready = OutpostLineFits(speaker, line, t);
+                    // A line still being read on screen (the bridge shot's) is not taken down for it before OutpostSayLatest.
+                    ready = OutpostLineFits(speaker, line, t) && !_holdForReading;
                     if (ready || t >= OutpostSayLatest)
                     {
                         HushAllBut(speaker, null);
@@ -6957,11 +7057,16 @@ namespace Worldsmith.Tests
             director.Running = wasRunning;
             var need = ReadingTime.Frames(line, Fps);
             Debug.Log($"[DemoCapture] Outpost: {speaker.name} stood at the outpost ({spot.x:F3}, {spot.y:F3} in its frame) and said \"{line}\" " +
-                      $"{(saidAt >= 0 ? $"{saidAt / (float)Fps:F1} s into the push in ({(ready ? "its slip clear in the frame" : "at the latest, its slip not shown clear")})" : "NEVER")}; " +
+                      $"{(saidAt >= 0 ? $"{saidAt / (float)Fps:F1} s into the push in ({(ready ? "its slip clear in the frame" : "at the latest: its slip not shown clear, or a line still being read")})" : "NEVER")}; " +
                       $"whole on screen {whole / (float)Fps:F1} s of the {need / (float)Fps:F1} s its {ReadingTime.Words(line)} words need; " +
                       $"the shot ran on {runOn / (float)Fps:F1} s at its last pose.");
+            // Round 13 passed a silent outpost on a warning: a line not said, or not read whole, now fails the film.
             if (saidAt < 0 || whole < need || unread)
-                Debug.LogWarning($"[DemoCapture] Outpost: the outpost line was {(saidAt < 0 ? "never said" : "not read whole")} ({whole} of {need} frames).");
+            {
+                var why = $"the outpost line \"{line}\" was {(saidAt < 0 ? "never said" : "not read whole")} ({whole} of {need} frames whole on screen)";
+                Debug.LogWarning($"[DemoCapture] Outpost: {why}.");
+                _subjectFailures.Add($"outpost: {why}");
+            }
         }
 
         /// <summary>

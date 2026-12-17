@@ -368,11 +368,18 @@ namespace Worldsmith.Core
         /// CrossingCalls gives the feast), whatever day it is, as long as the ground has a name. A name too long for a slip
         /// gives the same short line about the crossing that CrossingCalls puts in its place. Null before any ground is named.
         /// </summary>
-        public static string OutpostCall(VillageSimulation sim)
+        public static string OutpostCall(VillageSimulation sim) => OutpostCall(sim, sim?.NewGround);
+
+        /// <summary>
+        /// The same line about the outpost named <paramref name="ground"/>: the name on the outpost's own sign, which outlives
+        /// the sim's NewGround (round 13's film: a later crossing begun cleared it, and "Far Table" stood silent under its sign).
+        /// Null when the name is empty.
+        /// </summary>
+        public static string OutpostCall(VillageSimulation sim, string ground)
         {
-            var g = sim?.NewGround;
+            var g = ground?.Trim();
             if (string.IsNullOrWhiteSpace(g)) return null;
-            var n = string.IsNullOrWhiteSpace(sim.Crossing) ? "bridge" : sim.Crossing;
+            var n = string.IsNullOrWhiteSpace(sim?.Crossing) ? "bridge" : sim.Crossing;
             var over = n == "ladder" ? "up" : n == "rope" ? "down" : "across";
             // Swapped as it is in CrossingCalls, where it stands fifth (an even place).
             return FitOne(WellLine(VillageText.Capital(g)), 4, n, over);
