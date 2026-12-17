@@ -3003,7 +3003,9 @@ namespace Worldsmith.Tests
         /// </summary>
         private const float EndWideNameGoal = 0.04f, EndWideNameLeast = 0.035f;
         /// <summary>Steps along the draw back from the close to the end page's wide that EndRackNear tries.</summary>
-        private const int EndNearSteps = 50;
+        private const int EndNearSteps = 30;
+        /// <summary>Degrees EndRackNear swings each pose round the page's up, through the point between name and island.</summary>
+        private static readonly float[] EndNearOrbits = { 0f, -10f, 10f, -20f, 20f };
         /// <summary>Points along the draw back at which the name is checked whole and level when it is planned.</summary>
         private const int EndRackChecks = 12;
         /// <summary>The most the name's baseline may run off level, degrees, or the film fails.</summary>
@@ -3133,8 +3135,8 @@ namespace Worldsmith.Tests
         /// The draw back from the name's close toward the end page's wide, ending as near the name as keeps the lit island
         /// whole (round 26 drew all the way back to the wide: the name 2.4% of the frame high and leaning 10 degrees, the
         /// island cut by the frame's right edge half the move). Poses are tried along the straight move from the close to
-        /// the wide (EndNearSteps), each also drawn in toward a point on the page between the name and the island and turned
-        /// toward it, and rolled to level the name's baseline; a pose passes with the name whole and clear of the edges
+        /// the wide (EndNearSteps), each also swung round the page's up through a point on the page between the name and the
+        /// island (EndNearOrbits), drawn in toward that point and turned toward it, and rolled to level the name's baseline; a pose passes with the name whole and clear of the edges
         /// (PlanSafe) and the island's box whole and EndIslandInset inside the frame, not over the name. Of those whose name
         /// stands at least EndWideNameGoal high (then EndWideNameLeast, then 3%, then any), the levellest, then the one with
         /// name and island biggest, whose name stays whole all the way there from the close. Eased over EndRackSeconds,
@@ -3154,7 +3156,7 @@ namespace Worldsmith.Tests
             var pivot = Vector3.Lerp(nameMid, islandMid, 0.5f);
             var pos0 = _cam.transform.position;
             var rot0 = _cam.transform.rotation;
-            var found = new List<(Vector3 pos, Quaternion rot, float tall, float tilt, float island, float t)>();
+            var found = new List<(Vector3 pos, Quaternion rot, float tall, float tilt, float island, float t, float swing)>();
             Vector3 fromPos, toPos;
             Quaternion fromRot, toRot;
             var tried = 0;
@@ -3167,11 +3169,16 @@ namespace Worldsmith.Tests
                 wide(1f);
                 toPos = _cam.transform.position;
                 toRot = _cam.transform.rotation;
+                var face = -name.transform.forward; // the page's up: the side its words are read from
                 for (var ti = 0; ti <= EndNearSteps; ti++)
+                for (var oi = 0; oi < EndNearOrbits.Length; oi++)
                 {
                     var t = ti / (float)EndNearSteps;
-                    var basePos = Vector3.Lerp(fromPos, toPos, t);
-                    var baseRot = Quaternion.Slerp(fromRot, toRot, t);
+                    // Swung round the page's up through the point between name and island: toward the name's side the name
+                    // comes nearer and the island stands behind it, so the two sit closer across the frame.
+                    var swing = Quaternion.AngleAxis(EndNearOrbits[oi], face);
+                    var basePos = pivot + swing * (Vector3.Lerp(fromPos, toPos, t) - pivot);
+                    var baseRot = swing * Quaternion.Slerp(fromRot, toRot, t);
                     for (var ki = 0; ki <= 8; ki++)
                     for (var ai = 0; ai <= 2; ai++)
                     {
@@ -3203,13 +3210,13 @@ namespace Worldsmith.Tests
                             var overlapX = Mathf.Min(box.xMax, nameRect.xMax) - Mathf.Max(box.xMin, nameRect.xMin);
                             var overlapY = Mathf.Min(box.yMax, nameRect.yMax) - Mathf.Max(box.yMin, nameRect.yMin);
                             if (overlapX > 0f && overlapY > 0f && overlapX * overlapY > 0.1f * nameRect.width * nameRect.height) { islandMisses++; continue; }
-                            found.Add((pos, rolled, LineTall(name), Mathf.Abs(BaselineTilt(name)), box.height, t));
+                            found.Add((pos, rolled, LineTall(name), Mathf.Abs(BaselineTilt(name)), box.height, t, EndNearOrbits[oi]));
                         }
                     }
                 }
                 foreach (var goal in new[] { EndWideNameGoal, EndWideNameLeast, 0.03f, 0f })
                 {
-                    var pick = new List<(Vector3 pos, Quaternion rot, float tall, float tilt, float island, float t)>();
+                    var pick = new List<(Vector3 pos, Quaternion rot, float tall, float tilt, float island, float t, float swing)>();
                     foreach (var f in found) if (f.tall >= goal) pick.Add(f);
                     if (pick.Count == 0) continue;
                     // The levellest (to a degree), then name and island biggest.
@@ -3229,7 +3236,7 @@ namespace Worldsmith.Tests
                             way = ScreenRect(name, out var r) && Inside(r, TextSafe);
                         }
                         if (!way) { wayMisses++; continue; }
-                        note = $"drawn back {f.t:P0} of the way to the end page's wide and in toward the page, the name's line {f.tall:P1} of the frame high and level to " +
+                        note = $"drawn back {f.t:P0} of the way to the end page's wide, swung {f.swing:F0} degrees round the page and drawn in toward it, the name's line {f.tall:P1} of the frame high and level to " +
                                $"{f.tilt:F1} degrees, the island's box {f.island:P0} of it high and {EndIslandInset:P0} inside; {tried} framings tried, {found.Count} held both";
                         var endP = f.pos;
                         var endR = f.rot;
