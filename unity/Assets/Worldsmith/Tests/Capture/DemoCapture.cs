@@ -2674,6 +2674,25 @@ namespace Worldsmith.Tests
                     if (t != null) yield return t;
         }
 
+        /// <summary>
+        /// What a shot's plan may take down: the book's own words (BookTexts) and, outside the bridge and outpost shots
+        /// (which frame the outpost's sign on purpose and draw back for it), the words standing on the built ground: its sign
+        /// and its name, the live expansion's or the old world's fading away. Round 16's turn shots cut straight in to the
+        /// new page with the old world's "Far Table" sign across the frame's edge and failed the film on the cut's fourth
+        /// frame; a sign the shot's camera would cut is kept off for the shot instead, as a tab is.
+        /// </summary>
+        private IEnumerable<TMP_Text> PlannedTexts()
+        {
+            foreach (var t in BookTexts()) yield return t;
+            if (_shotName == "bridge" || _shotName == "outpost" || _app == null || _app.director == null) yield break;
+            var built = _app.director.expansion;
+            foreach (var t in UnityEngine.Object.FindObjectsByType<TMP_Text>())
+            {
+                if (t == null || t.GetComponentInParent<VillagerView>() != null || t.GetComponentInParent<CardView>() != null) continue;
+                if (built != null && t.transform.IsChildOf(built.transform) || FadingAway(t.transform)) yield return t;
+            }
+        }
+
         // ---- labels per shot ------------------------------------------------------------------------------------
         // Round 6 took a label down at the frame the camera first cut it, so the New page tab and its ribbon popped off
         // mid-shot. Now each shot's labels are decided before its first frame: the shot's whole camera path is played
@@ -2735,7 +2754,7 @@ namespace Worldsmith.Tests
                 Simulate(plan, 0, frame =>
                 {
                     frames++;
-                    foreach (var t in BookTexts())
+                    foreach (var t in PlannedTexts())
                     {
                         if (down.Contains(t) || !LabelUp(t, out var rect)) continue;
                         if (PlanCuts(rect)) { down.Add(t); continue; }
@@ -2921,7 +2940,9 @@ namespace Worldsmith.Tests
                 _hiddenText.Add(r);
             }
             if (quiet) return;
-            Debug.Log($"[DemoCapture] Labels: {_shotName}: {(coach != null ? "hint slip" : tab != null ? "tab" : "page text")} \"{Snippet(t)}\" {why} (frame {_frame}).");
+            var sign = coach == null && tab == null && _app != null && _app.director != null &&
+                       (_app.director.expansion != null && t.transform.IsChildOf(_app.director.expansion.transform) || FadingAway(t.transform));
+            Debug.Log($"[DemoCapture] Labels: {_shotName}: {(coach != null ? "hint slip" : tab != null ? "tab" : sign ? "sign on the built ground" : "page text")} \"{Snippet(t)}\" {why} (frame {_frame}).");
         }
 
         // The wide shots' subjects: frames of a wide shot (FitBook) with the seed sentence on the page, and with the world's
