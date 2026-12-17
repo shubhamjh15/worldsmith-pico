@@ -29,6 +29,22 @@ namespace Worldsmith.Core.Audio
         /// <summary>The playback rate a biome's rise is pitched by (1 is as made).</summary>
         public static float Pitch(string biome) => (float)Math.Pow(2.0, Semitones(biome) / 12.0);
 
+        /// <summary>
+        /// The rise's first sound, the seed's sentence written onto the page (CueKind.Write): 3 dB under the 0.5 it had.
+        /// Round 16 (A1, 0:06.17): it was the film's highest peak above 4 kHz (-6.3 dBFS), a voice the round-15 cuts to the
+        /// whisper, the picked card's scratch and the ticks had missed, and it plays where the film's median is still low.
+        /// </summary>
+        public const float WriteGain = 0.354f;
+
+        /// <summary>The writing's pitch against the scratch as made (before the world's own, Pitch).</summary>
+        public const float WritePitch = 1.1f;
+
+        /// <summary>
+        /// Seconds (as made) the writing swells in over, on a raised cosine (PaperSynth.Writing): long enough that, played at
+        /// WritePitch on the highest-tuned world, it still swells over a tick's FolioSynth.TickAttackSeconds as heard.
+        /// </summary>
+        public static float WriteSwellSeconds => FolioSynth.TickAttackSeconds * WritePitch * Pitch("crystal");
+
         /// <summary>The gain of a rise, given how many worlds rose before it in this sitting.</summary>
         public static float Gain(int risenBefore) => risenBefore <= 0 ? 1f : (float)Math.Pow(10.0, LaterWorldsDb / 20.0);
     }

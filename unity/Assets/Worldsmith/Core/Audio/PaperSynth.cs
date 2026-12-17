@@ -90,6 +90,18 @@ namespace Worldsmith.Core.Audio
             return s;
         }
 
+        /// <summary>
+        /// The seed's sentence being written onto the page as a world rises (FolioAudio's CueKind.Write): the scratch, swelled
+        /// in on a raised cosine over RiseTone.WriteSwellSeconds, so that even pitched up to RiseTone.WritePitch on the
+        /// highest-tuned world it comes in over a tick's 2 ms as heard (round 16, A1).
+        /// </summary>
+        public static float[] Writing(int seed = 1)
+        {
+            var s = Make(PaperSound.Scratch, seed);
+            FolioSynth.Swell(s, SampleRate, RiseTone.WriteSwellSeconds);
+            return s;
+        }
+
         // Bright, short noise with a fast attack: a nib catching the grain. The grain comes and goes over about half a
         // millisecond, not sample by sample, and the whole is rolled off above OneShotTop, so it scratches without the
         // needle-sharp edges a lossy encoder rings past full scale (round 10's encoded film went over on these).

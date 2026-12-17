@@ -45,6 +45,32 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheFirstPagesWritingSwellsInOverTwoMillisecondsAsHeardAndSits3DbLower()
+        {
+            // Round 16 (A1, 0:06.17): the seed written onto the first page was the film's highest peak above 4 kHz.
+            Assert.AreEqual(0.5 * Math.Pow(10.0, -3.0 / 20.0), RiseTone.WriteGain, 0.002, "3 dB under the 0.5 it had");
+            var fastest = RiseTone.WritePitch * RiseTone.Pitch("crystal");
+            Assert.GreaterOrEqual(RiseTone.WriteSwellSeconds / fastest, FolioSynth.TickAttackSeconds - 1e-6,
+                "the swell lasts a tick's 2 ms as heard, even on the highest-tuned world");
+            var swell = (int)(RiseTone.WriteSwellSeconds * PaperSynth.SampleRate);
+            for (var seed = 1; seed <= 3; seed++)
+            {
+                var w = PaperSynth.Writing(seed);
+                var s = PaperSynth.Make(PaperSound.Scratch, seed);
+                Assert.AreEqual(s.Length, w.Length);
+                Assert.AreEqual(0f, w[0], 1e-6f, $"take {seed}");
+                for (var i = 0; i < w.Length; i++)
+                {
+                    Assert.IsFalse(float.IsNaN(w[i]) || float.IsInfinity(w[i]));
+                    Assert.LessOrEqual(Math.Abs(w[i]), Math.Abs(s[i]) + 1e-6f, $"take {seed}: only ever softer than the scratch");
+                    if (i >= swell) Assert.AreEqual(s[i], w[i], 1e-6f, $"take {seed}: the scratch itself after the swell");
+                }
+                var quarter = swell / 4;
+                Assert.Less(w.Take(quarter).Max(Math.Abs), 0.05f * s.Max(Math.Abs), $"take {seed}: still swelling a quarter of the way in");
+            }
+        }
+
+        [Test]
         public void ThePickedCardsScratchSwellsInOverTwoMilliseconds()
         {
             // Round 15 (A2, 0:33.0): the scratch as a whisper card was picked was the film's highest peak above 4 kHz.
