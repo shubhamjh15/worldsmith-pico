@@ -56,7 +56,7 @@ does not meet the rules yet: keep working on the emulator (or a headset) rather 
    `caravan`, about 2.4 s). The film ends on the last world's named page, held 1.5 s (shot `end-page`), with the world's name printed under
    its island, then cuts in on that name for 1.5 s (shot `end-name`), then draws back over 1.2 s to the name with its lit island, held 0.8 s (shot `end-world`), under the closing fade. Pinches and palms go in through the same input path as a tracked hand; no hands are drawn. Sun after
    rain now draws the rainbow the villagers call out, and the cuts carry the app's own sound, recorded in step with
-   the frames (`capture/audio.wav`). This version has been filmed in CI and passed every gate (Dec 18, 10:04 UTC: a 105.2 second film with sound
+   the frames (`capture/audio.wav`). This version has been filmed in CI and passed every gate (Dec 18, 11:27 UTC: a 103.9 second film with sound
    and 23 stills, in the Unity editor, not on a headset; sound at -16 LUFS with a true peak of -2.6 dBTP).
 2. Cut short close-ups from it for shots 1 to 8 (shot 4 without the held thought) and 12, next to the emulator
    footage of the same moment. Caption each one "in-engine render, no passthrough".
