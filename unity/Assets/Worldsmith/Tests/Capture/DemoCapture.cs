@@ -9113,6 +9113,13 @@ namespace Worldsmith.Tests
             (float p, float r, float y, float a, float u) best = (_turnPitch, _turnRange, _turnYaw, _turnAcross, _turnUp);
             var tried = 0;
             var meeting = 0;
+            // Which needs block the poses (round 18: 0 of 94,640 met them all, and the log couldn't say why): how many
+            // poses each need fails, and the most paper any pose reached while meeting every other need. Once one pose meets
+            // them all, the poses that cut something skip their other measures, so the counts are then a floor.
+            var least0 = Worldsmith.Core.Design.TurnFrame.LeastWidth + 0.03f;
+            int failCut = 0, failFloor = 0, failWidth = 0, failAcross = 0, failUp = 0, failPaper = 0;
+            var paperElse = -1f;
+            (float p, float r, float y) paperElsePose = default;
             for (var p = TurnPitchFrom; p <= TurnPitchTo + 1e-3f; p += TurnPitchStep)
             for (var r = TurnRangeFrom; r <= TurnRangeTo + 1e-3f; r += TurnRangeStep)
             for (var y = -TurnYawMost; y <= TurnYawMost + 1e-3f; y += TurnYawStep)
@@ -9145,6 +9152,22 @@ namespace Worldsmith.Tests
                 }
                 tried++;
                 var least = Worldsmith.Core.Design.TurnFrame.LeastWidth + 0.03f;
+                var cuts = miss > 0f;
+                var floorOver = floor > TurnFloorMost;
+                var narrow = leastW < least;
+                var offAcross = offX > TurnSearchAcross;
+                var offUp = offY > TurnSearchUp;
+                if (cuts) failCut++;
+                if (floorOver) failFloor++;
+                if (narrow) failWidth++;
+                if (offAcross) failAcross++;
+                if (offUp) failUp++;
+                if (paper < TurnPaperNeed) failPaper++;
+                if (!cuts && !floorOver && !narrow && !offAcross && !offUp && paper > paperElse)
+                {
+                    paperElse = paper;
+                    paperElsePose = (p, r, y);
+                }
                 var penalty = miss * 100f + Mathf.Max(0f, floor - TurnFloorMost) * 40f + Mathf.Max(0f, least - leastW) * 20f +
                               Mathf.Max(0f, offX - TurnSearchAcross) * 20f + Mathf.Max(0f, offY - TurnSearchUp) * 10f +
                               Mathf.Max(0f, TurnPaperNeed - paper) * 20f;
@@ -9177,6 +9200,12 @@ namespace Worldsmith.Tests
                        $"at {_turnAcross:+0.00;-0.00;0} m across and {_turnUp:+0.00;-0.00;0} m over the page; the book {bestW:P0} wide, " +
                        $"{bestFloor:P1} floor along the edges, its pages {bestPaper:P0} of the frame; {meeting} of {tried} poses met every need" +
                        (edges.Count > 0 ? $"; the pick sits on the grid's edge in {string.Join(", ", edges)}" : "; the pick inside the grid on every axis");
+            Debug.Log($"[DemoCapture] Turn pose needs, {mark}: of {tried} poses, {failCut} cut something FitBook keeps, " +
+                      $"{failFloor} showed over {TurnFloorMost:P0} floor, {failWidth} held the book under {least0:P0} wide, " +
+                      $"{failAcross} put its middle over {TurnSearchAcross:F2} across and {failUp} over {TurnSearchUp:F2} up, " +
+                      $"{failPaper} covered under {TurnPaperNeed:P0} in paper; meeting every need but the paper, the most paper was " +
+                      (paperElse < 0f ? "none (no pose met the others)" :
+                          $"{paperElse:P1} (from {paperElsePose.p:F0} degrees down, {paperElsePose.r:F2} m out, {paperElsePose.y:+0;-0;0} degrees round)") + ".");
             if (meeting > 0) Debug.Log($"[DemoCapture] Turn pose: {line}.");
             else Debug.LogWarning($"[DemoCapture] Turn pose: {line}; none did, so the nearest (FitBook's pull needed {bestMiss:F3} m).");
         }
