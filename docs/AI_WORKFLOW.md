@@ -156,3 +156,17 @@ This project is built with an AI coding agent (Claude Code) working alongside th
   choppy for the trailer as they are.
 - The takes showed the hands hint ("Hold your hands up in front of you") across the whole tour, where no hands are
   needed. The coach now stays quiet while the tour plays.
+
+## Dec 18, round 19 (Claude Code, cloud session)
+
+- A harsh-review pass on the Dec 17 film and emulator takes found that one failing check hid another: the sound
+  check failed the film before the caravan's cut was reported. The film now reports every failure together.
+- The caravan shot ended with a walking villager cut by the frame's side. Villagers near the frame's sides now stand
+  still through that one shot; those in the middle walk on.
+- A bird chirp rang out with the rainbow at the rainbow's level. The mix now lowers a lesser sound while a more
+  important one plays (a new Core test). An earlier change that only measured the chime differently was undone.
+- The APK now carries the commit it was built from, and the app logs it first at launch.
+- The guided tour now turns the page to a second Showcase world after the chronicle, so an emulator take shows the
+  page turn too. It has not run in the emulator yet.
+- Tried and dropped: making the last shot put the island above the name. The shot looks square on to the name so
+  the words read level, and the island sits beside the name on the page, so no framing of that kind can stack them.
