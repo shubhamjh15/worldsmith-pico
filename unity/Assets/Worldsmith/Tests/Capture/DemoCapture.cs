@@ -10373,9 +10373,38 @@ namespace Worldsmith.Tests
                 if (!ViewRect(_heldSlip, out var slip)) { fits = false; continue; }
                 foreach (var w in words)
                     if (Showing(w) && ScreenRect(w, out var rect) && Overlap(slip, rect)) fits = false;
+                // And clear of the world in front of it: round 20's film stood Villager Tobin where the slip hung whole in
+                // the frame but a roof stood over one of its lines for the whole push in (2 of 27 points hidden), so the line
+                // was never read whole. The slip is sampled across its paper, from the film camera, as the text check sees it.
+                if (fits && SlipBehindWorld(who)) fits = false;
             }
             PushInOnOutpost(t);
             return fits;
+        }
+
+        private static readonly float[] SlipSampleAcross = { 0.12f, 0.3f, 0.5f, 0.7f, 0.88f };
+        private static readonly float[] SlipSampleUp = { 0.3f, 0.5f, 0.7f };
+
+        /// <summary>
+        /// Whether anything solid in the world stands between the film camera and the previewed outpost slip
+        /// (_outpostSlip, its corners in order round the paper), sampled over the paper where its words lie. The speaker
+        /// counts only when they stand in front of their own slip, as in HiddenShare.
+        /// </summary>
+        private bool SlipBehindWorld(VillagerView who)
+        {
+            if (_cam == null) return false;
+            _occludersAt = _frame - OccludersEvery; // the speaker has just been stood somewhere new: look the pieces up again
+            RefreshOccluders();
+            var eye = _cam.transform.position;
+            var centre = (_outpostSlip[0] + _outpostSlip[1] + _outpostSlip[2] + _outpostSlip[3]) * 0.25f;
+            var skip = (who.HeadTop - eye).sqrMagnitude > (centre - eye).sqrMagnitude ? who : null;
+            foreach (var v in SlipSampleUp)
+                foreach (var u in SlipSampleAcross)
+                {
+                    var point = Vector3.Lerp(Vector3.Lerp(_outpostSlip[0], _outpostSlip[1], u), Vector3.Lerp(_outpostSlip[3], _outpostSlip[2], u), v);
+                    if (Blocked(eye, point, skip) == true) return true;
+                }
+            return false;
         }
 
         /// <summary>
