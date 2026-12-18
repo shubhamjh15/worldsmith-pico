@@ -11,9 +11,10 @@ This file has two parts: how judges install and run the app, and how we test it 
 > you look at may keep walking instead of stopping. Where v0.2.0 differs, this page says so.
 >
 > **Status:** an early build launched in the PICO Emulator on Dec 13 and showed text and layout problems, which were
-> fixed. Since then a pico-cli 1.0.0 bug has kept the emulator from starting
-> ([known issue](SETUP.md#known-issue-pico-cli-100-emulator-version-label)), so no later build, v0.2.0 included, has
-> run in the emulator, and no build has run on a headset. If anything below doesn't match what you see, the
+> fixed. A pico-cli 1.0.0 bug then kept the emulator from starting
+> ([known issue](SETUP.md#known-issue-pico-cli-100-emulator-version-label)) until Dec 17, when a build of `main` ran
+> the whole locked guided tour in the PICO Emulator in three takes, at about 2.5 frames a second. v0.2.0 itself has
+> not run in the emulator, and no build has run on a headset. If anything below doesn't match what you see, the
 > [Troubleshooting](#troubleshooting) section and a logcat capture help us most.
 
 ### Install (about 5 minutes once the PICO Emulator is set up)
@@ -123,7 +124,7 @@ tracking.
   `[Worldsmith] Guided tour:` line per move, one per gesture a locked tour ignored, and a
   `[Worldsmith] Guided tour stopped: ...` line with the reason whenever the tour stops early. If the
   activity name differs on your build, `adb shell cmd package resolve-activity --brief com.shubhamjh15.worldsmith`
-  prints it. Not yet run in the emulator.
+  prints it. Ran start to finish in the PICO Emulator on Dec 17, in three takes.
 
 ### Troubleshooting
 
@@ -142,9 +143,9 @@ tracking.
 | --- | --- | --- |
 | Relay (TypeScript) | `cd relay && npm ci && npm run typecheck && npm test` (47 tests, Node 22.18+) | `relay/test/` |
 | Showcase worlds | Validated by the same code that checks live AI output, with zero repairs allowed | `relay/test/showcase.test.ts` |
-| Core (C#) | `dotnet test tools/core-tests` (557 tests) here and in CI, and the Unity Test Runner (EditMode) on the laptop | `unity/Assets/Worldsmith/Tests/EditMode/` |
+| Core (C#) | `dotnet test tools/core-tests` (562 tests) here and in CI, and the Unity Test Runner (EditMode) on the laptop | `unity/Assets/Worldsmith/Tests/EditMode/` |
 | In-engine capture | A PlayMode test plays the demo in the real scene and records it (no passthrough): the island rising, a gaze, a whisper sent through the same input path as a pinch, rain over a building, sun, night, the bridge and outpost on days 2 and 3, and the chronicle. An earlier version ran in CI on Dec 15 and passed (a 66 second film and 13 stills, no sound). It now also records the sound in step with the frames (`capture/audio.wav`), which the workflow lays under both cuts, and films the rainbow (cap12, Dec 15). Since then: a take that clips, sticks, drops out or sits off zero is refused for the clean frame-locked mix, the master removes DC and holds the true peak under -3 dBTP at -16 LUFS (2 dB of headroom for the AAC encoder, which the workflow also measures and backs off from), and the workflow fails on a true peak over -1 dBTP or a waveform stuck for over 20 ms; the film logs every text that leaves the 94% safe area or overlaps a slip or card (`[DemoCapture] Text`). That version has run: on Dec 17 CI filmed 106.8 seconds with sound and 23 stills, and passed. Since then the film crossfades every splice and fails on a click at a cut, trims any 100 ms of the finished mix over +7 dB above the film's median and fails over +7.5 dB, and names its loudest windows by sound; that has not run yet | `.github/workflows/capture.yml` |
-| Emulator | `pico-cli` install, launch, 60 second stability capture, screenshots, logcat, perf trace each milestone. An early build ran once on Dec 13; blocked since by the pico-cli 1.0.0 bug | your laptop |
+| Emulator | `pico-cli` install, launch, 60 second stability capture, screenshots, logcat, perf trace each milestone. An early build ran once on Dec 13; after the pico-cli 1.0.0 bug, a build of `main` ran the whole guided tour on Dec 17 | your laptop |
 
 ### Manual checklist before each release
 

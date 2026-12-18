@@ -89,8 +89,8 @@ full table is in [TESTING.md](TESTING.md#gestures). In the Editor: click = pinch
 
 `.github/workflows/apk.yml` builds `Worldsmith.apk` and Pocket Orbit's `PocketOrbit.apk` on GitHub Actions
 with GameCI's Unity builder (Unity 6000.6.12f1, Android), using each app's own build script, so both APKs
-are arm64 builds for the headset. Unity 6.6 removed the x86_64 Android target, so the PICO Emulator is meant to
-run the same arm64 APK. A cloud-built APK has not run in the emulator yet (see the known issue above). The APKs appear as downloads on the run's page.
+are arm64 builds for the headset. Unity 6.6 removed the x86_64 Android target, so the PICO Emulator runs
+the same arm64 APK; the Dec 17 emulator runs used one. The APKs appear as downloads on the run's page.
 
 It needs a Unity Personal licence as three repository secrets (Settings > Secrets and variables > Actions):
 `UNITY_LICENSE` (the whole text of `C:\ProgramData\Unity\Unity_lic.ulf` from a PC signed in to Unity Hub),

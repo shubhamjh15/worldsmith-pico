@@ -74,7 +74,7 @@ on real tables and floors from PICO's scene capture, or on paper plateaus beside
 ## Status
 > **Verified**
 > - The v0.2.0 APK (arm64, 47 MB) builds in the cloud from a clean checkout and is published as a GitHub release.
-> - 557 Core tests and 47 relay tests pass; CI runs them on every push that touches them.
+> - 562 Core tests and 47 relay tests pass; CI runs them on every push that touches them.
 > - An early build launched in the PICO Emulator on the developer's laptop on Dec 13. Its screenshots showed text
 >   errors and layout problems, which were fixed.
 > - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough. The longer capture passed
@@ -85,9 +85,10 @@ on real tables and floors from PICO's scene capture, or on paper plateaus beside
 > **Not verified yet**
 > - The capture now crossfades every cut in its soundtrack, trims the loudest moments of the mix and saves four
 >   more stills. That version has not run yet.
-> - Since that first run, a pico-cli 1.0.0 bug has kept the emulator from starting, so no later build, v0.2.0
->   included, has run in the emulator, and no build has run on a headset. Passthrough, hand, eye, controller and
->   room input are untested on PICO.
+> - After that first run a pico-cli 1.0.0 bug kept the emulator from starting until Dec 17, when a build of `main`
+>   ran the whole locked guided tour in the PICO Emulator in three takes, with no step skipped. v0.2.0 itself has
+>   not run in the emulator, and no build has run on a headset. Passthrough, hand, eye, controller and room input
+>   are untested on PICO.
 > - v0.2.0 is older than `main`. Since it, `main` turns passthrough on at launch and on every resume, declares
 >   controllers and hands instead of hands only, turns on eye tracking, asks for the spatial-data permission before
 >   reading the room, asks for 90 Hz where offered, keeps the village turn from stalling and drops the mouse
@@ -103,7 +104,7 @@ table that have a life of their own. We wanted both, in paper.
 
 ![Worldsmith architecture: headset app, Core simulation, offline brain, optional relay to Claude, CI](media/architecture.svg)
 
-**Worldsmith.Core.** Plain C# with no Unity references, so its 557 tests run in Unity and on .NET 8 in CI: the
+**Worldsmith.Core.** Plain C# with no Unity references, so its 562 tests run in Unity and on .NET 8 in CI: the
 simulation and village story, the ink-to-island timeline, gestures, the room expansion, faith and gaze. **The AI
 proposes, the simulation decides:** Claude says *"Mara walks to the Long Pier"*; the simulation checks the pier
 exists, plans the path and runs the clock. Bad output is repaired or dropped, never fatal.
@@ -147,7 +148,7 @@ In the app, Claude Sonnet (worlds) and Claude Haiku (village turns) run through 
 ## Accomplishments that we're proud of
 - The ink-to-island moment: a sentence becomes a place in about nine seconds, picture and sound on one timeline.
 - A village that acts on your whispers, leaves the book and turns what you do into scripture.
-- No art pipeline: every mesh, the shader and every sound come from code, and 604 tests cover the logic.
+- No art pipeline: every mesh, the shader and every sound come from code, and 609 tests cover the logic.
 
 ## What we learned
 - Give a frontier model a strict schema and a simulation the last word, and it can drive something live safely.

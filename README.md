@@ -50,11 +50,11 @@ offline village brain; Claude runs inside the app only in a build configured wit
 ## Status
 
 > **Verified:** the [v0.2.0 APK](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0) (arm64, 47 MB)
-> builds in the cloud from a clean checkout. 557 Core tests and 47 relay tests pass, and CI runs them on every push
+> builds in the cloud from a clean checkout. 562 Core tests and 47 relay tests pass, and CI runs them on every push
 > that touches them. An early build launched in the PICO Emulator on the developer's laptop on Dec 13; its
 > screenshots showed text errors and layout problems, which were fixed. The demo plays in the real Unity scene in a
 > CI PlayMode capture (no passthrough). On Dec 17 a build of `main` ran the whole locked guided tour in the PICO
-> Emulator three times in a row, with no step skipped: the world rises, a villager is whispered to, rain and sun,
+> Emulator in three takes, with no step skipped: the world rises, a villager is whispered to, rain and sun,
 > time runs, the chronicle opens and closes. The emulator renders that build at about 2.5 frames a second on the
 > developer's laptop, so its recordings are proof that it runs, not smooth footage.
 >
@@ -142,7 +142,7 @@ which the app doesn't call yet). See [docs/RELAY.md](docs/RELAY.md).
 
 ### Core simulation (no Unity needed)
 ```bash
-dotnet test tools/core-tests   # 557 tests; .NET 8 SDK; compiles Core with C# 9 like Unity
+dotnet test tools/core-tests   # 562 tests; .NET 8 SDK; compiles Core with C# 9 like Unity
 ```
 
 ### App

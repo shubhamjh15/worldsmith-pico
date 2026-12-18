@@ -2,7 +2,7 @@
 
 | Dates (2026-27) | Milestone | Done when |
 | --- | --- | --- |
-| Dec 13 to 15 | Setup | Repo live, toolchain installed with the official setup prompt, Worldsmith running in the PICO Emulator (partly done: an early build launched on Dec 13 and its problems were fixed; later runs are blocked by a pico-cli 1.0.0 bug, see [SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label)) |
+| Dec 13 to 15 | Setup | Repo live, toolchain installed with the official setup prompt, Worldsmith running in the PICO Emulator (done: an early build launched on Dec 13 and its problems were fixed; after a pico-cli 1.0.0 bug, see [SETUP.md](SETUP.md#known-issue-pico-cli-100-emulator-version-label), a build of `main` ran the whole guided tour on Dec 17) |
 | Dec 16 to 22 | Vertical slice | Island placed on a table, pinch works, one villager walks and thinks through the relay |
 | Dec 23 to Jan 4 | AI systems | Relay deployed so the director builds worlds live, 4 to 6 villagers with memory and events, optional Tripo hero models |
 | Jan 5 to 15 | Polish | Toon shading, creation sequence, VFX, spatial audio, onboarding, chronicle, time scrubbing |
@@ -34,13 +34,13 @@
 - Two ribbons: "New page" (two presses within 3 seconds, so nothing wipes by accident) and "Chronicle"
 - The island lifts 6 cm off the page on paper struts
 - The village story: whispers become errands (help, mischief, wonder), goals finish, rain breaks droughts, sun after
-  rain makes a rainbow, gifts are found; 557 Core tests
+  rain makes a rainbow, gifts are found; 562 Core tests
 - Headset settings: fixed foveated rendering on, mixed reality capture off, pause on focus loss, re-placement after
   a recenter
 - Docs diagrams drawn by hand in SVG ([architecture](media/architecture.svg), [gestures](media/gestures.svg))
 
 ## Not done yet
-- Run the current app end to end in the PICO Emulator (blocked by the pico-cli 1.0.0 emulator version-label bug) and on a headset
+- Run the current app on a headset (the guided tour ran end to end in the PICO Emulator on Dec 17, at about 2.5 frames a second)
 - Tune gesture thresholds on PICO hand tracking, and profile frame rate and draw calls
 - Deploy the relay, so a typed sentence becomes a new world instead of opening a Showcase world
 - Load Tripo hero models in the app (the relay route exists; the app doesn't call it)
