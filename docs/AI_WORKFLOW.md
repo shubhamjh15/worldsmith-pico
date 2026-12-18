@@ -170,3 +170,10 @@ This project is built with an AI coding agent (Claude Code) working alongside th
   page turn too. It has not run in the emulator yet.
 - Tried and dropped: making the last shot put the island above the name. The shot looks square on to the name so
   the words read level, and the island sits beside the name on the page, so no framing of that kind can stack them.
+- The rule behind the hands hint moved out of the Unity code into Core, so it can be tested without a headset. Seven
+  new tests cover it, among them that 90 seconds of a tour with no hands never shows it.
+- The vertical cut no longer crops the page turns to the empty page the old world leaves behind, or crops the bridge
+  off its own shot: both keep the whole frame instead, letterboxed.
+- The bridge's plank knocks rang louder than the chimes. They now sit a step under them.
+- The search for the page-turn camera angle now says which of its needs no angle could meet, so the next round can
+  fix the cause rather than guess at it.
