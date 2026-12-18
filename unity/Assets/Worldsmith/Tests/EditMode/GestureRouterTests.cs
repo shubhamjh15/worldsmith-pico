@@ -18,7 +18,7 @@ namespace Worldsmith.Tests
             var r = new GestureRouter();
             Assert.AreEqual(IntentKind.Whisper, r.Route(Gesture.PinchTap, Villager, 0, 0).Kind);
             Assert.AreEqual(IntentKind.Inspect, r.Route(Gesture.PinchTap, Farm, 0, 0).Kind);
-            Assert.AreEqual(IntentKind.OpenChronicle, r.Route(Gesture.PinchTap, Book, 0, 0).Kind);
+            Assert.AreEqual(IntentKind.TouchBook, r.Route(Gesture.PinchTap, Book, 0, 0).Kind);
             Assert.AreEqual(IntentKind.StartWriting, r.Route(Gesture.PinchTap, new HandTarget { Kind = TargetKind.Quill }, 0, 0).Kind);
             Assert.IsTrue(r.Route(Gesture.PinchTap, HandTarget.Nothing, 0, 0).IsNone);
         }
@@ -116,7 +116,7 @@ namespace Worldsmith.Tests
             var quill = new HandTarget { Kind = TargetKind.Quill };
             Assert.AreEqual(IntentKind.PickCard, r.Route(Gesture.PinchHold, card, 0.8f, 0, moved: 0.01f).Kind);
             Assert.AreEqual("Forgive Bo.", r.Route(Gesture.PinchHold, card, 0.8f, 0).Target.Id);
-            Assert.AreEqual(IntentKind.OpenChronicle, r.Route(Gesture.PinchHold, Book, 0.8f, 0).Kind);
+            Assert.AreEqual(IntentKind.TouchBook, r.Route(Gesture.PinchHold, Book, 0.8f, 0).Kind);
             Assert.AreEqual(IntentKind.StartWriting, r.Route(Gesture.PinchHold, quill, 0.8f, 0, moved: GestureRouter.TapSlop).Kind);
             Assert.IsTrue(r.Route(Gesture.PinchHold, card, 0.8f, 0, moved: 0.08f).IsNone, "a hand that wandered off is not a tap");
             Assert.IsTrue(r.Route(Gesture.PinchHold, card, 0.2f, 0).IsNone, "too short to be a hold");

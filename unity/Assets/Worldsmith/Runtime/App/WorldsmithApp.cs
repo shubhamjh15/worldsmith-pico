@@ -300,14 +300,14 @@ namespace Worldsmith.App
             _fallback.Acted();
             // The chronicle and a new page are learned only when they really happen (a pinch on the atlas
             // or a first swipe does neither), and a backwards stretch moves no time.
-            if (intent.Kind != IntentKind.OpenChronicle && intent.Kind != IntentKind.NewWorld
+            if (intent.Kind != IntentKind.TouchBook && intent.Kind != IntentKind.NewWorld
                 && !(intent.Kind == IntentKind.TimeScrub && intent.Amount < 0f))
                 Learn(intent.Kind);
             // A new page needs two presses in a row; anything else in between starts it over.
             if (!WantsNewPage(intent)) _newPage.Disarm();
 
             // The comfort ribbon works in every state: it turns the setting on or off and says what it does.
-            if (intent.Kind == IntentKind.OpenChronicle && intent.Target.Id == BookView.ComfortId)
+            if (intent.Kind == IntentKind.TouchBook && intent.Target.Id == BookView.ComfortId)
             {
                 Comfort.Enabled = !Comfort.Enabled;
                 book.ShowNote(Comfort.Enabled ? AppNotes.ComfortOn : AppNotes.ComfortOff);
@@ -318,7 +318,7 @@ namespace Worldsmith.App
             switch (Flow.State)
             {
                 case ExperienceState.Closed:
-                    if (intent.Kind == IntentKind.OpenChronicle) { Flow.OpenBook(); PageSound(); } // a pinch on the cover opens the book
+                    if (intent.Kind == IntentKind.TouchBook) { Flow.OpenBook(); PageSound(); } // a pinch on the cover opens the book
                     break;
 
                 case ExperienceState.Open:
@@ -332,8 +332,8 @@ namespace Worldsmith.App
 
                 case ExperienceState.Reading:
                     if (intent.Kind == IntentKind.NewWorld) { book.NextChroniclePage(-1); PageSound(); } // swipe turns back through history
-                    else if (intent.Kind == IntentKind.OpenChronicle && intent.Target.Id == BookView.NewPageId) RequestNewPage();
-                    else if (intent.Kind == IntentKind.OpenChronicle) { Flow.CloseChronicle(); PageSound(); } // pinch the ribbon or the page to close
+                    else if (intent.Kind == IntentKind.TouchBook && intent.Target.Id == BookView.NewPageId) RequestNewPage();
+                    else if (intent.Kind == IntentKind.TouchBook) { Flow.CloseChronicle(); PageSound(); } // pinch the ribbon or the page to close
                     break;
             }
         }
@@ -341,7 +341,7 @@ namespace Worldsmith.App
         /// <summary>Whether this intent asks for a new page in the current state.</summary>
         private bool WantsNewPage(PlayerIntent intent)
         {
-            var ribbon = intent.Kind == IntentKind.OpenChronicle && intent.Target.Id == BookView.NewPageId;
+            var ribbon = intent.Kind == IntentKind.TouchBook && intent.Target.Id == BookView.NewPageId;
             if (Flow.State == ExperienceState.Living) return ribbon || intent.Kind == IntentKind.NewWorld;
             if (Flow.State == ExperienceState.Reading) return ribbon;
             return false;
@@ -484,18 +484,18 @@ namespace Worldsmith.App
                     director.FastForward(intent.Amount);
                     Believe(IntentKind.TimeScrub, day);
                     break;
-                case IntentKind.OpenChronicle when intent.Target.Id == BookView.ChronicleId:
+                case IntentKind.TouchBook when intent.Target.Id == BookView.ChronicleId:
                     // Only the Chronicle ribbon opens it: a pinch on the page around the island is not a request.
                     Flow.OpenChronicle();
                     PageSound();
                     _coach?.Observe(CoachStep.Chronicle);
                     SaveLearned();
                     break;
-                case IntentKind.OpenChronicle when intent.Target.Id == BookView.NewPageId:
+                case IntentKind.TouchBook when intent.Target.Id == BookView.NewPageId:
                 case IntentKind.NewWorld:
                     RequestNewPage();
                     break;
-                case IntentKind.OpenChronicle:
+                case IntentKind.TouchBook:
                     break; // the atlas page itself: nothing to do
             }
         }

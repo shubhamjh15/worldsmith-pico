@@ -21,7 +21,11 @@ namespace Worldsmith.Core.Interaction
 
     public enum TargetKind { None, Villager, Structure, Ground, Book, Quill, Card }
 
-    public enum IntentKind { None, Whisper, Inspect, Rain, Sun, TimeScrub, NewWorld, OpenChronicle, StartWriting, PlaceGift, PickCard, Watch }
+    /// <summary>
+    /// What a gesture means. TouchBook is a pinch on the book itself, its cover, a page or a ribbon: what it does (open the
+    /// book, open or close the chronicle, turn to a new page) depends on the target's Id and the experience's state.
+    /// </summary>
+    public enum IntentKind { None, Whisper, Inspect, Rain, Sun, TimeScrub, NewWorld, TouchBook, StartWriting, PlaceGift, PickCard, Watch }
 
     public struct HandTarget
     {
@@ -146,7 +150,7 @@ namespace Worldsmith.Core.Interaction
                 case TargetKind.Structure:
                     return Intent(IntentKind.Inspect, target, 0f, null);
                 case TargetKind.Book:
-                    return Intent(IntentKind.OpenChronicle, target, 0f, null);
+                    return Intent(IntentKind.TouchBook, target, 0f, null);
                 case TargetKind.Quill:
                     return Intent(IntentKind.StartWriting, target, 0f, null);
                 case TargetKind.Card:

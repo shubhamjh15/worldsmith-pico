@@ -189,15 +189,15 @@ namespace Worldsmith.App
                     Inject(new RawGesture { Gesture = Gesture.TwoHandStretch, Magnitude = GuidedTour.ScrubArm, Ray = Down(island) });
                     return Inject(new RawGesture { Gesture = Gesture.TwoHandStretch, Magnitude = GuidedTour.ScrubPull, Ray = Down(island) }) == IntentKind.TimeScrub;
                 case TourMove.OpenChronicle:
-                    return Pinch(Ribbon(BookView.ChronicleId), IntentKind.OpenChronicle) && app.Flow.State == ExperienceState.Reading;
+                    return Pinch(Ribbon(BookView.ChronicleId), IntentKind.TouchBook) && app.Flow.State == ExperienceState.Reading;
                 case TourMove.CloseChronicle:
-                    return Pinch(Ribbon(BookView.ChronicleId), IntentKind.OpenChronicle) && app.Flow.State != ExperienceState.Reading;
+                    return Pinch(Ribbon(BookView.ChronicleId), IntentKind.TouchBook) && app.Flow.State != ExperienceState.Reading;
                 case TourMove.NewPage:
                     // The first pinch only arms the ribbon (the book asks for a second): the world stays.
-                    return Pinch(Ribbon(BookView.NewPageId), IntentKind.OpenChronicle) && app.Flow.State == ExperienceState.Living;
+                    return Pinch(Ribbon(BookView.NewPageId), IntentKind.TouchBook) && app.Flow.State == ExperienceState.Living;
                 case TourMove.TurnPage:
                     // The second, inside the window, turns the page; a miss (the window ran out) armed it again for the retry.
-                    return Pinch(Ribbon(BookView.NewPageId), IntentKind.OpenChronicle) && app.Flow.State != ExperienceState.Living;
+                    return Pinch(Ribbon(BookView.NewPageId), IntentKind.TouchBook) && app.Flow.State != ExperienceState.Living;
                 case TourMove.PickAnotherWorld:
                     if (app.Flow.State != ExperienceState.Open) return true;
                     return Pinch(AnotherSeedCard(), IntentKind.PickCard);

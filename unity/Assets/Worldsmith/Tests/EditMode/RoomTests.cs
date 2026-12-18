@@ -302,9 +302,9 @@ namespace Worldsmith.Tests
         public void NonDeedsAreIgnored()
         {
             var f = new Faith();
-            Assert.IsNull(f.Record(IntentKind.OpenChronicle, 1));
+            Assert.IsNull(f.Record(IntentKind.TouchBook, 1));
             Assert.AreEqual(0, f.Devotion);
-            Assert.AreEqual(0, f.Count(IntentKind.OpenChronicle));
+            Assert.AreEqual(0, f.Count(IntentKind.TouchBook));
         }
 
         [Test]
@@ -350,8 +350,8 @@ namespace Worldsmith.Tests
             Assert.IsNull(f.Record(IntentKind.Sun, 2));
             Assert.AreEqual(1, f.Tenets.Count);
             // Other deeds still need their three times, and a wonder can't be made of a non-deed.
-            f.Wonder(IntentKind.OpenChronicle, "the book");
-            Assert.IsFalse(f.WonderPending(IntentKind.OpenChronicle));
+            f.Wonder(IntentKind.TouchBook, "the book");
+            Assert.IsFalse(f.WonderPending(IntentKind.TouchBook));
             Assert.IsNull(f.Record(IntentKind.Rain, 2));
         }
 

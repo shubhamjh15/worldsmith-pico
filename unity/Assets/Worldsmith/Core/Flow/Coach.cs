@@ -106,7 +106,7 @@ namespace Worldsmith.Core.Flow
         }
 
         /// <summary>
-        /// Something the player just did. Learns the matching step, shown or not. OpenChronicle and NewWorld
+        /// Something the player just did. Learns the matching step, shown or not. TouchBook and NewWorld
         /// count only when the caller means them (the chronicle really opened, a new page really turned).
         /// </summary>
         public void Observe(IntentKind kind)
@@ -119,7 +119,7 @@ namespace Worldsmith.Core.Flow
                 case IntentKind.Sun: Learn(CoachStep.Sun); break;
                 case IntentKind.Watch: Learn(CoachStep.Look); break;
                 case IntentKind.TimeScrub: Learn(CoachStep.TimeScrub); break;
-                case IntentKind.OpenChronicle: Learn(CoachStep.Chronicle); break;
+                case IntentKind.TouchBook: Learn(CoachStep.Chronicle); break;
                 case IntentKind.NewWorld: Learn(CoachStep.NewPage); break;
             }
             _idle = 0f;

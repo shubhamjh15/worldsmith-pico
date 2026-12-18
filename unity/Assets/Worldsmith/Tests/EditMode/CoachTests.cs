@@ -159,7 +159,7 @@ namespace Worldsmith.Tests
             Assert.IsNull(c.Showing, "the old lesson steps aside");
             Wait(c, 4f);
             Assert.AreEqual("They wrote about you. Pinch the Chronicle ribbon to read it.", c.Showing);
-            c.Observe(IntentKind.OpenChronicle);
+            c.Observe(IntentKind.TouchBook);
             Assert.IsNull(c.Showing);
             Assert.AreEqual(CoachStep.Whisper, c.Step, "back to the lesson that was waiting");
         }
