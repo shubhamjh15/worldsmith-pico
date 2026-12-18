@@ -134,7 +134,7 @@ tracking.
 | No passthrough (black behind the book) | From v0.3.0 the log says `[Worldsmith] Passthrough on (launch)` at start and again on each resume; send us that part of the log. v0.2.0 relies on the project setting alone and never turns see-through on from code. |
 | Black screen after launch | Give it a few seconds to load. If it stays black, quit the app and launch it again, then capture logcat (below). |
 | Old build or odd behaviour | Reinstall over the old one: `adb uninstall com.shubhamjh15.worldsmith`, then install again as above. |
-| See what the app reports | `adb logcat -s Unity` shows Unity's log; the app's own log lines start with `[Worldsmith]`. Filter for it with `adb logcat -s Unity \| grep Worldsmith` (macOS, Linux) or `adb logcat -s Unity \| findstr Worldsmith` (Windows). |
+| See what the app reports | `adb logcat -s Unity` shows Unity's log; the app's own log lines start with `[Worldsmith]`. Filter for it with `adb logcat -s Unity \| grep Worldsmith` (macOS, Linux) or `adb logcat -s Unity \| findstr Worldsmith` (Windows). The first, `[Worldsmith] Build ...`, names the version and the commit the APK was built from (builds from Dec 18 on). |
 | Check the download | Compare the file's SHA-256 with the value in the notes of the release you downloaded: `certutil -hashfile Worldsmith.apk SHA256` (Windows) or `shasum -a 256 Worldsmith.apk` (macOS, Linux). |
 
 ## While building
