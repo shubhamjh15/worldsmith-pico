@@ -19,8 +19,12 @@ namespace Worldsmith.Core.Audio
         /// <summary>The film's top beats (the glass, the owl): at the ceiling, dB under it.</summary>
         public const double TopDb = 0.0;
 
-        /// <summary>A beat a step under the top (the rainbow's shimmer), dB under the ceiling.</summary>
-        public const double StepDb = 1.0;
+        /// <summary>
+        /// A beat a step under the top (the rainbow's shimmer), dB under the ceiling. Round 19 measured a chime's tenth shared
+        /// with the rainbow at +5.8 dB, 1 dB under the glass, with this line at 1 dB: the shimmer stood beside the top beats
+        /// rather than under them, so the step is 2.5 dB, between the top and the chimes.
+        /// </summary>
+        public const double StepDb = 2.5;
 
         /// <summary>
         /// The chimes, a rise's sounds and the island's small life, dB under the ceiling: round 16 (A2) asked for the notice

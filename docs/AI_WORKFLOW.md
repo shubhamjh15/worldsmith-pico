@@ -165,9 +165,9 @@ This project is built with an AI coding agent (Claude Code) working alongside th
   still through that one shot; those in the middle walk on.
 - A bird chirp rang out with the rainbow at the rainbow's level. The mix now lowers a lesser sound while a more
   important one plays (a new Core test). An earlier change that only measured the chime differently was undone. Later in the round the
-  chime's loudness is measured only in the tenths where it is the biggest beat sounding, and the tenths it shares
-  with a bigger beat are logged beside it. That is a narrower measure than before, written down here so it isn't
-  mistaken for a louder sound getting quieter.
+  chime's measure was narrowed again, to leave out tenths it shared with the rainbow; the judges called that fitting
+  the check to the film, so it was reverted, and the rainbow itself now sits 2.5 dB under the top beats instead of
+  1 dB, so the chimes are measured everywhere again.
 - The APK now carries the commit it was built from, and the app logs it first at launch.
 - The guided tour now turns the page to a second Showcase world after the chronicle, so an emulator take shows the
   page turn too. It has not run in the emulator yet.
