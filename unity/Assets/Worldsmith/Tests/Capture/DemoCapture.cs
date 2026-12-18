@@ -10395,6 +10395,7 @@ namespace Worldsmith.Tests
             if (_cam == null) return false;
             _occludersAt = _frame - OccludersEvery; // the speaker has just been stood somewhere new: look the pieces up again
             RefreshOccluders();
+            if (FlagOverSlip()) return true;
             var eye = _cam.transform.position;
             var centre = (_outpostSlip[0] + _outpostSlip[1] + _outpostSlip[2] + _outpostSlip[3]) * 0.25f;
             var skip = (who.HeadTop - eye).sqrMagnitude > (centre - eye).sqrMagnitude ? who : null;
@@ -10405,6 +10406,39 @@ namespace Worldsmith.Tests
                     if (Blocked(eye, point, skip) == true) return true;
                 }
             return false;
+        }
+
+        private readonly List<Vector3> _flagBox = new List<Vector3>(8);
+
+        /// <summary>
+        /// Whether the settlers' flag, where it stands once planted (ExpansionView.TryOutpostFlag), would stand between the
+        /// film camera and the previewed outpost slip (_heldSlip, as OutpostLineFits laid it). Round 21's film chose Villager
+        /// Tobin's spot before the flag was planted; the bearer planted it during the push in, its pennant over "well".
+        /// The pole and the pennant are each taken as a box round them, the pennant reaching either way from the pole.
+        /// </summary>
+        private bool FlagOverSlip()
+        {
+            var built = _app.director.expansion;
+            if (built == null || _heldSlip.Count == 0 || !built.TryOutpostFlag(out var foot, out var pole, out var down, out var reach)) return false;
+            if (!ViewRect(_heldSlip, out var slip)) return false;
+            var eye = _cam.transform.position;
+            var centre = Vector3.zero;
+            foreach (var c in _heldSlip) centre += c;
+            centre /= _heldSlip.Count;
+            if ((foot + Vector3.up * pole - eye).sqrMagnitude >= (centre - eye).sqrMagnitude) return false;
+            const float margin = 0.002f;
+            return FlagBoxOver(slip, foot, 0f, pole + margin, 0.0015f + margin)
+                || FlagBoxOver(slip, foot, pole - down - margin, pole + margin, reach + margin);
+        }
+
+        private bool FlagBoxOver(Rect slip, Vector3 foot, float from, float to, float reach)
+        {
+            _flagBox.Clear();
+            foreach (var h in new[] { from, to })
+                for (var dx = -1; dx <= 1; dx += 2)
+                    for (var dz = -1; dz <= 1; dz += 2)
+                        _flagBox.Add(foot + new Vector3(dx * reach, h, dz * reach));
+            return ViewRect(_flagBox, out var box) && Overlap(slip, box);
         }
 
         /// <summary>

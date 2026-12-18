@@ -309,6 +309,23 @@ namespace Worldsmith.World
             return true;
         }
 
+        /// <summary>
+        /// Where the settlers' flag stands at the latest outpost once planted (FlagJob), whether or not it has been planted
+        /// yet: its foot, its pole's height and how far its pennant reaches out from the pole. A recording that frames a
+        /// line at the outpost before the flag is planted keeps the line clear of it (round 21's film: the pennant was
+        /// planted over a villager's words mid-shot). False with no outpost.
+        /// </summary>
+        public bool TryOutpostFlag(out Vector3 foot, out float pole, out float pennantDown, out float reach)
+        {
+            var c = _founded;
+            if (c == null || c.Outpost == null || c.Flag == null) { foot = default; pole = pennantDown = reach = 0f; return false; }
+            foot = c.FlagPlanted >= 0f ? c.FlagTo : OutpostPoint(c, FlagAt);
+            pole = FlagPole;
+            pennantDown = Pennant.y;
+            reach = Pennant.x;
+            return true;
+        }
+
         /// <summary>The name on the latest outpost's sign (what TryOutpost stands at), or null when there is none.</summary>
         public string OutpostName => _founded != null && _founded.Outpost != null ? _founded.OutpostName : null;
 
