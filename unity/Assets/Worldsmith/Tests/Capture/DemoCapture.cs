@@ -2582,12 +2582,13 @@ namespace Worldsmith.Tests
         /// and the island's footprint; <paramref name="subjects"/> says, item by item, which are the shot's subjects
         /// (FitSubject: the seed sentence and the world's name), and <paramref name="safes"/> the margin each keeps.
         /// </summary>
-        private void FitItems(List<List<Vector3>> items, List<bool> subjects, List<float> safes)
+        private void FitItems(List<List<Vector3>> items, List<bool> subjects, List<float> safes, List<string> names = null)
         {
             _fitLeafItem = null;
             items.Clear();
             subjects.Clear();
             safes.Clear();
+            names?.Clear();
             foreach (var id in new[] { BookView.NewPageId, BookView.ChronicleId })
             {
                 var tab = Ribbon(id);
@@ -2595,7 +2596,7 @@ namespace Worldsmith.Tests
                 var points = new List<Vector3>();
                 foreach (var r in tab.GetComponentsInChildren<Renderer>())
                     if (r.enabled && (r.name == "Tag" || r.GetComponent<TMP_Text>() != null)) AddCorners(r.bounds, points);
-                if (points.Count > 0) { items.Add(points); subjects.Add(id == _fitTabSubject); safes.Add(FitLabelSafe); }
+                if (points.Count > 0) { items.Add(points); subjects.Add(id == _fitTabSubject); safes.Add(FitLabelSafe); names?.Add($"the {id} tab"); }
             }
             var island = _app.director != null ? _app.director.island : null;
             var texts = new List<TMP_Text>(BookTexts());
@@ -2609,7 +2610,7 @@ namespace Worldsmith.Tests
                 var r = t.GetComponent<Renderer>();
                 if (r == null || !r.enabled || !Showing(t)) continue;
                 var points = new List<Vector3>();
-                if (TextCorners(t, points)) { items.Add(points); subjects.Add(FitSubject(t)); safes.Add(FitLabelSafe); }
+                if (TextCorners(t, points)) { items.Add(points); subjects.Add(FitSubject(t)); safes.Add(FitLabelSafe); names?.Add($"text \"{t.name}\""); }
             }
             if (island != null && island.gameObject.activeInHierarchy)
             {
@@ -2620,12 +2621,13 @@ namespace Worldsmith.Tests
                 items.Add(points);
                 subjects.Add(false);
                 safes.Add(FitSafe);
+                names?.Add("the island");
             }
             if (_fitLeafSweep && _app.book != null)
             {
                 var points = new List<Vector3>();
                 _app.book.LeafSweep(_fitLeafLoad, points);
-                if (points.Count > 0) { items.Add(points); subjects.Add(true); safes.Add(FitSafe); _fitLeafItem = points; }
+                if (points.Count > 0) { items.Add(points); subjects.Add(true); safes.Add(FitSafe); _fitLeafItem = points; names?.Add("the leaf's sweep"); }
             }
         }
 
@@ -9160,8 +9162,12 @@ namespace Worldsmith.Tests
             var cam = _cam.transform;
             var pos = cam.position;
             var rot = cam.rotation;
-            FitItems(_fitItems, _fitSubjects, _fitSafes);
+            var itemNames = new List<string>();
+            FitItems(_fitItems, _fitSubjects, _fitSafes, itemNames);
             var items = new List<List<Vector3>>(_fitItems);
+            // Round 19's judges (V3): 85,789 of 94,640 poses cut something FitBook keeps, and the log could not say what.
+            // Each pose that cuts counts against the item it cuts most (the one that binds it).
+            var bindsCut = new int[items.Count];
             var safes = new List<float>(_fitSafes);
             var room = _roomOpen && _table != null;
             float bestScore = float.MaxValue, bestW = 0f, bestFloor = 0f, bestMiss = 0f, bestPaper = 0f;
@@ -9183,11 +9189,17 @@ namespace Worldsmith.Tests
             {
                 _turnPitch = p; _turnRange = r; _turnYaw = y; _turnAcross = a; _turnUp = u;
                 float miss = 0f, floor = 0f, leastW = 1f, mostW = 0f, offX = 0f, offY = 0f, paper = 1f;
+                var worstItem = -1;
                 for (var end = 0; end < 2; end++)
                 {
                     PlaceTurn(end);
-                    for (var k = 0; k < items.Count; k++) miss = Mathf.Max(miss, PullNeeded(items[k], safes[k]));
+                    for (var k = 0; k < items.Count; k++)
+                    {
+                        var need = PullNeeded(items[k], safes[k]);
+                        if (need > miss) { miss = need; worstItem = k; }
+                    }
                 }
+                if (miss > 0f && worstItem >= 0) bindsCut[worstItem]++;
                 // Once a pose has met every need, one that cuts something can't be chosen: skip the rest of its measures.
                 if (meeting > 0 && miss > 0f) { tried++; continue; }
                 for (var end = 0; end < 2; end++)
@@ -9261,6 +9273,12 @@ namespace Worldsmith.Tests
                       $"{failPaper} covered under {TurnPaperNeed:P0} in paper; meeting every need but the paper, the most paper was " +
                       (paperElse < 0f ? "none (no pose met the others)" :
                           $"{paperElse:P1} (from {paperElsePose.p:F0} degrees down, {paperElsePose.r:F2} m out, {paperElsePose.y:+0;-0;0} degrees round)") + ".");
+            var binding = new List<string>();
+            for (var k = 0; k < bindsCut.Length; k++)
+                if (bindsCut[k] > 0) binding.Add($"{(k < itemNames.Count ? itemNames[k] : $"item {k}")} {bindsCut[k]}");
+            binding.Sort((x, y2) => int.Parse(y2.Substring(y2.LastIndexOf(' ') + 1)).CompareTo(int.Parse(x.Substring(x.LastIndexOf(' ') + 1))));
+            Debug.Log($"[DemoCapture] Turn pose cuts, {mark}: what binds the poses that cut something, most first: " +
+                      (binding.Count > 0 ? string.Join(", ", binding) : "nothing") + ".");
             if (meeting > 0) Debug.Log($"[DemoCapture] Turn pose: {line}.");
             else Debug.LogWarning($"[DemoCapture] Turn pose: {line}; none did, so the nearest (FitBook's pull needed {bestMiss:F3} m).");
         }

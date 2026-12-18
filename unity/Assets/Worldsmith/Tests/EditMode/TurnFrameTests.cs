@@ -14,8 +14,10 @@ namespace Worldsmith.Tests
             Assert.IsFalse(TurnFrame.WideEnough(TurnFrame.Width(0.41f, 0.93f)));
             Assert.IsFalse(TurnFrame.Centred(0.41f, 0.93f, 0.30f, 0.70f));
             Assert.IsTrue(TurnFrame.Meets(0.16f, 0.84f, 0.22f, 0.70f), "68% wide, its middle a little low");
-            // Round 16's second film: 55% to 62% wide, 0.18 to 0.20 low with the leaf's room above.
-            Assert.IsTrue(TurnFrame.Meets(0.2f, 0.8f, 0.1f, 0.5f), "60% wide, 0.2 low");
+            // Round 16's second film: 55% to 62% wide, 0.18 to 0.20 low with the leaf's room above. Round 19 asked 65%.
+            Assert.IsFalse(TurnFrame.Meets(0.2f, 0.8f, 0.1f, 0.5f), "60% wide: under the 65% round 19 asked for");
+            // The films since round 18: 68% to 70% wide, 0.21 to 0.22 low.
+            Assert.IsTrue(TurnFrame.Meets(0.155f, 0.845f, 0.09f, 0.49f), "69% wide, 0.21 low");
         }
 
         [Test]

@@ -14,9 +14,10 @@ namespace Worldsmith.Core.Design
         /// The least share of the frame's width the book must fill. The judges asked 65%; round 16's second film measured
         /// what the turn can reach while the leaf's whole sweep, the New page tab and the page's words stay in the frame:
         /// 55% to 62% (the push in held short by them on every frame). 55% is the floor that still fails round 16's 52%
-        /// book adrift on the desk; the push still aims for AimWidth.
+        /// book adrift on the desk; the push still aims for AimWidth. Round 19's judges asked for the 65% again: the push in
+        /// has held the book at 68% to 70% in every passing film since round 18, so the floor is raised to what was asked.
         /// </summary>
-        public const float LeastWidth = 0.55f;
+        public const float LeastWidth = 0.65f;
         /// <summary>What the push in aims for: a little over LeastWidth, so the turn's own drift never dips under it.</summary>
         public const float AimWidth = 0.68f;
         /// <summary>How far the book's middle may sit from the frame's middle across, as a share of the frame's width.</summary>
