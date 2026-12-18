@@ -25,3 +25,5 @@ capture/
 # Python
 __pycache__/
 *.pyc
+# Written into the APK by WorldsmithBuild, removed after
+unity/Assets/Worldsmith/Resources/BuildStamp.txt*

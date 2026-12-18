@@ -30,19 +30,56 @@ public static class WorldsmithBuild
         EditorUserBuildSettings.buildAppBundle = false;
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
 
-        var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+        // The commit and time go into the APK (Resources/BuildStamp), and the app logs them at launch, so a logcat or a
+        // recording says which build it is (round 18's judges: the emulator takes couldn't be tied to a commit).
+        File.WriteAllText(StampPath, $"{Commit()} built {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC");
+        AssetDatabase.ImportAsset(StampPath);
+        BuildReport report;
+        try
         {
-            scenes = scenes,
-            locationPathName = output,
-            target = BuildTarget.Android,
-            targetGroup = BuildTargetGroup.Android,
-            options = BuildOptions.None,
-        });
+            report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = scenes,
+                locationPathName = output,
+                target = BuildTarget.Android,
+                targetGroup = BuildTargetGroup.Android,
+                options = BuildOptions.None,
+            });
+        }
+        finally
+        {
+            AssetDatabase.DeleteAsset(StampPath);
+        }
 
         var s = report.summary;
         var apk = new FileInfo(output);
         Debug.Log($"[WorldsmithBuild] {s.result}: {apk.FullName} ({(apk.Exists ? apk.Length / (1024 * 1024) : 0)} MB APK, {s.totalErrors} errors, {s.totalTime.TotalSeconds:0} s)");
         if (s.result != BuildResult.Succeeded) throw new Exception($"Android build {s.result} with {s.totalErrors} errors.");
+    }
+
+    private const string StampPath = "Assets/Worldsmith/Resources/BuildStamp.txt";
+
+    /// <summary>The commit being built: CI's GITHUB_SHA, else git's HEAD, else "unknown commit".</summary>
+    private static string Commit()
+    {
+        var sha = Environment.GetEnvironmentVariable("GITHUB_SHA");
+        if (string.IsNullOrEmpty(sha))
+        {
+            try
+            {
+                var git = new System.Diagnostics.ProcessStartInfo("git", "rev-parse HEAD")
+                {
+                    RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
+                };
+                using (var p = System.Diagnostics.Process.Start(git))
+                {
+                    sha = p.StandardOutput.ReadToEnd().Trim();
+                    p.WaitForExit(5000);
+                }
+            }
+            catch (Exception) { sha = null; }
+        }
+        return string.IsNullOrEmpty(sha) ? "unknown commit" : $"commit {sha.Substring(0, Math.Min(7, sha.Length))}";
     }
 
     private static string Arg(string name)

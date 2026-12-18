@@ -188,6 +188,9 @@ namespace Worldsmith.App
             Physics.simulationMode = SimulationMode.Script;
             // Release builds: plain log lines without a stack trace each (collecting one costs time on every Debug.Log).
             if (!Debug.isDebugBuild) Application.SetStackTraceLogType(LogType.Log, StackTraceLogType.None);
+            // Which build this is, first in the log (WorldsmithBuild writes the stamp into the APK).
+            var stamp = Resources.Load<TextAsset>("BuildStamp");
+            Debug.Log($"[Worldsmith] Build {Application.version}, {(stamp != null ? stamp.text.Trim() : "an editor run (no build stamp)")}.");
 
             if (relaySettings == null) relaySettings = Resources.Load<RelaySettings>("RelaySettings");
             // Everything is paper: one Folio material, tinted per object.
