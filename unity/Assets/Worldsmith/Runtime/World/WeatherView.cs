@@ -310,8 +310,8 @@ namespace Worldsmith.World
         }
 
         /// <summary>
-        /// Makes this frame's drops: each starts at a random point under the cloud, but only where the island has
-        /// something to land on, and lives exactly as long as its fall, a hair into the paper it hits; its splash
+        /// Makes this frame's drops: each starts at a random point under the cloud, but only over the island's land
+        /// (never the sea sheet, whose drops fell past the island's side), and lives exactly as long as its fall, a hair into the paper it hits; its splash
         /// ring is queued for the moment it lands. Without an island, drops just fall a cloud's height and fade.
         /// </summary>
         private void EmitDrops(float dt)
@@ -332,7 +332,7 @@ namespace Worldsmith.World
                     if (space != null)
                     {
                         var local = space.InverseTransformPoint(start);
-                        if (!island.SurfaceAt(local, out var surface)) continue;
+                        if (!island.OverLand(local) || !island.SurfaceAt(local, out var surface)) continue;
                         var landLocal = new Vector3(local.x, surface, local.z);
                         land = space.TransformPoint(landLocal);
                         fall = start.y - land.y;

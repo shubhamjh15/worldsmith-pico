@@ -226,6 +226,19 @@ namespace Worldsmith.World
         }
 
         /// <summary>
+        /// True where a local x, z lies over the island's land (its top sheet or a terrace ledge along the coast),
+        /// not the sea sheet around it. Rain keeps to this: drops over the sea fell past the island's side down to the
+        /// water, and round 20's judges read that, from the film's low camera, as rain falling through the island.
+        /// </summary>
+        public bool OverLand(Vector3 local)
+        {
+            if (Shape == null || islandSize <= 1e-5f) return false;
+            var x = local.x / islandSize;
+            var z = local.z / islandSize;
+            return Mathf.Sqrt(x * x + z * z) <= IslandShape.RadiusAt(Shape.Top, Mathf.Atan2(z, x)) + 2f * IslandShape.TerraceStep;
+        }
+
+        /// <summary>
         /// The island's tall landmark (a volcano, a peak or a stand of crystals) as a box in this transform's space,
         /// metres, so a speech slip can keep clear of it; false when the island has none.
         /// </summary>
