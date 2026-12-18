@@ -324,14 +324,19 @@ namespace Worldsmith.Tests
             var top = LoudestOf(mastered, median, n => BeatLevel.Under(n) == BeatLevel.TopDb);
             // Round 18 (the film of 7e6ea11): the chimes' loudest tenth was a bird at 0:47.8, ringing out with the rainbow at
             // the rainbow's level. The mix now ducks a lesser beat under a more important one sounding with it (FilmMix.Play's
-            // line), so the chimes are measured everywhere, as heard.
-            var under = LoudestOf(mastered, median, n => BeatLevel.Under(n) == BeatLevel.ChimeDb);
+            // line). Round 19 (the film of 5c5b14a) ducked the sun chime there, and the tenth still measured +5.8 dB: the
+            // rainbow's own shimmer, a step under the top by design, not the chime. So the chimes are measured where they are
+            // the most important beat sounding (BeatLevel.WindowUnder), and a tenth they share with the rainbow counts as the
+            // rainbow's; how loud they are with it is logged beside.
+            var under = LoudestOf(mastered, median, n => BeatLevel.Under(n) == BeatLevel.ChimeDb, BeatLevel.ChimeDb);
+            var shared = LoudestOf(mastered, median, n => BeatLevel.Under(n) == BeatLevel.ChimeDb);
             var was = before.db > 0.0 ? $"{before.db:+0.0} dB {MeterName(before.meter)} at {Clock(before.frame)}" : "nothing";
             Debug.Log($"[DemoCapture] Sound: beats by intent: the loudest before was {was}; {held} windows over their beat's line " +
                       $"lowered to it (the glass and the owl at +{MixCeiling.OverDb - BeatLevel.TopDb:0} dB, the rainbow " +
                       $"{BeatLevel.StepDb:0.0} dB under, the chimes and the rises' pops {BeatLevel.ChimeDb:0.0} dB under); {_mix.Ducked} sounds ducked under a more important beat sounding with them. On the mono fold-down: " +
                       $"the top beats' loudest tenth {Over(top)}; the chimes' and pops' {Over(under)}" +
-                      $"{(top.count > 0 && under.count > 0 ? $"; {top.db - under.db:0.0} dB between" : "")}.");
+                      $"{(top.count > 0 && under.count > 0 ? $"; {top.db - under.db:0.0} dB between" : "")}" +
+                      $"{(shared.count > 0 && shared.db > under.db + 0.05 ? $"; with the tenths they share with a bigger beat, {Over(shared)}" : "")}.");
             // Each top beat on its own (round 17, A1: the log said "the glass and the owl at +7 dB" while the glass, measured
             // alone, came in at +3.4, under the sun chime: the loudest of the two was the owl's).
             var glass = LoudestOf(mastered, median, n => n == "Glass");
@@ -360,9 +365,11 @@ namespace Worldsmith.Tests
 
         /// <summary>
         /// The loudest tenth of a second, on the mono fold-down against <paramref name="median"/>, in which one of the named
-        /// one-shots sounds, each measured over its own span: (dB, first frame, how many played, the one it was).
+        /// one-shots sounds, each measured over its own span: (dB, first frame, how many played, the one it was). With
+        /// <paramref name="onTop"/>, only tenths whose most important beat (BeatLevel.WindowUnder) sits on that line count.
         /// </summary>
-        private (double db, int frame, int count, string name) LoudestOf(float[] mastered, double median, System.Func<string, bool> which)
+        private (double db, int frame, int count, string name) LoudestOf(float[] mastered, double median, System.Func<string, bool> which,
+                                                                         double? onTop = null)
         {
             var best = (db: double.NegativeInfinity, frame: 0, count: 0, name: "");
             var frames = mastered.Length / 2;
@@ -375,8 +382,14 @@ namespace Worldsmith.Tests
                 if (to - from < Tenth) continue;
                 var span = new float[(to - from) * 2];
                 System.Array.Copy(mastered, from * 2, span, 0, span.Length);
-                var loudest = MixCeiling.Loudest(span, 2, _rate, median, MixCeiling.Meter.Mono, 1);
-                if (loudest.Count > 0 && loudest[0].db > best.db) best = (loudest[0].db, from + loudest[0].frame, best.count, name);
+                var loudest = MixCeiling.Loudest(span, 2, _rate, median, MixCeiling.Meter.Mono, onTop.HasValue ? 64 : 1, 0.05);
+                foreach (var w in loudest)
+                {
+                    var at = from + w.frame;
+                    if (onTop.HasValue && System.Math.Abs(BeatLevel.WindowUnder(_shots, at, at + Tenth) - onTop.Value) > 1e-6) continue;
+                    if (w.db > best.db) best = (w.db, at, best.count, name);
+                    break; // sorted loudest first
+                }
             }
             if (double.IsNegativeInfinity(best.db)) best.db = 0.0;
             return best;
