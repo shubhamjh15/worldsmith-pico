@@ -9165,6 +9165,8 @@ namespace Worldsmith.Tests
         // gate is 6%: room for the shot's own pans); the book's middle within TurnSearchAcross and TurnSearchUp of the frame's
         // (the gate's 0.10 and 0.22, less room for the drift); and the book as near AimWidth wide as that leaves.
         private const float TurnFloorMost = 0.04f, TurnSearchAcross = 0.07f, TurnSearchUp = 0.18f;
+        // How far inside the gate itself a pose that meets no other need must still keep the book (SearchTurnPose).
+        private const float TurnGateRoom = 0.015f;
 
         /// <summary>
         /// Finds where the turn shot looks from: every pose in the grid above, held to the needs above at both ends of the
@@ -9252,6 +9254,13 @@ namespace Worldsmith.Tests
                 var penalty = miss * 100f + Mathf.Max(0f, floor - TurnFloorMost) * 40f + Mathf.Max(0f, least - leastW) * 20f +
                               Mathf.Max(0f, offX - TurnSearchAcross) * 20f + Mathf.Max(0f, offY - TurnSearchUp) * 10f +
                               Mathf.Max(0f, TurnPaperNeed - paper) * 20f;
+                // Past the film's own gates (TurnFrame's width and centring, a little inside them for the shot's push), a
+                // pose costs far more than any shortfall in paper: round 21's search, with no pose meeting every need, traded
+                // centring for paper and picked a pose whose book sat 0.23 low, and the gate (0.22) failed the film.
+                var gatePenalty = Mathf.Max(0f, offY - (Worldsmith.Core.Design.TurnFrame.CentreMostUp - TurnGateRoom)) +
+                                  Mathf.Max(0f, offX - (Worldsmith.Core.Design.TurnFrame.CentreMostAcross - TurnGateRoom)) +
+                                  Mathf.Max(0f, Worldsmith.Core.Design.TurnFrame.LeastWidth + TurnGateRoom - leastW);
+                penalty += gatePenalty * 500f;
                 float score;
                 if (penalty <= 0f)
                 {
