@@ -22,6 +22,11 @@ so this is the one stretch that happens on your laptop. It takes two prompts.
 What it installs: Unity 6.6 (6000.6.x) with Android Build Support, `pico-cli`, the Unity CLI, the
 PICO OS 6 Unity SDK (`com.bytedance.pico.xr`) and the standalone PICO Emulator.
 
+A note on the Unity version. Worldsmith is built and tested on the Unity 6.6 that the setup installs (6000.6.12f1 in CI).
+On Dec 17 a PICO engineer said in the PICO developer Discord that Unity 6.3 LTS is the version PICO's QA has tested
+across every mode of the PICO Unity SDK, and that 6.7 isn't supported yet. So if the SDK misbehaves on 6.6, 6.3 LTS
+is the fallback to try. Worldsmith hasn't been built on 6.3, so treat that route as untested.
+
 ## Step 2: turn the repo into the Worldsmith app
 
 In the same Claude Code chat, paste the prompt below. It reuses everything Step 1 installed.
