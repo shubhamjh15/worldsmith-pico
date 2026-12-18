@@ -1286,6 +1286,7 @@ namespace Worldsmith.Tests
             GhostHand.ViewCamera = null;
             Time.captureFramerate = 0;
             Time.timeScale = 1f;
+            FilmShadows(false);
             // The soundtrack is written even when it is flawed (to listen to); then a flawed one fails the test here.
             // A flawed soundtrack's failure waits for the others (round 18: the sound's Assert.Fail came first and hid the
             // caravan's cut in the same film), so one film names every failure.
@@ -1386,6 +1387,8 @@ namespace Worldsmith.Tests
             _viewer.nearClipPlane = 0.01f;
             _viewer.farClipPlane = TableSize * 1.5f;
             _viewer.targetTexture = new RenderTexture(32, 32, 16);
+
+            FilmShadows(true);
 
             _frameRt = new RenderTexture(FrameW, FrameH, 24, RenderTextureFormat.ARGB32) { antiAliasing = 8 };
             _stillRt = new RenderTexture(StillW, StillH, 24, RenderTextureFormat.ARGB32) { antiAliasing = 8 };
@@ -3114,6 +3117,57 @@ namespace Worldsmith.Tests
         private const float EndNameNearest = 0.08f, EndNameDrift = 0.04f;
         /// <summary>How steeply the name's close looks down on the page, degrees up off its plane.</summary>
         private const float EndNameLook = 62f;
+
+        /// <summary>
+        /// The main light's shadow map for the film: FilmShadowResolution texels over two cascades, the nearer FilmShadowSplit
+        /// of the shadow distance, in place of the headset's one 1024 map over 1.2 m. At that map a texel was about 2 mm, a
+        /// villager a handful of them, so in the low caravan close (round 21, 2905 to 2975) a villager's shadow fell across a
+        /// roof as a staircase of dark slats. Set by name on the active pipeline asset (the capture's assembly does not
+        /// reference URP), each skipped with a note where the asset has no such setting, and put back when the film is done:
+        /// in the editor the asset is the project's own.
+        /// </summary>
+        private void FilmShadows(bool on)
+        {
+            var asset = (object)QualitySettings.renderPipeline ?? GraphicsSettings.currentRenderPipeline;
+            if (asset == null) return;
+            if (on)
+            {
+                _shadowsWere.Clear();
+                Swap(asset, "mainLightShadowmapResolution", FilmShadowResolution);
+                Swap(asset, "shadowCascadeCount", 2);
+                Swap(asset, "cascade2Split", FilmShadowSplit);
+                Debug.Log($"[DemoCapture] Shadows: the film's main light map set on {asset}: " +
+                          $"{(_shadowsWere.Count > 0 ? string.Join(", ", _shadowsWere.Keys) : "nothing could be set")}.");
+            }
+            else
+            {
+                foreach (var kv in _shadowsWere) Swap(asset, kv.Key, kv.Value, keep: false);
+                _shadowsWere.Clear();
+            }
+        }
+
+        private readonly Dictionary<string, object> _shadowsWere = new Dictionary<string, object>();
+        private const int FilmShadowResolution = 4096;
+        private const float FilmShadowSplit = 0.3f;
+
+        private void Swap(object asset, string name, object value, bool keep = true)
+        {
+            try
+            {
+                var prop = asset.GetType().GetProperty(name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                if (prop == null || !prop.CanWrite || !prop.CanRead)
+                {
+                    Debug.Log($"[DemoCapture] Shadows: {asset.GetType().Name} has no settable {name}; left as it is.");
+                    return;
+                }
+                if (keep) _shadowsWere[name] = prop.GetValue(asset);
+                prop.SetValue(asset, Convert.ChangeType(value, prop.PropertyType));
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[DemoCapture] Shadows: could not set {name}: {e.Message}");
+            }
+        }
 
         /// <summary>The book's footer showing the last world's name, or null.</summary>
         private TMP_Text EndNameText(string title)
