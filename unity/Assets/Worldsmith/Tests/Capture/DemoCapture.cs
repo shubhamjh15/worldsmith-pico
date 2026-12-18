@@ -3512,7 +3512,8 @@ namespace Worldsmith.Tests
         // the ground round it (LandmarkContext times its radius, at least LandmarkContextLeast) fill the frame with a tenth
         // to spare. Round 11's dune push in looked down from high (KeepOnDesk tilted it up to 14 degrees more, toward 45):
         // the camera's pitch is held to LandmarkLeastPitch to LandmarkMostPitch on every frame, or the film fails.
-        private const float MoreWorldLandmarkSeconds = 1.1f;
+        // Round 20's judges: at 1.1 s each the second and third worlds went by in a glimpse, too short to take in a new world.
+        private const float MoreWorldLandmarkSeconds = 2f;
         /// <summary>The landmark push's frame the Glass Reef sings out on (round 17, A1: on the cut, its ring was gone before its swell showed).</summary>
         private const int GlassSingFrame = 6;
         private const float LandmarkFrom = 1.45f, LandmarkRise = 0.55f;
