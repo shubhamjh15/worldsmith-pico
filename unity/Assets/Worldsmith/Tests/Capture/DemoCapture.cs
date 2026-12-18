@@ -1261,7 +1261,11 @@ namespace Worldsmith.Tests
             Time.captureFramerate = 0;
             Time.timeScale = 1f;
             // The soundtrack is written even when it is flawed (to listen to); then a flawed one fails the test here.
-            var wav = _sound.Finish(Path.Combine(root, "audio.wav"), _frame);
+            // A flawed soundtrack's failure waits for the others (round 18: the sound's Assert.Fail came first and hid the
+            // caravan's cut in the same film), so one film names every failure.
+            string wav = null, soundFailure = null;
+            try { wav = _sound.Finish(Path.Combine(root, "audio.wav"), _frame); }
+            catch (AssertionException e) { soundFailure = e.Message; }
             Debug.Log($"[DemoCapture] Wrote {_frame} frames to {_frames}, stills to {_stills} and the soundtrack to {wav ?? "nowhere"}.");
             Assert.Greater(_frame, Fps * 30, "Too few frames were written.");
             // Words the film cut, covered or crashed together for more than a moment fail it too, so a bad film can't ship
@@ -1273,6 +1277,7 @@ namespace Worldsmith.Tests
             if (_labelDrops.Count > 0)
                 failures.Add($"Labels: {_labelDrops.Count} taken down mid-shot: {string.Join("; ", _labelDrops)}");
             failures.AddRange(_subjectFailures);
+            if (soundFailure != null) failures.Add(soundFailure.Replace("[DemoCapture] ", ""));
             if (_crowdLasting.Count > 0)
                 failures.Add($"Crowding: {_crowdLasting.Count} pairs of villagers' heads overlapped by more than {Worldsmith.Core.Design.Crowding.HeadOverlapMost:P0} " +
                              $"for more than {Worldsmith.Core.Design.Crowding.HeadOverlapFrames} frames in a wide: {string.Join("; ", _crowdLasting)}");
@@ -4345,12 +4350,18 @@ namespace Worldsmith.Tests
                 tallest = Mathf.Max(tallest, rect.height);
                 if (InsideShare(rect) >= CaravanInside && rect.height >= CaravanLeast) seen++;
             };
+            // Round 18's films (and round 16's fourth): Villager Aru walked in at the right side over the move's last frames,
+            // from beyond anything the guard could ease away from, and the shot ended on the cut. The villagers near the
+            // frame's sides where the shot ends stand still through it (StandAt), so the draw back above and the guard see
+            // them where they will be; the villagers in the middle of the frame walk on.
+            var held = HoldNearSides(() => placeAt(1f, default));
             try
             {
                 yield return Shot(CaravanSeconds, move, mark: "caravan", plan: new ShotPath().Then(CaravanSeconds, place), afterFrame: watch);
             }
             finally
             {
+                foreach (var v in held) if (v != null) v.StandAt(null);
                 _deskTiltCap = DeskMostTilt;
                 _deskInCap = DeskMostIn;
                 _landmarkRise = rise;
@@ -4365,6 +4376,8 @@ namespace Worldsmith.Tests
             if (edgeCut != null) Debug.LogWarning($"[DemoCapture] Caravan: {edgeCut} is cut by the frame's side where the shot ends, even drawn back {CaravanEdgeMost:F1} times as far.");
             else if (houseCut != null) Debug.Log($"[DemoCapture] Caravan: {houseCut} would be cut by the frame's side where the shot was planned to end; left to the edge guard.");
             ReportEdgeGuard(edges);
+            if (held.Count > 0)
+                Debug.Log($"[DemoCapture] Caravan: {held.Count} villagers near the frame's sides stood still through the shot ({string.Join(", ", held.ConvertAll(v => v.name))}).");
             Debug.Log($"[DemoCapture] Caravan: {w.Title}'s caravan {(setOut ? $"set out across the dunes on the shot's first frame, at {pace:F1} times its walk" : "did NOT set out (already out, or the dunes not yet stood)")}, " +
                       $"filmed from yaw {yaw:F0}, {Mathf.Abs(Mathf.DeltaAngle(sideYaw, yaw)):F0} degrees from side on ({(clear ? "in plain sight" : "no turn clear of the village")}), " +
                       $"from {start:F2} m to {distance:F2} m; seen whole in the frame on {seen} of {frames} frames (at most {tallest:P0} of the frame's height), " +
@@ -4698,6 +4711,39 @@ namespace Worldsmith.Tests
             public int Watched, CutFrames, CutLast, Stuck;
             public readonly List<string> Who = new List<string>();
             public Worldsmith.Core.Design.EdgeCut.Nudge Now => new Worldsmith.Core.Design.EdgeCut.Nudge(Yaw, Pitch, Back);
+        }
+
+        // A villager whose feet or head stand this near a side of the frame (or past it, up to CaravanHoldOut) is held still.
+        private const float CaravanHoldBand = 0.22f, CaravanHoldOut = 0.6f;
+
+        /// <summary>
+        /// Stands still (VillagerView.StandAt, where they are now) every villager near the frame's sides on the pose
+        /// <paramref name="pose"/> puts the camera at; the camera is put back. The caller lets them go (StandAt(null)).
+        /// </summary>
+        private List<VillagerView> HoldNearSides(Action pose)
+        {
+            var held = new List<VillagerView>();
+            var villagers = _app != null && _app.director != null ? _app.director.Villagers : null;
+            if (villagers == null || _cam == null) return held;
+            var pos = _cam.transform.position;
+            var rot = _cam.transform.rotation;
+            pose();
+            foreach (var v in villagers)
+            {
+                if (v == null || !v.gameObject.activeInHierarchy || v.StandingAt) continue;
+                var near = false;
+                foreach (var p in new[] { v.transform.position, v.HeadTop })
+                {
+                    var q = _cam.WorldToViewportPoint(p);
+                    if (q.z <= 0f || q.y < -CaravanHoldOut || q.y > 1f + CaravanHoldOut) continue;
+                    if ((q.x < CaravanHoldBand && q.x > -CaravanHoldOut) || (q.x > 1f - CaravanHoldBand && q.x < 1f + CaravanHoldOut)) near = true;
+                }
+                if (!near) continue;
+                v.StandAt(v.transform.position);
+                held.Add(v);
+            }
+            _cam.transform.SetPositionAndRotation(pos, rot);
+            return held;
         }
 
         /// <summary>A guard for a move of <paramref name="seconds"/> (see the section's note); the island's buildings are found now.</summary>
