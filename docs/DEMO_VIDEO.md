@@ -45,7 +45,7 @@ a few seconds long and labelled. If the app still can't be captured in the PICO 
 does not meet the rules yet: keep working on the emulator (or a headset) rather than submitting renders alone.
 
 1. Run the **Film in-engine footage** workflow (`.github/workflows/capture.yml`) from the Actions tab. It plays the
-   real scene in a PlayMode test (about 105.6 seconds of film) and outputs a 1080p landscape cut, a vertical cut and 4K
+   real scene in a PlayMode test (about 105 seconds of film) and outputs a 1080p landscape cut, a vertical cut and 4K
    stills: the open atlas, the island folding up, the living village, a villager turning to the viewer's gaze, the
    whisper cards and the villager's reply, rain over a building, sun, night with lanterns, the paper bridge on day 2,
    the outpost on day 3 (where a villager says "Far Table needs a well, I think.") and the chronicle. After the
@@ -56,15 +56,14 @@ does not meet the rules yet: keep working on the emulator (or a headset) rather 
    `caravan`, about 2.4 s). The film ends on the last world's named page, held 1.5 s (shot `end-page`), then cuts in on
    its name for 1.5 s (shot `end-name`), then draws back over 1.2 s to the name with its lit island, held 0.8 s (shot `end-world`), under the closing fade. Pinches and palms go in through the same input path as a tracked hand; no hands are drawn. Sun after
    rain now draws the rainbow the villagers call out, and the cuts carry the app's own sound, recorded in step with
-   the frames (`capture/audio.wav`). This version has been filmed in CI (Dec 17: a 105.6 second film with sound and
-   23 stills, in the Unity editor, not on a headset).
+   the frames (`capture/audio.wav`). This version has been filmed in CI and passed every gate (Dec 18: a 105.1 second film with sound
+   and 23 stills, in the Unity editor, not on a headset).
 2. Cut short close-ups from it for shots 1 to 8 (shot 4 without the held thought) and 12, next to the emulator
    footage of the same moment. Caption each one "in-engine render, no passthrough".
 3. The capture shows what the gestures do, not the hands doing them. If that reads unclearly, cut in the gestures
    diagram ([media/gestures.svg](media/gestures.svg)) for a second before shots 4, 5 and 7. The longer capture last ran
-   in CI and passed on Dec 17 (a 105.6 second film with sound and 23 stills). The films since have each failed a
-   gate (the caravan ending on a cut, then the order of the beats in the sound), so film it again from `main` and use
-   one that passes.
+   in CI and passed on Dec 18 (a 105.1 second film with sound and 23 stills, from commit `c6196c7`). If `main` has
+   moved on since, film it again and use a run that passes.
 4. Shot 9 uses the fallback line unless the relay is deployed. Shots 10 and 11 are screen recordings and don't
    change.
 5. Before uploading, check that the emulator (or headset) footage is in the cut, and say plainly in the Devpost text

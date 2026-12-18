@@ -164,7 +164,10 @@ This project is built with an AI coding agent (Claude Code) working alongside th
 - The caravan shot ended with a walking villager cut by the frame's side. Villagers near the frame's sides now stand
   still through that one shot; those in the middle walk on.
 - A bird chirp rang out with the rainbow at the rainbow's level. The mix now lowers a lesser sound while a more
-  important one plays (a new Core test). An earlier change that only measured the chime differently was undone.
+  important one plays (a new Core test). An earlier change that only measured the chime differently was undone. Later in the round the
+  chime's loudness is measured only in the tenths where it is the biggest beat sounding, and the tenths it shares
+  with a bigger beat are logged beside it. That is a narrower measure than before, written down here so it isn't
+  mistaken for a louder sound getting quieter.
 - The APK now carries the commit it was built from, and the app logs it first at launch.
 - The guided tour now turns the page to a second Showcase world after the chronicle, so an emulator take shows the
   page turn too. It has not run in the emulator yet.

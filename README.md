@@ -92,7 +92,8 @@ rain and sun, time runs, the chronicle opens, and the page turns to a second wor
 `--ez tourLock true` (or `-tourLock` on the command line), so a stray pinch from the emulator's webcam hand simulation
 can't end a recording take; every stop is logged with its reason.
 `adb shell am start -S -n com.shubhamjh15.worldsmith/com.unity3d.player.UnityPlayerActivity --ez tour true --ez tourLock true`
-(The tour is new on `main`; it ran start to finish in the PICO Emulator on Dec 17.)
+(The tour is new on `main`; it ran start to finish in the PICO Emulator on Dec 17. The page turn to a second world at
+the end was added after that run and has not run in the emulator yet.)
 
 ## How it works
 

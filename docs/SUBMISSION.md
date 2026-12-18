@@ -77,14 +77,12 @@ on real tables and floors from PICO's scene capture, or on paper plateaus beside
 > - 570 Core tests and 47 relay tests pass; CI runs them on every push that touches them.
 > - An early build launched in the PICO Emulator on the developer's laptop on Dec 13. Its screenshots showed text
 >   errors and layout problems, which were fixed.
-> - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough. The longer capture passed
->   in CI on Dec 17: a 106.8 second film with its own sound and 23 stills, with a gaze, a whisper, rain, a rainbow,
+> - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough. The latest capture passed
+>   every gate in CI on Dec 18: a 105.1 second film with its own sound and 23 stills, with a gaze, a whisper, rain, a rainbow,
 >   night, the bridge on day 2, the outpost on day 3, the chronicle and two more worlds rising. It ran in the Unity
 >   editor, not on a headset.
 >
 > **Not verified yet**
-> - The capture now crossfades every cut in its soundtrack, trims the loudest moments of the mix and saves four
->   more stills. That version has not run yet.
 > - After that first run a pico-cli 1.0.0 bug kept the emulator from starting until Dec 17, when a build of `main`
 >   ran the whole locked guided tour in the PICO Emulator in three takes, with no step skipped. v0.2.0 itself has
 >   not run in the emulator, and no build has run on a headset. Passthrough, hand, eye, controller and room input
