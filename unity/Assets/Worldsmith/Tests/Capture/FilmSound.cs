@@ -322,7 +322,10 @@ namespace Worldsmith.Tests
         {
             var median = MixCeiling.Median(mastered, 2, _rate, MixCeiling.Meter.Mono);
             var top = LoudestOf(mastered, median, n => BeatLevel.Under(n) == BeatLevel.TopDb);
-            var under = LoudestOf(mastered, median, n => BeatLevel.Under(n) == BeatLevel.ChimeDb);
+            // Round 18 (the film of 7e6ea11): the chimes' loudest tenth was a bird at 0:47.8, where the rainbow and the sun
+            // chime sound with it; that window is held to the rainbow's line, so the bird was measured at the rainbow's
+            // level. A chime is now measured only where no stronger beat sounds with it.
+            var under = LoudestOf(mastered, median, n => BeatLevel.Under(n) == BeatLevel.ChimeDb, alone: true);
             var was = before.db > 0.0 ? $"{before.db:+0.0} dB {MeterName(before.meter)} at {Clock(before.frame)}" : "nothing";
             Debug.Log($"[DemoCapture] Sound: beats by intent: the loudest before was {was}; {held} windows over their beat's line " +
                       $"lowered to it (the glass and the owl at +{MixCeiling.OverDb - BeatLevel.TopDb:0} dB, the rainbow " +
@@ -357,9 +360,11 @@ namespace Worldsmith.Tests
 
         /// <summary>
         /// The loudest tenth of a second, on the mono fold-down against <paramref name="median"/>, in which one of the named
-        /// one-shots sounds, each measured over its own span: (dB, first frame, how many played, the one it was).
+        /// one-shots sounds, each measured over its own span: (dB, first frame, how many played, the one it was). With
+        /// <paramref name="alone"/>, only tenths in which no one-shot of a stronger beat (a lower BeatLevel.Under) sounds.
         /// </summary>
-        private (double db, int frame, int count, string name) LoudestOf(float[] mastered, double median, System.Func<string, bool> which)
+        private (double db, int frame, int count, string name) LoudestOf(float[] mastered, double median, System.Func<string, bool> which,
+                                                                         bool alone = false)
         {
             var best = (db: double.NegativeInfinity, frame: 0, count: 0, name: "");
             var frames = mastered.Length / 2;
@@ -372,8 +377,14 @@ namespace Worldsmith.Tests
                 if (to - from < Tenth) continue;
                 var span = new float[(to - from) * 2];
                 System.Array.Copy(mastered, from * 2, span, 0, span.Length);
-                var loudest = MixCeiling.Loudest(span, 2, _rate, median, MixCeiling.Meter.Mono, 1);
-                if (loudest.Count > 0 && loudest[0].db > best.db) best = (loudest[0].db, from + loudest[0].frame, best.count, name);
+                var own = BeatLevel.Under(name) ?? 0.0;
+                var loudest = MixCeiling.Loudest(span, 2, _rate, median, MixCeiling.Meter.Mono, alone ? 400 : 1, alone ? 0.0 : 0.3);
+                foreach (var (db, at) in loudest)
+                {
+                    if (alone && BeatLevel.WindowUnder(_shots, from + at, from + at + Tenth) < own) continue;
+                    if (db > best.db) best = (db, from + at, best.count, name);
+                    break;
+                }
             }
             if (double.IsNegativeInfinity(best.db)) best.db = 0.0;
             return best;
