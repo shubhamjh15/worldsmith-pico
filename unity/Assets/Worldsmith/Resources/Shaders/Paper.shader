@@ -545,9 +545,12 @@ Shader "Worldsmith/Paper"
                 paper += i.ambient * baseColor * (0.35h + 0.3h * under) * (1.0h - 0.7h * night);
                 // Night on the island is a deep, soft navy, not a saturated cobalt: the paper dims and cools to a blue
                 // whose red and green stay close to it (about 40% saturation), so the warm lantern glow added below
-                // stands out against it without the island reading as plastic.
+                // stands out against it without the island reading as plastic. Each piece keeps a share of its own hue
+                // under the moon, so moonlit sand still reads as sand and grass as grass: round 21's
+                // judges saw the dune town's desert at night as one grey slate.
                 half paperLum = dot(paper, half3(0.3h, 0.59h, 0.11h));
-                paper = lerp(paper, paperLum * half3(0.74h, 0.86h, 1.20h), night * 0.86h);
+                half3 ownHue = paper - paperLum;
+                paper = lerp(paper, paperLum * half3(0.74h, 0.86h, 1.20h) + ownHue * 0.4h, night * 0.86h);
 
                 // Fibres: fine grain, faded out where a noise cell is smaller than a pixel (it would only
                 // shimmer), and not computed at all once fully faded.
