@@ -1,5 +1,5 @@
-// The film's last image as one designed shot: the last world's name, printed in the left page's footer, level and low in
-// the frame on its lower third, and its lit island whole above and beside it, seen from in front of the page. Round 30's
+// The film's last image as one designed shot: the last world's name, printed under its island along the right page's
+// front edge (the left page's footer until round 20), level and low in the frame on its lower third, and its lit island whole above and beside it, seen from in front of the page. Round 30's
 // film searched for that framing outward from the close on the name, found nothing (1470 framings), and fell back to a
 // draw back that left the name 3.0% of the frame high, leaning 3.3 degrees, the island cut by the frame's top and right
 // for half the move and the inkwell cut at the left. Here the framing is solved from the other end: every camera that

@@ -1121,7 +1121,7 @@ namespace Worldsmith.Tests
                 //     the words, so the name reads level as the film's title, its ink now the book's darkest.
                 var name = endName;
                 var nameClose = name != null ? EndNameClose(name) : null;
-                if (nameClose == null) _subjectFailures.Add($"end: no footer with the name {lastWorld.Title} to close in on");
+                if (nameClose == null) _subjectFailures.Add($"end: no plate with the name {lastWorld.Title} under its island to close in on");
                 else
                 {
                     int whole = 0, frames = 0;
@@ -1162,8 +1162,9 @@ namespace Worldsmith.Tests
                     //     the camera draws back and up over EndRackSeconds on one S-curve, square on to the words all the way so
                     //     they stay level and whole, to one designed framing from in front of the page (EndDesigned): the name
                     //     low in the frame, the lit island whole above and beside it, the inkwell out where it can be; held, and
-                    //     the fade over that. A level name and its island sit side by side on the page, so the name is smaller
-                    //     there; it was read at full size in the close.
+                    //     the fade over that. Since round 20 the name is printed under its island on the right page (it was
+                    //     the left page's footer, half a book away, so the island and the name could not both stand large in
+                    //     one frame). It is still smaller there than in the close, where it was read at full size.
                     var rack = EndDesigned(name, nameClose, out var rackNote);
                     var designed = rack != null;
                     if (rack == null)
@@ -2640,7 +2641,7 @@ namespace Worldsmith.Tests
         private bool SeedLine(TMP_Text t) =>
             t != null && t.name == "Left text" && t.text != null && t.text.IndexOf(_seedNow, StringComparison.OrdinalIgnoreCase) >= 0;
 
-        private static bool NameLine(TMP_Text t) => t != null && t.name == "Left footer" && !string.IsNullOrWhiteSpace(t.text);
+        private static bool NameLine(TMP_Text t) => t != null && t.name == "World name" && !string.IsNullOrWhiteSpace(t.text);
 
         /// <summary>The eight corners of a box in a transform's own space, in world space.</summary>
         private static void AddCorners(Bounds local, Transform t, List<Vector3> into)

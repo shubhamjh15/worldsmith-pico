@@ -79,6 +79,7 @@ namespace Worldsmith.Book
         private TextMeshPro _leftFooter;
         private TextMeshPro _note;
         private TextMeshPro _noteRight;
+        private TextMeshPro _title;     // the world's name, under its island on the right page, like a plate under a model
         private TextMeshPro _help;
         private TextMeshPro _day;
         private TextMeshPro _folio;     // the chronicle's page count, centred in the footer while reading
@@ -229,6 +230,14 @@ namespace Worldsmith.Book
             _help.fontSizeMin = HelpSize * 0.7f;
             _help.fontSizeMax = HelpSize;
             _help.overflowMode = TextOverflowModes.Overflow;
+
+            // The world's name stands under its island, along the right page's front edge, centred like a plate under a
+            // model. It used to sit in the left page's footer corner, half a book from the world it names, so the film's
+            // last shot could hold the name or the island at a readable size but not both (round 19, V1: the name 3% of
+            // the frame at the lower left, the island at the right, two thirds of the frame empty page between them).
+            _title = MakeText("World name", spine, new Vector3(pageWidth * 0.5f, PageTop + TextLift, footerZ), new Vector2(textWidth, 0.06f), FooterSize);
+            _title.color = FolioPalette.InkDim;
+            _title.alignment = TextAlignmentOptions.Bottom;
 
             // A note shows on both pages' footers, so it's seen whichever page the player is looking at.
             _note = MakeText("Note", spine, new Vector3(-pageWidth * 0.5f, PageTop + TextLift, footerZ), new Vector2(textWidth, 0.06f), FooterSize);
@@ -487,6 +496,7 @@ namespace Worldsmith.Book
             _openTarget = 0f;
             _left.text = "";
             _leftFooter.text = "";
+            _title.text = "";
             SetFolio("");
             _help.text = "";
             SetReading(false);
@@ -527,6 +537,7 @@ namespace Worldsmith.Book
                 : "This world wouldn't open. Pick a card to grow one that's ready.";
             _left.color = string.IsNullOrEmpty(error) ? FolioPalette.InkDim : FolioPalette.Accent;
             _leftFooter.text = "";
+            _title.text = "";
             SetFolio("");
             _help.text = "";
             StopTurn();
@@ -550,6 +561,7 @@ namespace Worldsmith.Book
             _creationUnseen = 0f;
             _creationLastT = -1f;
             SetFooter("The ink is finding its shape…");
+            _title.text = "";
             SetReading(false);
             SetFolio("");
             _help.text = "";
@@ -571,6 +583,7 @@ namespace Worldsmith.Book
             _creationLastT = t;
             _left.maxVisibleCharacters = Mathf.Max(_thinkingLetters, sequence.LettersVisible(t - _creationUnseen));
             if (!string.IsNullOrEmpty(_leftFooter.text)) _leftFooter.text = "";
+            if (!string.IsNullOrEmpty(_title.text)) _title.text = "";
             // The ink bleeds out to the island's own coast, then, as the sheets fold up and the island
             // lifts away, the wash dries back to a thin outline of that coast on the page beneath it.
             var island = Island;
@@ -591,22 +604,28 @@ namespace Worldsmith.Book
         /// fit its box, down to FooterLeast of its size, so a name never breaks with one word left under the rest. A line
         /// that would need to be smaller still wraps, shrinking as before (FitInside), rather than end in an ellipsis.
         /// </summary>
-        private void SetFooter(string text)
+        private void SetFooter(string text) => SetFooterLine(_leftFooter, text);
+
+        /// <summary>The world's name under its island (the right page's plate), set like the footer: one line that shrinks to fit.</summary>
+        private void SetTitle(string text) => SetFooterLine(_title, text);
+
+        private static void SetFooterLine(TextMeshPro line, string text)
         {
             text ??= "";
-            var width = _leftFooter.rectTransform.sizeDelta.x;
+            var width = line.rectTransform.sizeDelta.x;
             // TextMeshPro measures a line at its largest size (fontSizeMax: FooterSize) with nothing wrapped.
-            var wide = text.Length == 0 ? 0f : _leftFooter.GetPreferredValues(text).x;
+            var wide = text.Length == 0 ? 0f : line.GetPreferredValues(text).x;
             var oneLine = wide <= width / FooterLeast;
-            _leftFooter.textWrappingMode = oneLine ? TextWrappingModes.NoWrap : TextWrappingModes.Normal;
-            _leftFooter.fontSizeMin = FooterSize * (oneLine ? FooterLeast : 0.7f);
-            _leftFooter.text = text;
+            line.textWrappingMode = oneLine ? TextWrappingModes.NoWrap : TextWrappingModes.Normal;
+            line.fontSizeMin = FooterSize * (oneLine ? FooterLeast : 0.7f);
+            line.text = text;
         }
 
         public void ShowLiving(string title)
         {
             _left.maxVisibleCharacters = 99999;
-            SetFooter(string.IsNullOrEmpty(title) ? "" : title);
+            SetFooter("");
+            SetTitle(string.IsNullOrEmpty(title) ? "" : title);
             SetFolio("");
             SetReading(false);
             _help.text = "Pinch the Chronicle ribbon to read what they wrote.";
@@ -784,6 +803,13 @@ namespace Worldsmith.Book
                 {
                     _oldWorld = world;
                     world.SetParent(_oldPage, true);
+                }
+                // The world's name is printed on the page the leaf carries, so it turns over with its island.
+                if (_title != null && _title.gameObject.activeSelf && _title.alpha > 0.01f && !string.IsNullOrWhiteSpace(_title.text))
+                {
+                    var plate = Instantiate(_title.gameObject, _oldPage, true);
+                    plate.name = "World name (old page)";
+                    _title.text = "";
                 }
                 if (_inkLine != null && _inkLine.gameObject.activeSelf)
                 {
@@ -1389,6 +1415,7 @@ namespace Worldsmith.Book
                 _note.alpha = _noteApplied;
                 _noteRight.alpha = _noteApplied;
                 _leftFooter.alpha = 1f - _noteApplied;
+                _title.alpha = 1f - _noteApplied;
                 _day.alpha = 1f - _noteApplied;
                 if (_folio != null) _folio.alpha = 1f - _noteApplied;
             }
