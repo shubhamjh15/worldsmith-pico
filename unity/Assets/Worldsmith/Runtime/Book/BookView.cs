@@ -37,8 +37,12 @@ namespace Worldsmith.Book
         public const string AtlasId = "atlas";
         /// <summary>How long a chronicle page takes to turn, in seconds.</summary>
         public const float PageTurnSeconds = 0.55f;
-        /// <summary>How long the leaf takes to lift off the right page and fold over to the left when a new page opens.</summary>
-        public const float NewPageTurnSeconds = 0.4f;
+        /// <summary>
+        /// How long the leaf takes to lift off the right page and fold over to the left when a new page opens. At 0.4 s the
+        /// turn ended at 0.30 s (it lands at 93% of its ease) and its middle, the old island on its edge, passed in four
+        /// frames (round 21, 2589 to 2593): too quick to read as a page being turned with a world riding on it.
+        /// </summary>
+        public const float NewPageTurnSeconds = 0.65f;
 
         /// <summary>A chronicle page has started to turn (the leaf lifts). Hook a page sound here if the caller doesn't play one.</summary>
         public event System.Action PageTurned;
