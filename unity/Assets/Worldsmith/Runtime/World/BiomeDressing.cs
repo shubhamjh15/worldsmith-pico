@@ -34,6 +34,7 @@ namespace Worldsmith.World
         private const float RevealStagger = 0.07f;
         private const float RevealPiece = 0.45f;
         private const float RippleSeconds = 3f;
+        private const float BoatSize = 0.022f, BoatsAfter = 0.15f;
 
         private static MaterialPropertyBlock _block;
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
@@ -181,13 +182,14 @@ namespace Worldsmith.World
             SetSea(0f);
         }
 
-        /// <summary>0..1: the boats, ripples and floes come with the sea sheet as it folds up.</summary>
+        /// <summary>0..1: the ripples and floes come with the sea sheet as it folds up (the boats wait for Reveal).</summary>
         public void SetSea(float k)
         {
             var shown = k > 0.6f ? 1f : 0f;
             if (Mathf.Approximately(shown, _seaShown)) return;
             _seaShown = shown;
             foreach (var t in _seaPieces) if (t != null) t.gameObject.SetActive(shown > 0f);
+            if (shown <= 0f) foreach (var t in _boats) if (t != null) t.gameObject.SetActive(false);
         }
 
         /// <summary>Seconds since the landmark started to rise: each tier, spire or dune pops up a beat after the last.</summary>
@@ -206,11 +208,22 @@ namespace Worldsmith.World
                 var spread = Mathf.Lerp(0.55f, 1f, 1f - (1f - x) * (1f - x) * (1f - x));
                 t.localScale = new Vector3(s.x * spread, s.y * Mathf.Max(0.0001f, Back(x)), s.z * spread);
             }
+            // The boats pop up on the sea a beat after the landmark starts, one after another, as the dressing does.
+            for (var i = 0; i < _boats.Count; i++)
+            {
+                var t = _boats[i];
+                if (t == null) continue;
+                var x = _seaShown > 0f ? Mathf.Clamp01((seconds - BoatsAfter - i * RevealStagger) / RevealPiece) : 0f;
+                t.gameObject.SetActive(x > 0f);
+                if (x <= 0f) continue;
+                var spread = Mathf.Lerp(0.55f, 1f, 1f - (1f - x) * (1f - x) * (1f - x));
+                t.localScale = new Vector3(BoatSize * spread, BoatSize * Mathf.Max(0.0001f, Back(x)), BoatSize * spread);
+            }
             _live = seconds >= RevealDuration;
         }
 
-        /// <summary>How long the whole landmark takes to rise.</summary>
-        public float RevealDuration => RevealPiece + RevealStagger * Mathf.Max(0, _rise.Count - 1);
+        /// <summary>How long the whole landmark takes to rise, and the boats to come out.</summary>
+        public float RevealDuration => RevealPiece + Mathf.Max(RevealStagger * Mathf.Max(0, _rise.Count - 1), _boats.Count == 0 ? 0f : BoatsAfter + RevealStagger * (_boats.Count - 1));
 
         // A pool of lantern light is a stack of see-through discs, each smaller than the one under it, whose opacities
         // add up to a soft falloff (GlowPool): bright at the lantern, gone at the rim, never a flat patch of tan.
@@ -328,10 +341,12 @@ namespace Worldsmith.World
                 else a = (i + (float)rng.NextDouble() * 0.5f) * Mathf.PI * 2f / shape.Boats;
                 var hull = Color.Lerp(FolioPalette.Paper, wash[i % wash.Count], 0.4f);
                 var t = Piece("Boat", PaperMeshes.Boat, transform, _paper, hull, false);
-                t.localScale = Vector3.one * 0.022f;
+                t.localScale = Vector3.one * BoatSize;
+                // Not with the sea's other pieces: a boat stands up, and would show under the island's sheets while they
+                // stand and fall (round 19's film, frames 2614-2620). It sails in once the island has landed (Reveal).
+                t.gameObject.SetActive(false);
                 _boats.Add(t);
                 _boatAngle.Add(a);
-                _seaPieces.Add(t);
             }
         }
 
