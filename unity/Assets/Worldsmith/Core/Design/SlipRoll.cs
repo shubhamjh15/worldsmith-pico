@@ -3,7 +3,7 @@
 // across with the paper only as far as letters still read (GlyphsLeast), and are gone by the time the paper is under
 // half its width, so the last of the roll is a short strip of paper closing on its thread (round 11 filmed four slips
 // closing as empty full-size cards; round 21's roll squeezed the words to 30% of their width before they faded, then
-// showed a bare sliver). The paper itself fades on the words' own curve and is gone with them (PaperFadeFrom to
+// showed a bare sliver). The paper itself fades on the words' own curve (squared, a step ahead) and is gone with them (PaperFadeFrom to
 // PaperGoneAt; round 14, V9: four slips still lingered as blank cards once their words had gone; round 16, V5: three frames
 // of an empty card while the paper had a curve of its own).
 // One curve does both: Shape(a) for a from 1 (whole) down to 0 (gone). Closing runs it over CloseSeconds; opening runs
@@ -90,10 +90,12 @@ namespace Worldsmith.Core.Design
         {
             a = Clamp01(a);
             var across = Smooth(0f, 1f, a);
-            // The paper on the words' own curve: as strong as they are at every moment of the roll, so it fades with them and
-            // is gone on the same frame (round 16, V5: three frames of an empty card after "I'd never. Not about you.").
+            // The paper on the words' own curve, squared: it fades with them and is gone on the same frame (round 16, V5:
+            // three frames of an empty card after "I'd never. Not about you."), and a step ahead of them, since thin dark
+            // letters at a given strength vanish into the scene sooner than a pale card does (round 21, frame 1608: at the
+            // same strength, "A rainbow! Over the Ash Terraces." had gone and its card still showed as a grey box).
             var words = Smooth(WordsGoneAcross, WordsWholeAcross, across);
-            return new Shape(across, Smooth(0f, PinchFrom, a), words, Math.Max(across, GlyphsLeast), words);
+            return new Shape(across, Smooth(0f, PinchFrom, a), words, Math.Max(across, GlyphsLeast), words * words);
         }
 
         /// <summary>The share of the roll at which the paper shows <paramref name="across"/> of its width (the width's

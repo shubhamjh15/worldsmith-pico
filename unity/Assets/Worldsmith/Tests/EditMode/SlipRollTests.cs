@@ -165,14 +165,16 @@ namespace Worldsmith.Tests
         }
 
         [Test]
-        public void ThePaperFadesOnTheWordsOwnCurveAndGoesOnTheirFrame()
+        public void ThePaperFadesOnTheWordsOwnCurveAheadOfThemAndGoesOnTheirFrame()
         {
             // Round 16 (V5, 0:45.6): with the paper on a curve of its own, three frames of an empty, fading card followed
-            // "I'd never. Not about you.". The paper is now as strong as the words at every moment of the roll.
+            // "I'd never. Not about you.". The paper is now on the words' curve at every moment of the roll, squared, so it is
+            // never stronger than they are (round 21, 1608: a grey card at the words' own strength once they no longer read).
             for (var a = 0f; a <= 1.0001f; a += 0.0025f)
             {
                 var s = SlipRoll.At(a);
-                Assert.AreEqual(s.Words, s.Paper, 1e-6f, $"at {a:0.0000}");
+                Assert.AreEqual(s.Words * s.Words, s.Paper, 1e-6f, $"at {a:0.0000}");
+                Assert.LessOrEqual(s.Paper, s.Words + 1e-6f, $"at {a:0.0000} the card outlasts its words");
             }
             Assert.AreEqual(SlipRoll.WordsWholeAcross, SlipRoll.At(SlipRoll.PaperFadeFrom).Across, 1e-3f);
             Assert.AreEqual(SlipRoll.WordsGoneAcross, SlipRoll.At(SlipRoll.PaperGoneAt).Across, 1e-3f);
