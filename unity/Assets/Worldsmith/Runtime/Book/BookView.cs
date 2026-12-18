@@ -176,6 +176,12 @@ namespace Worldsmith.Book
             // A little larger than the pages, so the binding frames them when the book lies open.
             _cover.localScale = new Vector3(pageWidth * 1.04f, 0.012f, pageDepth * 1.05f);
             BookTarget(_cover.gameObject, AtlasId, "the atlas");
+            // And the back cover, under the right page block, so the open book lies on a whole binding: round 20's judges saw
+            // the dark edge run under the left half of the book only and stop, the book reading as a broken slab.
+            var back = MakeSlab("Cover (back)", spine, new Vector3(pageWidth * 0.5f, -0.007f, 0f), new Vector3(pageWidth, 0.012f, pageDepth), FolioPalette.Ink);
+            back.localScale = new Vector3(pageWidth * 1.04f, 0.012f, pageDepth * 1.05f);
+            // Nothing to pinch: a hand aimed at the island's rim must not land on it under the right page.
+            back.GetComponent<Collider>().enabled = false;
 
             BuildQuill(spine);
             // Ribbons differ by colour (colour-blind-safe: brick, blue, ochre) and by the cut of the tail
