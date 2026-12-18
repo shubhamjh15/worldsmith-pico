@@ -4,10 +4,10 @@
 // a limiter's wall rather than a mix with an order of importance. Here each kind of one-shot says how far under the
 // ceiling it belongs (Under): the glass and the owl, the two moments the film builds to, at the ceiling; the rainbow's
 // shimmer a step under them; the chimes, a rise's writing, folds, pops and closing chime, the birds and the settlers' flag
-// and cheer ChimeDb under. Small sounds (ticks, whispers, planks, the leaf's slide) are held under at their source
-// already (FolioAudio's UnderDb) and name no beat here. Hold lowers each tenth of a second that stands over its own line,
-// the line of the most important beat sounding in it (a window with the glass in it may stand at the ceiling, pops and
-// all), and leaves a window with no beat in it to the ceiling. It runs on the mastered mix before MixCeiling.Trim, so the
+// and cheer ChimeDb under; the bridge's planks SmallDb under, below them. Other small sounds (ticks, whispers, the
+// leaf's slide) are held under at their source already (FolioAudio's UnderDb) and name no beat here. Hold lowers each
+// tenth of a second that stands over its own line, the line of the most important beat sounding in it (a window with
+// the glass in it may stand at the ceiling, pops and all), and leaves a window with no beat in it to the ceiling. It runs on the mastered mix before MixCeiling.Trim, so the
 // ceiling is left to catch what no beat accounts for.
 using System;
 using System.Collections.Generic;
@@ -29,6 +29,13 @@ namespace Worldsmith.Core.Audio
         /// is set a dB lower, for 2 to 3 dB heard.
         /// </summary>
         public const double ChimeDb = 3.5;
+
+        /// <summary>
+        /// The bridge's plank knocks, dB under the ceiling: under the chimes, so a crossing never sounds bigger than a beat.
+        /// Round 18 (A1) measured the planks' tenths at +5.5 dB over the median, over the chimes' line, because a knock held
+        /// at its source still named no beat and its window was left to the ceiling.
+        /// </summary>
+        public const double SmallDb = 5.0;
 
         /// <summary>
         /// How far under the ceiling a one-shot of this name belongs (dB), or null when it names no beat (its window is left
@@ -54,6 +61,8 @@ namespace Worldsmith.Core.Audio
                 case "Flag":
                 case "Cheer":
                     return ChimeDb;
+                case "Plank":
+                    return SmallDb;
                 default:
                     return null;
             }

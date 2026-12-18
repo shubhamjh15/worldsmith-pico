@@ -47,8 +47,11 @@ namespace Worldsmith.Tests
             Assert.That(BeatLevel.ChimeDb - BeatLevel.TopDb, Is.InRange(2.0, 4.0), "round 16 (A2): the chimes and pops 2 to 3 dB under as heard (round 17: a line 1 dB lower than that)");
             Assert.Less(BeatLevel.TopDb, BeatLevel.StepDb);
             Assert.Less(BeatLevel.StepDb, BeatLevel.ChimeDb);
-            foreach (var name in new[] { "Tick", "Whisper", "Plank", "Leaf slide", "", null })
+            foreach (var name in new[] { "Tick", "Whisper", "Leaf slide", "", null })
                 Assert.IsNull(BeatLevel.Under(name), "small sounds name no beat: they are held at their source");
+            // Round 18 (A1): the planks stood over the chimes' line; they have a line of their own, under it.
+            Assert.AreEqual(BeatLevel.SmallDb, BeatLevel.Under("Plank"));
+            Assert.Less(BeatLevel.ChimeDb, BeatLevel.SmallDb);
         }
 
         [Test]
