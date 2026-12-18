@@ -67,7 +67,7 @@ namespace Worldsmith.Book
         // Type sizes (TextMeshPro world units: 0.1 = a 10 mm em). Body copy is book-sized at arm's length.
         private const float BodySize = 0.29f;
         private const float FooterSize = 0.17f;
-        private const float HelpSize = 0.15f;
+        private const float HelpSize = 0.18f;   // round 21: at 0.15 the hint read as fine print in the film
         private const float DaySize = 0.15f;
         // The world's name in the footer is set on one line, shrunk to as little as this share of FooterSize rather than
         // wrapped: round 12's film broke "Lanterns of the Long Dune" as "Lanterns of the Long / Dune", an orphan whose first
@@ -237,7 +237,7 @@ namespace Worldsmith.Book
             _help.textWrappingMode = TextWrappingModes.NoWrap;
             // One line that shrinks to fit, so a long hint never stops mid-word at the page edge.
             _help.enableAutoSizing = true;
-            _help.fontSizeMin = HelpSize * 0.7f;
+            _help.fontSizeMin = HelpSize * 0.75f;
             _help.fontSizeMax = HelpSize;
             _help.overflowMode = TextOverflowModes.Overflow;
 
@@ -1049,7 +1049,7 @@ namespace Worldsmith.Book
             // The page count sits in the middle of the footer (the title's corner stays empty while reading).
             _leftFooter.text = "";
             SetFolio($"Page {_page + 1} of {_pages.Count}");
-            _help.text = _page > 0 ? "Swipe to turn back  ·  pinch the page to close" : "Pinch the page to close";
+            _help.text = _page > 0 ? "Swipe back for earlier days  ·  pinch to close" : "Pinch the page to close";
         }
 
         // A blank line of reduced height: between two entries of a day, and (taller) before a new day's heading.
