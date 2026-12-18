@@ -34,7 +34,7 @@
 - Two ribbons: "New page" (two presses within 3 seconds, so nothing wipes by accident) and "Chronicle"
 - The island lifts 6 cm off the page on paper struts
 - The village story: whispers become errands (help, mischief, wonder), goals finish, rain breaks droughts, sun after
-  rain makes a rainbow, gifts are found; 563 Core tests
+  rain makes a rainbow, gifts are found; 570 Core tests
 - Headset settings: fixed foveated rendering on, mixed reality capture off, pause on focus loss, re-placement after
   a recenter
 - Docs diagrams drawn by hand in SVG ([architecture](media/architecture.svg), [gestures](media/gestures.svg))
