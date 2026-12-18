@@ -50,7 +50,7 @@ offline village brain; Claude runs inside the app only in a build configured wit
 ## Status
 
 > **Verified:** the [v0.2.0 APK](https://github.com/shubhamjh15/worldsmith-pico/releases/tag/v0.2.0) (arm64, 47 MB)
-> builds in the cloud from a clean checkout. 562 Core tests and 47 relay tests pass, and CI runs them on every push
+> builds in the cloud from a clean checkout. 563 Core tests and 47 relay tests pass, and CI runs them on every push
 > that touches them. An early build launched in the PICO Emulator on the developer's laptop on Dec 13; its
 > screenshots showed text errors and layout problems, which were fixed. The demo plays in the real Unity scene in a
 > CI PlayMode capture (no passthrough). On Dec 17 a build of `main` ran the whole locked guided tour in the PICO
@@ -88,7 +88,7 @@ About 5 minutes to install once the PICO Emulator is set up, and about 3 minutes
 
 No hands free, or the emulator's hand simulation doesn't reach the app? Launch the guided tour instead, and the book
 plays itself for about a minute through the same gestures a hand makes: a world rises, a villager is whispered to,
-rain and sun, time runs, the chronicle opens. Any gesture of your own stops it, unless you lock it with
+rain and sun, time runs, the chronicle opens, and the page turns to a second world. Any gesture of your own stops it, unless you lock it with
 `--ez tourLock true` (or `-tourLock` on the command line), so a stray pinch from the emulator's webcam hand simulation
 can't end a recording take; every stop is logged with its reason.
 `adb shell am start -S -n com.shubhamjh15.worldsmith/com.unity3d.player.UnityPlayerActivity --ez tour true --ez tourLock true`
@@ -142,7 +142,7 @@ which the app doesn't call yet). See [docs/RELAY.md](docs/RELAY.md).
 
 ### Core simulation (no Unity needed)
 ```bash
-dotnet test tools/core-tests   # 562 tests; .NET 8 SDK; compiles Core with C# 9 like Unity
+dotnet test tools/core-tests   # 563 tests; .NET 8 SDK; compiles Core with C# 9 like Unity
 ```
 
 ### App

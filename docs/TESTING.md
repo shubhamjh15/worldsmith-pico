@@ -117,7 +117,8 @@ tracking.
   `adb shell am start -S -n com.shubhamjh15.worldsmith/com.unity3d.player.UnityPlayerActivity --ez tour true` and the
   book plays itself for about a minute, through gestures injected into the same input path a pinch or a palm takes:
   Ember Cove rises, a villager is whispered to, rain, sun and its rainbow, six hours pass, the chronicle opens and
-  closes. Each move waits for the moment before it, a move that misses is tried again four times and then skipped,
+  closes, and (from Dec 18) the New page ribbon is pinched twice, the old world lifts away on its leaf and a second
+  Showcase world rises. Each move waits for the moment before it, a move that misses is tried again four times and then skipped,
   and any gesture of your own stops the tour. Add `--ez tourLock true` (or `-tourLock` on a desktop command line) to
   lock it: your own gestures still reach the app but no longer stop the tour, which is what you want when recording
   with webcam hand simulation on, since one stray pinch would otherwise end the take. The log has a
@@ -143,7 +144,7 @@ tracking.
 | --- | --- | --- |
 | Relay (TypeScript) | `cd relay && npm ci && npm run typecheck && npm test` (47 tests, Node 22.18+) | `relay/test/` |
 | Showcase worlds | Validated by the same code that checks live AI output, with zero repairs allowed | `relay/test/showcase.test.ts` |
-| Core (C#) | `dotnet test tools/core-tests` (562 tests) here and in CI, and the Unity Test Runner (EditMode) on the laptop | `unity/Assets/Worldsmith/Tests/EditMode/` |
+| Core (C#) | `dotnet test tools/core-tests` (563 tests) here and in CI, and the Unity Test Runner (EditMode) on the laptop | `unity/Assets/Worldsmith/Tests/EditMode/` |
 | In-engine capture | A PlayMode test plays the demo in the real scene and records it (no passthrough): the island rising, a gaze, a whisper sent through the same input path as a pinch, rain over a building, sun, night, the bridge and outpost on days 2 and 3, and the chronicle. An earlier version ran in CI on Dec 15 and passed (a 66 second film and 13 stills, no sound). It now also records the sound in step with the frames (`capture/audio.wav`), which the workflow lays under both cuts, and films the rainbow (cap12, Dec 15). Since then: a take that clips, sticks, drops out or sits off zero is refused for the clean frame-locked mix, the master removes DC and holds the true peak under -3 dBTP at -16 LUFS (2 dB of headroom for the AAC encoder, which the workflow also measures and backs off from), and the workflow fails on a true peak over -1 dBTP or a waveform stuck for over 20 ms; the film logs every text that leaves the 94% safe area or overlaps a slip or card (`[DemoCapture] Text`). That version has run: on Dec 17 CI filmed 106.8 seconds with sound and 23 stills, and passed. Since then the film crossfades every splice and fails on a click at a cut, trims any 100 ms of the finished mix over +7 dB above the film's median and fails over +7.5 dB, and names its loudest windows by sound; that has not run yet | `.github/workflows/capture.yml` |
 | Emulator | `pico-cli` install, launch, 60 second stability capture, screenshots, logcat, perf trace each milestone. An early build ran once on Dec 13; after the pico-cli 1.0.0 bug, a build of `main` ran the whole guided tour on Dec 17 | your laptop |
 

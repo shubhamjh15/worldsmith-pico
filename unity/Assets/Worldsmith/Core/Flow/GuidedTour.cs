@@ -6,7 +6,7 @@ using System;
 namespace Worldsmith.Core.Flow
 {
     /// <summary>One thing the tour does, in order.</summary>
-    public enum TourMove { None, PickWorld, Whisper, PickWhisper, Rain, Sun, Scrub, OpenChronicle, CloseChronicle, Finish }
+    public enum TourMove { None, PickWorld, Whisper, PickWhisper, Rain, Sun, Scrub, OpenChronicle, CloseChronicle, NewPage, TurnPage, PickAnotherWorld, Finish }
 
     public sealed class GuidedTour
     {
@@ -21,7 +21,13 @@ namespace Worldsmith.Core.Flow
             (TourMove.Scrub, 7f),           // the rainbow stands a while first
             (TourMove.OpenChronicle, 7f),
             (TourMove.CloseChronicle, 9f),  // time to read what the village wrote
-            (TourMove.Finish, 2f),
+            // Round 18's judges: the tour had no page turn, the film's most original beat. The New page ribbon is pinched
+            // once (the book says to pinch again), then again: the old world lifts away on its leaf, and a second
+            // Showcase world is picked on the new page.
+            (TourMove.NewPage, 3f),
+            (TourMove.TurnPage, 1.5f),      // inside the ribbon's 3 s window
+            (TourMove.PickAnotherWorld, 4f),
+            (TourMove.Finish, 6f),          // the second world rises before the tour says it's done
         };
 
         /// <summary>

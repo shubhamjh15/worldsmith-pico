@@ -158,6 +158,11 @@ namespace Worldsmith.App
                 case TourMove.Scrub: return living;
                 case TourMove.OpenChronicle: return living && Ribbon(BookView.ChronicleId) != null;
                 case TourMove.CloseChronicle: return state == ExperienceState.Reading && Ribbon(BookView.ChronicleId) != null;
+                case TourMove.NewPage:
+                case TourMove.TurnPage: return living && Ribbon(BookView.NewPageId) != null;
+                // A look may have opened a world here too; otherwise the leaf has landed and the new page shows its cards.
+                case TourMove.PickAnotherWorld:
+                    return state == ExperienceState.Living || (state == ExperienceState.Open && !app.book.NewPageTurning && AnotherSeedCard() != null);
                 default: return true;
             }
         }
@@ -187,6 +192,15 @@ namespace Worldsmith.App
                     return Pinch(Ribbon(BookView.ChronicleId), IntentKind.OpenChronicle) && app.Flow.State == ExperienceState.Reading;
                 case TourMove.CloseChronicle:
                     return Pinch(Ribbon(BookView.ChronicleId), IntentKind.OpenChronicle) && app.Flow.State != ExperienceState.Reading;
+                case TourMove.NewPage:
+                    // The first pinch only arms the ribbon (the book asks for a second): the world stays.
+                    return Pinch(Ribbon(BookView.NewPageId), IntentKind.OpenChronicle) && app.Flow.State == ExperienceState.Living;
+                case TourMove.TurnPage:
+                    // The second, inside the window, turns the page; a miss (the window ran out) armed it again for the retry.
+                    return Pinch(Ribbon(BookView.NewPageId), IntentKind.OpenChronicle) && app.Flow.State != ExperienceState.Living;
+                case TourMove.PickAnotherWorld:
+                    if (app.Flow.State != ExperienceState.Open) return true;
+                    return Pinch(AnotherSeedCard(), IntentKind.PickCard);
                 case TourMove.Finish:
                     app.book.ShowNote(AppNotes.TourDone);
                     return true;
@@ -278,6 +292,18 @@ namespace Worldsmith.App
                 if (any == null) any = t;
             }
             return any;
+        }
+
+        /// <summary>A seed card for a world other than the first Showcase one (the tour's second world), or null.</summary>
+        private HandTargetable AnotherSeedCard()
+        {
+            var first = app.FirstShowcaseSeed;
+            foreach (var t in FindObjectsByType<HandTargetable>())
+            {
+                if (t == null || t.kind != TargetKind.Card || !t.isActiveAndEnabled) continue;
+                if (t.id != first) return t;
+            }
+            return null;
         }
 
         /// <summary>The villager nearest the middle of the island: the one most likely in view.</summary>

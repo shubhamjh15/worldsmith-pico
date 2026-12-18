@@ -34,6 +34,22 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void TheTourTurnsThePageToASecondWorldAfterTheChronicle()
+        {
+            // Round 18's judges: the tour never turned a page. The ribbon's two pinches come after the chronicle closes, the
+            // second inside the ribbon's window, then a second world is picked before the tour is done.
+            var moves = new List<TourMove>();
+            foreach (var s in GuidedTour.Script) moves.Add(s.Move);
+            var close = moves.IndexOf(TourMove.CloseChronicle);
+            Assert.AreEqual(close + 1, moves.IndexOf(TourMove.NewPage));
+            Assert.AreEqual(close + 2, moves.IndexOf(TourMove.TurnPage));
+            Assert.AreEqual(close + 3, moves.IndexOf(TourMove.PickAnotherWorld));
+            Assert.AreEqual(TourMove.Finish, moves[moves.Count - 1]);
+            Assert.Less(GuidedTour.Script[close + 2].Wait, ConfirmGate.DefaultWindow,
+                        "the second pinch lands inside the ribbon's window");
+        }
+
+        [Test]
         public void TheWholeTourTakesAboutAMinute()
         {
             var total = 0f;
