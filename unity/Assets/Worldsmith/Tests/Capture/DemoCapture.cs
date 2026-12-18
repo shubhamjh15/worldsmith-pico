@@ -7810,7 +7810,8 @@ namespace Worldsmith.Tests
         /// cropped and is filmed as before can come to letterbox. Two are not filmed as before: the more worlds' turn shots
         /// now pan onto the desk (PanOntoDesk), which carries their island toward the frame's right side (round 25 cropped
         /// them 4:5 and 9:16; a 4:5 or square crop still holds the island there). So the gate is the round's own count, 10,
-        /// with the two or three shots this round should free to spare for them.
+        /// with the two or three shots this round should free to spare for them. Since round 19 a turn shot whose leaf no
+        /// window can follow is letterboxed too (round 18 letterboxed 8, and its two such turns cropped to an empty page).
         /// </summary>
         private const int VerticalMostWide = 10;
         private const float CropMargin = 0.015f;
@@ -8194,10 +8195,19 @@ namespace Worldsmith.Tests
             // A declared subject (CropSubject) is kept whole by every choice below that keeps the island too; failing
             // those, a crop round it alone lets the island go; failing that, a followed subject is followed.
             // A subject that is no text (the turn's leaf, carrying the old world over) is followed frame by frame first.
+            // Where no window follows it, the shot is letterboxed whole: round 18's judges saw the vertical's turns fall back
+            // to a crop round where the island had stood, an empty page with its compass rose once the leaf lifted the old
+            // world away. The whole frame keeps the turn, smaller.
             if (_cropSubjectNow != null && _cropSubjectNow.Spot != null)
             {
                 if (FollowSpotCrop(start)) return;
+                Debug.Log($"[DemoCapture] Vertical: {_cropLabel} letterboxed: no window follows {_cropSubjectNow.What}, and a crop round " +
+                          "where the island stood would show the page it leaves empty.");
+                _cropShots++;
+                _cropWide++;
+                File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "crops.txt"), $"{_cropLabel} {start} {_frame} wide\n");
                 _cropSubjectNow = null;
+                return;
             }
             var subject = _cropSubjectNow != null ? _cropSubjectSpan.InFrame() : CropSpan.None;
             var hasSubject = !subject.Empty;
