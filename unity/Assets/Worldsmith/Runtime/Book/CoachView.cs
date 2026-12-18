@@ -29,6 +29,9 @@ namespace Worldsmith.Book
         private float _target;
         private string _next;
 
+        /// <summary>The hint slip is still on show while it fades away (a capture can wait for it before a cut).</summary>
+        public bool Leaving => _shown > 0.01f && _target <= 0f;
+
         public void Show(string hint)
         {
             if (string.IsNullOrEmpty(hint)) { _target = 0f; _next = null; StopDemonstrating(); return; }

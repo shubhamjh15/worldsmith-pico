@@ -213,10 +213,13 @@ namespace Worldsmith.Tests
             // Round 19 (the film of 5c5b14a): the creation's first frame caught the other seed cards still folding away, and
             // from its angle the volcano already standing on the page sliced the "I" of "Islands of singing crystal". The
             // cards fold away unfilmed first (at most CardsFoldFrames), so the cut opens on the page the world rises from.
+            // Round 19's judges (V5): the film of c6196c7 still opened on the "Pinch a card" hint slip fading on the right
+            // page (8% of its area at frame 180, gone ten frames later), so the slip's fade is waited out with the cards.
             var folding = 0;
-            while (folding < CardsFoldFrames && AnyCardLeaving()) { folding++; yield return null; }
-            Debug.Log($"[DemoCapture] Seed: the other cards folded away over {folding} unfilmed frames before the creation's cut" +
-                      $"{(AnyCardLeaving() ? $" (some still folding after {CardsFoldFrames})" : "")}.");
+            bool StillLeaving() => AnyCardLeaving() || (app.coachView != null && app.coachView.Leaving);
+            while (folding < CardsFoldFrames && StillLeaving()) { folding++; yield return null; }
+            Debug.Log($"[DemoCapture] Seed: the other cards and the hint slip folded away over {folding} unfilmed frames before the creation's cut" +
+                      $"{(StillLeaving() ? $" (still leaving after {CardsFoldFrames}: cards {AnyCardLeaving()}, slip {app.coachView != null && app.coachView.Leaving})" : "")}.");
 
             // 3. The island folds up out of the page. Aimed a little left of the spine and from higher up, so the
             //    seed sentence, the island's name and the hint on the left page stay inside the frame.
@@ -4183,7 +4186,6 @@ namespace Worldsmith.Tests
                 if (_app.sound != null) _app.sound.Glass(songAt);
             }
             singNow = Sing;
-            if (GlassSingFrame <= 0) Sing();
             _landmarkGuard = edges;
             try
             {
@@ -7244,7 +7246,7 @@ namespace Worldsmith.Tests
         private static bool TooHidden(float share, int hiddenPoints) => TextCover.TooHidden(hiddenPoints);
 
         /// <summary>The most frames run unfilmed after the seed's pinch for the other cards to fold away.</summary>
-        private const int CardsFoldFrames = 20;
+        private const int CardsFoldFrames = 30;
 
         /// <summary>Whether any card is still on its way off the page (folding away, or flying into a villager).</summary>
         private static bool AnyCardLeaving()
