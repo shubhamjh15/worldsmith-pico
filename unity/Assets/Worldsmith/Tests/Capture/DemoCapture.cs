@@ -210,6 +210,13 @@ namespace Worldsmith.Tests
             if (!pressed && app.sound != null) app.sound.Tick(app.book.transform.position);
             submit.Invoke(app, new object[] { Seed });
             UseLiveBrain(app.director);
+            // Round 19 (the film of 5c5b14a): the creation's first frame caught the other seed cards still folding away, and
+            // from its angle the volcano already standing on the page sliced the "I" of "Islands of singing crystal". The
+            // cards fold away unfilmed first (at most CardsFoldFrames), so the cut opens on the page the world rises from.
+            var folding = 0;
+            while (folding < CardsFoldFrames && AnyCardLeaving()) { folding++; yield return null; }
+            Debug.Log($"[DemoCapture] Seed: the other cards folded away over {folding} unfilmed frames before the creation's cut" +
+                      $"{(AnyCardLeaving() ? $" (some still folding after {CardsFoldFrames})" : "")}.");
 
             // 3. The island folds up out of the page. Aimed a little left of the spine and from higher up, so the
             //    seed sentence, the island's name and the hint on the left page stay inside the frame.
@@ -7235,6 +7242,17 @@ namespace Worldsmith.Tests
         /// "really" for two seconds and passed; points on the words leave no line unlooked at and nothing to allow.
         /// </summary>
         private static bool TooHidden(float share, int hiddenPoints) => TextCover.TooHidden(hiddenPoints);
+
+        /// <summary>The most frames run unfilmed after the seed's pinch for the other cards to fold away.</summary>
+        private const int CardsFoldFrames = 20;
+
+        /// <summary>Whether any card is still on its way off the page (folding away, or flying into a villager).</summary>
+        private static bool AnyCardLeaving()
+        {
+            foreach (var c in UnityEngine.Object.FindObjectsByType<CardView>())
+                if (c != null && c.isActiveAndEnabled && c.Leaving) return true;
+            return false;
+        }
         private const int OccludersEvery = 15;    // frames between looking up the world's pieces again
         private readonly List<MeshRenderer> _occluders = new List<MeshRenderer>();
         private readonly List<MeshRenderer> _occluderFound = new List<MeshRenderer>();
