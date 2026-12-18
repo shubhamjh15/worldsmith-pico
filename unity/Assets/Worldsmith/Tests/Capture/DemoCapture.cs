@@ -711,6 +711,15 @@ namespace Worldsmith.Tests
                 return (speaker != null ? Framed(speaker, head) : head) + _anchor.up * 0.025f;
             };
             Action<float> rainbowClose = t => OrbitAt(sayAim(), sayYaw - 5f + 10f * t, RainbowCloseDistance, RainbowCloseHeight);
+            // The draw-back is only known as the shot plays, so the plan also plays it out: at the close's first, middle and
+            // last yaw, the camera drawn back from none to the most it may (RainbowPullMax). Round 41 and 42 planned the close
+            // without it; drawn back 0.15 m, the camera brought the world's name under the island into frame and then cut it,
+            // so the name was taken down mid-shot (frames 1544-1546) and the film failed.
+            Func<float, Action<float>> rainbowBack = yawAt => t =>
+            {
+                var back = 1f + RainbowPullMax * t / RainbowCloseDistance;
+                OrbitAt(sayAim(), sayYaw - 5f + 10f * yawAt, RainbowCloseDistance * back, RainbowCloseHeight * back);
+            };
             _keepSlip = speaker;
             _rainbowPull = _rainbowPullVel = _rainbowPullMost = 0f;
             var closeFrame = 0;
@@ -745,7 +754,7 @@ namespace Worldsmith.Tests
                 // Back along the line from the aim, as PullNeeded measures it.
                 var back = 1f + _rainbowPull / RainbowCloseDistance;
                 OrbitAt(aim, yaw, RainbowCloseDistance * back, RainbowCloseHeight * back);
-            }, at: 1.5f, still: "09c-rainbow-said", mark: "rainbow", plan: new ShotPath().Then(4f, rainbowClose), afterFrame: _ =>
+            }, at: 1.5f, still: "09c-rainbow-said", mark: "rainbow", plan: new ShotPath().Then(4f, rainbowClose).Then(0.4f, rainbowBack(0f)).Then(0.4f, rainbowBack(0.5f)).Then(0.4f, rainbowBack(1f)), afterFrame: _ =>
             {
                 NoteRainbowCover();
                 if (speaker != null && SlipWhole(speaker)) rainbowLineSeen++;
