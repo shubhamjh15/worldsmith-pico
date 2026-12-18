@@ -865,8 +865,11 @@ namespace Worldsmith.Tests
             // Round 6's stretch hands floated in the dark past the page's far edge: a hand mostly off the paper fails the film.
             if (_handOverPaper < HandOverPaperLeast)
                 _subjectFailures.Add($"stretch: the ghost hands were only {_handOverPaper:P0} over the paper at their worst frame");
-            // The village goes to 20:00 (still up, lanterns lit) and the light runs from late afternoon into
-            // night over the first half of the shot, then follows the village clock.
+            // The village goes to 20:00 (still up, lanterns lit) and the light runs from the stretch's own hour into night
+            // over the first half of the shot, then follows the village clock. Round 20's judges (1797 to 1798): it started
+            // at 16:30, so the sun dropped and long shadows fell across the page on the night's first frame, the camera
+            // still where the stretch held it, and the one camera move read as a jump cut.
+            var duskFrom = _day != null ? _day.Hour : HeldHour;
             if (director.Simulation != null)
                 director.FastForward(Mathf.Repeat(NightHour - director.Simulation.Hour, 24f));
             //    The night wide is the lanterns' shot, and says nothing: round 11's showed "What's it like, being a farmer,
@@ -881,7 +884,7 @@ namespace Worldsmith.Tests
             _eachFrame = HushAllSlips;
             yield return Shot(NightSeconds, t =>
             {
-                if (_day != null) _day.HourOverride = t < 0.5f ? Mathf.Lerp(16.5f, NightHour, Ease(t / 0.5f)) : (float?)null;
+                if (_day != null) _day.HourOverride = t < 0.5f ? Mathf.Lerp(duskFrom, NightHour, Ease(t / 0.5f)) : (float?)null;
                 nightCamera(t);
             }, at: 3f, still: "10-night-lanterns", mark: "night", fit: true, continues: true);
             //    The faith question, answered on screen: round 12 asked "What do you think it means, Ilsa?" at dusk and cut
@@ -10216,6 +10219,13 @@ namespace Worldsmith.Tests
         // at a time: nobody else's line takes it down). The shot then runs on, still, at its last pose until the line has
         // been read (ReadingTime), at most OutpostRunOnMost, and the line comes down before the cut to the chronicle.
         private const float OutpostSeconds = 4f;
+        // Round 20's judges (2343 to 2344): the push in carried the bridge shot on from its last pose, so the villager stood
+        // at the outpost for their line (StandAtOutpost) appeared out of nowhere on the far table between two frames of one
+        // camera move. The outpost is its own shot now, cut to OutpostCutIn of the way into the push in (half way in to the
+        // outpost), so the cut covers their arrival; the push in runs on from there at its own pace.
+        private const float OutpostCutIn = 0.35f;
+        private static float OutpostAfterCut(float t) => OutpostCutIn + (1f - OutpostCutIn) * t;
+        private const float OutpostStillAt = 3.2f - OutpostSeconds * OutpostCutIn;
         private const float OutpostSayFrom = 0.55f, OutpostSayLatest = 0.72f, OutpostRunOnMost = 2.5f;
         private const float OutpostSlipMargin = 0.04f;
         private static readonly Vector2[] OutpostSpots =
@@ -10239,17 +10249,17 @@ namespace Worldsmith.Tests
                 var why = $"no villager line at the outpost ({(line == null ? "neither its sign nor the village names the new ground" : "no villager or no outpost")})";
                 Debug.LogWarning($"[DemoCapture] Outpost: {why}.");
                 _subjectFailures.Add($"outpost: {why}");
-                yield return Shot(OutpostSeconds, PushInOnOutpost, at: 3.2f, still: "12-outpost", mark: "outpost", continues: true);
+                yield return Shot(OutpostSeconds * (1f - OutpostCutIn), t => PushInOnOutpost(OutpostAfterCut(t)), at: OutpostStillAt, still: "12-outpost", mark: "outpost");
                 yield break;
             }
             var wasRunning = director.Running;
             director.Running = false;
-            var frames = Mathf.RoundToInt(OutpostSeconds * Fps);
             var saidAt = -1;
             var frame = 0;
             var ready = false;
-            Action<float> move = t =>
+            Action<float> move = cutT =>
             {
+                var t = OutpostAfterCut(cutT);
                 PushInOnOutpost(t);
                 if (saidAt < 0 && t >= OutpostSayFrom)
                 {
@@ -10269,7 +10279,9 @@ namespace Worldsmith.Tests
                 frame++;
                 if (saidAt >= 0 && SlipWhole(speaker)) whole++;
             };
-            yield return Shot(OutpostSeconds, move, at: 3.2f, still: "12-outpost", mark: "outpost", continues: true, afterFrame: watch);
+            // Planned on the camera alone: the shot's own move says the line, which a plan must not.
+            yield return Shot(OutpostSeconds * (1f - OutpostCutIn), move, at: OutpostStillAt, still: "12-outpost", mark: "outpost", afterFrame: watch,
+                              plan: new ShotPath().Then(OutpostSeconds * (1f - OutpostCutIn), t => PushInOnOutpost(OutpostAfterCut(t))));
             // Still, at the push in's last pose, until the line has been read; then it comes down within the shot, so the cut
             // to the chronicle takes down no line unread.
             var runOn = 0;
