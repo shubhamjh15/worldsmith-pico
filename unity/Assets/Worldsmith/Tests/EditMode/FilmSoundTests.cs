@@ -63,6 +63,43 @@ namespace Worldsmith.Tests
         }
 
         [Test]
+        public void ALesserBeatIsDuckedUnderAMoreImportantOneWhicheverStartsFirst()
+        {
+            var tone = Enumerable.Repeat(0.5f, 9600).ToArray(); // 0.2 s; read at sample 120, past each one's 2 ms ramp in
+            var down = Math.Pow(10.0, -2.5 / 20.0);             // a chime (3.5 under) with the rainbow (1.0 under)
+
+            // The chime starts while the rainbow sounds: it is ducked from its first sample.
+            var a = new FilmMix(Rate);
+            a.Play(tone, Rate, 1f, 1f, 0f, line: 1.0);
+            a.Render(160);
+            var alone = a.Render(160)[240];
+            a.Play(tone, Rate, 1f, 1f, 0f, line: 3.5);
+            var both = a.Render(160)[240];
+            Assert.AreEqual(1, a.Ducked);
+            Assert.AreEqual(alone * (1.0 + down), both, 1e-3);
+
+            // The chime first, then the rainbow: the chime is ramped down over the next frame and stays there.
+            var b = new FilmMix(Rate);
+            b.Play(tone, Rate, 1f, 1f, 0f, line: 3.5);
+            b.Render(160);
+            var chime = b.Render(160)[240];
+            b.Play(tone, Rate, 1f, 1f, 0f, line: 1.0);
+            b.Render(160);
+            var after = b.Render(160)[240];
+            Assert.AreEqual(1, b.Ducked);
+            Assert.AreEqual(chime * (down + 1.0), after, 1e-3);
+
+            // Equal lines, or a sound with no line, duck nothing; ducked twice by the same beat is ducked once.
+            var c = new FilmMix(Rate);
+            c.Play(tone, Rate, 1f, 1f, 0f, line: 3.5);
+            c.Play(tone, Rate, 1f, 1f, 0f, line: 3.5);
+            c.Play(tone, Rate, 1f, 1f, 0f);
+            c.Play(tone, Rate, 1f, 1f, 0f, line: 1.0);
+            c.Play(tone, Rate, 1f, 1f, 0f, line: 1.0);
+            Assert.AreEqual(2, c.Ducked);
+        }
+
+        [Test]
         public void OneShotsPlayToTheirEndAndPitchShortensThem()
         {
             var mix = new FilmMix(Rate);

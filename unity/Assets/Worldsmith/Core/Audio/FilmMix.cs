@@ -109,8 +109,12 @@ namespace Worldsmith.Core.Audio
         /// is held that much under both ceilings: lowering the gain of a sound the ceilings hold changes nothing heard (round
         /// 14, A3: the bridge's plank knocks were taken down 3 dB and stood exactly where they were, held to the median's
         /// ceiling either way), so a sound meant to sit lower in the film says so here as well.
+        /// A sound given its beat's <paramref name="line"/> (BeatLevel.Under, dB under the ceiling) is ducked while a more
+        /// important beat sounds with it: a lesser one by the lines' difference, whichever of the two started first (round
+        /// 18's judges: a bird at 0:47.8 rang out with the rainbow at the rainbow's level, and the film measured it as the
+        /// loudest chime). A sound with no line is never ducked and ducks nothing.
         /// </summary>
-        public void Play(float[] samples, int rate, float gain, float pitch, float pan, double underDb = 0.0)
+        public void Play(float[] samples, int rate, float gain, float pitch, float pan, double underDb = 0.0, double line = double.NaN)
         {
             if (samples == null || samples.Length == 0 || rate <= 0 || gain <= 0f || pitch <= 0f) return;
             var (l, r) = Pan(pan, gain);
@@ -131,7 +135,37 @@ namespace Worldsmith.Core.Audio
                 }
             }
             var edge = Math.Max(1.0, EdgeSeconds * SampleRate);
-            _voices.Add(new Voice { Samples = samples, Step = pitch * rate / (double)SampleRate, L = l, R = r, ToL = l, ToR = r, Edge = edge });
+            var voice = new Voice { Samples = samples, Step = pitch * rate / (double)SampleRate, L = l, R = r, ToL = l, ToR = r, Edge = edge, Line = line };
+            if (IsLine(line))
+            {
+                var under = 0.0;
+                foreach (var v in _voices)
+                {
+                    if (!IsLine(v.Line) || v.Loop) continue;
+                    if (v.Line < line) under = Math.Max(under, line - v.Line);
+                    else if (v.Line > line && DuckTo(v, v.Line - line, ramp: true)) Ducked++;
+                }
+                if (under > 0.0 && DuckTo(voice, under, ramp: false)) Ducked++;
+            }
+            _voices.Add(voice);
+        }
+
+        /// <summary>How many sounds a more important beat ducked (Play's line).</summary>
+        public int Ducked { get; private set; }
+
+        private static bool IsLine(double line) => !double.IsNaN(line) && !double.IsInfinity(line);
+
+        // Lowers a voice to db under where it was started (never by less than it already is); ramped over the next frame
+        // for a voice already sounding, at once for one about to start.
+        private static bool DuckTo(Voice v, double db, bool ramp)
+        {
+            if (!(db > v.DuckedDb)) return false;
+            var k = (float)Math.Pow(10.0, -(db - v.DuckedDb) / 20.0);
+            v.ToL *= k;
+            v.ToR *= k;
+            if (!ramp) { v.L *= k; v.R *= k; }
+            v.DuckedDb = db;
+            return true;
         }
 
         /// <summary>
@@ -324,6 +358,8 @@ namespace Worldsmith.Core.Audio
             public double CutFade;     // output samples it is ramped back in over from CutAt; 0 once in
             public float L, R, ToL, ToR;
             public bool Loop;
+            public double Line = double.NaN; // its beat's line under the ceiling (dB), or NaN for none
+            public double DuckedDb;          // how far a more important beat has ducked it
         }
     }
 }
