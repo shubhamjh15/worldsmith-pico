@@ -991,6 +991,9 @@ namespace Worldsmith.Tests
             }
             var bridgeSeconds = Mathf.Max(BridgeSeconds + 0.4f, TableRiseSeconds + BridgeSeconds + 0.4f - risenSeconds);
             var bridgeStill = Mathf.Max(0.5f, TableRiseSeconds + BridgeSeconds * 0.86f - risenSeconds);
+            // The vertical keeps the bridge whole: round 18's 4:5 crop kept the island and its slip and cut the bridge off
+            // at the frame's edge, the crossing the shot is about out of it.
+            CropWholeNext("the bridge, from the island to the far table");
             yield return Shot(bridgeSeconds, t =>
                               {
                                   if (_day != null)
@@ -7811,9 +7814,10 @@ namespace Worldsmith.Tests
         /// now pan onto the desk (PanOntoDesk), which carries their island toward the frame's right side (round 25 cropped
         /// them 4:5 and 9:16; a 4:5 or square crop still holds the island there). So the gate is the round's own count, 10,
         /// with the two or three shots this round should free to spare for them. Since round 19 a turn shot whose leaf no
-        /// window can follow is letterboxed too (round 18 letterboxed 8, and its two such turns cropped to an empty page).
+        /// window can follow is letterboxed too (round 18 letterboxed 8, and its two such turns cropped to an empty page),
+        /// and so is the bridge, which no crop holds (CropWholeNext): 11, each one named in the log.
         /// </summary>
-        private const int VerticalMostWide = 10;
+        private const int VerticalMostWide = 11;
         private const float CropMargin = 0.015f;
         private const float AimHalf = 0.06f;
         /// <summary>A speaker's figure is kept this many foot radii either side of its middle (arms, a tool in hand).</summary>
@@ -7877,6 +7881,8 @@ namespace Worldsmith.Tests
             /// <summary>A subject that is no text (a turning leaf): its span across the frame on the frame about to be
             /// written, CropSpan.None where it is not on show. The crop follows it frame by frame (FollowSpotCrop).</summary>
             public Func<CropSpan> Spot;
+            /// <summary>A shot kept whole, letterboxed, for the reason given (CropWholeNext).</summary>
+            public bool Whole;
         }
 
         private CropSubject _cropSubjectNext, _cropSubjectNow;
@@ -7908,6 +7914,16 @@ namespace Worldsmith.Tests
         private void CropSpotNext(string what, Func<CropSpan> spot)
         {
             _cropSubjectNext = new CropSubject { What = what, Spot = spot };
+        }
+
+        /// <summary>
+        /// Keeps the next shot whole in the vertical, letterboxed: <paramref name="what"/> says what no crop can hold. For a shot
+        /// whose point runs across the whole frame (the bridge: the island on the left, the far table on the right, the
+        /// crossing between them), where any crop shows one end and cuts the thing the shot is about.
+        /// </summary>
+        private void CropWholeNext(string what)
+        {
+            _cropSubjectNext = new CropSubject { What = what, Whole = true };
         }
 
         /// <summary>Notes the followed subject (and the other texts) on the frame about to be written.</summary>
@@ -8195,6 +8211,15 @@ namespace Worldsmith.Tests
             // A declared subject (CropSubject) is kept whole by every choice below that keeps the island too; failing
             // those, a crop round it alone lets the island go; failing that, a followed subject is followed.
             // A subject that is no text (the turn's leaf, carrying the old world over) is followed frame by frame first.
+            if (_cropSubjectNow != null && _cropSubjectNow.Whole)
+            {
+                Debug.Log($"[DemoCapture] Vertical: {_cropLabel} letterboxed: {_cropSubjectNow.What} runs across the whole frame, and any crop would cut it.");
+                _cropShots++;
+                _cropWide++;
+                File.AppendAllText(Path.Combine(Path.GetDirectoryName(_frames), "crops.txt"), $"{_cropLabel} {start} {_frame} wide\n");
+                _cropSubjectNow = null;
+                return;
+            }
             // Where no window follows it, the shot is letterboxed whole: round 18's judges saw the vertical's turns fall back
             // to a crop round where the island had stood, an empty page with its compass rose once the leaf lifted the old
             // world away. The whole frame keeps the turn, smaller.
