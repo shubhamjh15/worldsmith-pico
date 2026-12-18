@@ -151,7 +151,7 @@ This project is built with an AI coding agent (Claude Code) working alongside th
 ## Dec 17, the guided tour in the PICO Emulator (Claude Code, local session on the laptop)
 
 - Installed a build of `main` in the PICO Emulator and launched the locked guided tour by `adb` three times. All three
-  takes played every step with none skipped, from the world rising to the chronicle closing, about 69 s each.
+  takes played every step with none skipped, from the world rising to the chronicle closing, 69 to 74 s each.
 - The emulator rendered at about 2.5 frames a second at 2160×2158, so the takes prove the build runs but are too
   choppy for the trailer as they are.
 - The takes showed the hands hint ("Hold your hands up in front of you") across the whole tour, where no hands are

@@ -62,8 +62,9 @@ does not meet the rules yet: keep working on the emulator (or a headset) rather 
    footage of the same moment. Caption each one "in-engine render, no passthrough".
 3. The capture shows what the gestures do, not the hands doing them. If that reads unclearly, cut in the gestures
    diagram ([media/gestures.svg](media/gestures.svg)) for a second before shots 4, 5 and 7. The longer capture last ran
-   in CI on Dec 17 (a 105.6 second film with sound and 23 stills); film it again from `main` before cutting, for the
-   latest fixes to the sound and the slips.
+   in CI and passed on Dec 17 (a 105.6 second film with sound and 23 stills). The films since have each failed a
+   gate (the caravan ending on a cut, then the order of the beats in the sound), so film it again from `main` and use
+   one that passes.
 4. Shot 9 uses the fallback line unless the relay is deployed. Shots 10 and 11 are screen recordings and don't
    change.
 5. Before uploading, check that the emulator (or headset) footage is in the cut, and say plainly in the Devpost text
