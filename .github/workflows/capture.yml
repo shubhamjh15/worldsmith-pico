@@ -44,6 +44,8 @@ jobs:
     timeout-minutes: 75
     env:
       IMAGE: unityci/editor:ubuntu-6000.6.12f1-android-4
+      # The end card both cuts close on (the step "Close each cut on the end card"), seconds.
+      END_CARD_SECONDS: "3.5"
     steps:
       - uses: actions/checkout@v4
 
@@ -381,6 +383,54 @@ jobs:
           fi
           ls -la capture
 
+      - name: Close each cut on the end card
+        id: card
+        # Round 21's judges: the film ended on the last world's page and a fade to black, with nothing on screen to say
+        # what it was or what it is for. Both cuts now close on a card in the book's own paper, ink and type (Fraunces and
+        # Hanken Grotesk, the fonts the app itself ships): the name, the README's line under a vermilion rule, and what it
+        # is made for, faded up out of the film's black and back down, END_CARD_SECONDS long, over silence. It is laid out
+        # for each cut's own frame (the vertical's type set to its width). The cuts are joined to it again in full (the
+        # sound re-encoded with them, so the sound check below measures what ships); if the card can't be made, the cuts
+        # are kept as they were and the step is marked, not the film.
+        if: ${{ steps.join.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          set -e
+          fonts=unity/Assets/Worldsmith/Resources/Fonts
+          sec="$END_CARD_SECONDS"
+          card() { # width height out
+            local W=$1 H=$2 s gap
+            if [ "$W" -lt "$H" ]; then s=$(awk -v w="$W" 'BEGIN{print w*0.85/1080}')
+            else s=$(awk -v h="$H" -v w="$W" 'BEGIN{a=h/1080; b=w/1920; print (a<b?a:b)}'); fi
+            px() { awk -v s="$s" -v v="$1" 'BEGIN{printf "%d", v*s+0.5}'; }
+            gap=$(px 34)
+            ffmpeg -hide_banner -loglevel error -y -f lavfi -i "color=c=0xF2EBDD:s=${W}x${H}:r=30:d=${sec}" \
+              -f lavfi -i "anullsrc=r=48000:cl=stereo" -t "$sec" -vf "noise=alls=5:allf=t,
+          drawtext=fontfile=${fonts}/Fraunces.ttf:text='Worldsmith':fontsize=$(px 168):fontcolor=0x1F1B24:x=(w-text_w)/2:y=h*0.5-text_h-${gap},
+          drawbox=x=(iw-$(px 140))/2:y=ih*0.5-$(px 2):w=$(px 140):h=$(px 4):color=0xE0472B:t=fill,
+          drawtext=fontfile=${fonts}/Fraunces.ttf:text='A living world that grows in your hands.':fontsize=$(px 40):fontcolor=0x1F1B24:x=(w-text_w)/2:y=h*0.5+$(px 40),
+          drawtext=fontfile=${fonts}/HankenGrotesk.ttf:text='Mixed reality for PICO  ·  made in Unity  ·  open source':fontsize=$(px 26):fontcolor=0x6B6470:x=(w-text_w)/2:y=h-$(px 110),
+          fade=t=in:st=0:d=0.6,fade=t=out:st=$(awk -v d="$sec" 'BEGIN{print d-0.7}'):d=0.7,setsar=1,format=yuv420p" \
+              -c:v libx264 -preset slow -crf 16 -c:a aac -b:a 256k -ar 48000 -shortest "$3"
+          }
+          for f in capture/worldsmith-in-engine-1080p.mp4 capture/worldsmith-in-engine-vertical.mp4; do
+            [ -s "$f" ] || continue
+            read -r W H < <(ffprobe -hide_banner -loglevel error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$f" | tr x ' ')
+            crf=16; case "$f" in *vertical*) crf=17;; esac
+            card "$W" "$H" /tmp/end-card.mp4
+            if ffprobe -hide_banner -loglevel error -select_streams a -show_entries stream=index -of csv=p=0 "$f" | grep -q .; then
+              graph="[0:v]setsar=1[f];[0:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[fa];[1:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[ca];[f][fa][1:v][ca]concat=n=2:v=1:a=1[v][a]"
+              maps=(-map "[v]" -map "[a]" -c:a aac -b:a 256k -ar 48000)
+            else
+              graph="[0:v]setsar=1[f];[f][1:v]concat=n=2:v=1:a=0[v]"
+              maps=(-map "[v]")
+            fi
+            ffmpeg -hide_banner -loglevel error -y -i "$f" -i /tmp/end-card.mp4 -filter_complex "$graph" "${maps[@]}" \
+              -c:v libx264 -preset slow -crf "$crf" -pix_fmt yuv420p -movflags +faststart /tmp/with-card.mp4
+            mv /tmp/with-card.mp4 "$f"
+            echo "$f: closed on a ${sec} s end card ($(ffprobe -hide_banner -loglevel error -show_entries format=duration -of csv=p=0 "$f") s)"
+          done
+
       - name: Check the soundtrack
         id: sound
         # Fails the job (the artifacts above are still uploaded) when the sound has the faults rounds 4 and 5 had: a true
@@ -390,8 +440,11 @@ jobs:
         # silencedetect) longer than 150 ms anywhere but the first and last 0.1 s (round 5 had 0.45 s at the chronicle cut).
         # The film fades out over its last 1.5 s (FilmFade.FadeOutSeconds, with the picture), so a silence that runs on
         # to the very end and starts no earlier than 1.6 s before it is that fade's tail, not a gap; one that starts
-        # earlier, or stops before the end, is still a gap.
+        # earlier, or stops before the end, is still a gap. The two cuts closed on the end card (silent, END_CARD_SECONDS)
+        # have that much more tail.
         if: ${{ !cancelled() }}
+        env:
+          CARD: ${{ steps.card.outcome }}
         run: |
           fail=0
           for f in capture/audio.wav capture/worldsmith-in-engine-1080p.mp4 capture/worldsmith-in-engine-vertical.mp4; do
@@ -420,11 +473,13 @@ jobs:
             read -r hot hotat flat flatat firstat nonfinite <<< "$runs"
             dur=$(ffprobe -hide_banner -loglevel error -select_streams a:0 -show_entries stream=duration -of csv=p=0 "$f" | head -n 1)
             [ -n "$dur" ] && [ "$dur" != "N/A" ] || dur=$(ffprobe -hide_banner -loglevel error -show_entries format=duration -of csv=p=0 "$f")
+            tail=0
+            case "$f" in *.mp4) [ "$CARD" = success ] && tail="$END_CARD_SECONDS";; esac
             gaps=$(ffmpeg -hide_banner -nostats -i "$f" -map 0:a:0 -af silencedetect=noise=-60dB:d=0.1 -f null - 2>&1 \
               | grep -oE 'silence_(start|end): *-?[0-9.]+' | python3 -c '
           import sys
           dur = float(sys.argv[1])
-          lead, longest, fade = 0.1, 0.15, 1.6
+          lead, longest, fade = 0.1, 0.15, 1.6 + float(sys.argv[2])
           gaps, start = [], None
           for line in sys.stdin:
               key, value = line.split(":")
@@ -441,7 +496,7 @@ jobs:
               a2, b2 = max(a, lead), min(b, dur - lead)
               if b2 - a2 > longest:
                   print(f"{b - a:.2f}s@{a:.2f}")
-          ' "${dur:-0}")
+          ' "${dur:-0}" "$tail")
             echo "$f: true peak ${tp:-?} dBTP; longest run above 0.99: ${hot:-?} ms at ${hotat:-?} s; longest stuck run: ${flat:-?} ms at ${flatat:-?} s; first sound at ${firstat:-?} s; non-finite samples: ${nonfinite:-?}; silent gaps over 150 ms: ${gaps:-none}"
             if [ -z "$tp" ] || awk -v p="$tp" 'BEGIN{exit !(p > -1.0)}'; then echo "::error::$f: true peak ${tp:-unknown} dBTP is above -1 dBTP"; fail=1; fi
             if [ -z "$hot" ] || awk -v r="$hot" 'BEGIN{exit !(r > 20)}'; then echo "::error::$f: the sound sits at full scale for ${hot:-?} ms from ${hotat:-?} s"; fail=1; fi

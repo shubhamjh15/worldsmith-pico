@@ -29,6 +29,7 @@ namespace Worldsmith.World
 
         private const float FallSpeed = 0.55f;
         private const float DropsPerSecond = 520f;
+        private const int ShowerTries = 12;
         private const int MaxPending = 512;
         // The shower's radius as a share of the island's width: about the cloud's own width.
         private const float ShowerShare = 0.22f;
@@ -322,8 +323,10 @@ namespace Worldsmith.World
             while (_dropDebt >= 1f)
             {
                 _dropDebt -= 1f;
-                // A few tries for a spot over the island; a drop that finds none is simply not made.
-                for (var attempt = 0; attempt < 3; attempt++)
+                // Tries for a spot over the island's top; a drop that finds none is simply not made. Twelve, not three: the
+                // shower's disc often hangs half over the coast, and with drops kept to the top sheet (OverLand) three tries
+                // left round 21's rain at one to four drops in the air (frames 1200 to 1335), which read as no rain at all.
+                for (var attempt = 0; attempt < ShowerTries; attempt++)
                 {
                     var disc = Random.insideUnitCircle * radius;
                     var start = _rainAt + new Vector3(disc.x, Random.Range(-0.004f, 0.004f), disc.y);

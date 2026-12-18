@@ -1520,8 +1520,10 @@ namespace Worldsmith.Book
                 Reveal(_inkRenderer, reveal >= 0.999f ? 1f : reveal, dry <= 0.001f ? 0f : dry);
             }
 
-            // The outline inks in as the wash dries back to it.
-            var lineAlpha = InkOpacity * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_inkLine01 * 1.6f - 0.3f));
+            // The outline inks in as the wash dries back to it, as a faint ghost of the coast (DriedLineShare): at full
+            // ink it read as a stray black loop on the page under the lifted island (round 21, frames 1543 to 1660 and
+            // 3090 to 3135), seen from the side well away from the coast it echoes.
+            var lineAlpha = InkOpacity * DriedLineShare * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_inkLine01 * 1.6f - 0.3f));
             var lineOn = _inkKeyed && lineAlpha > 0.003f;
             if (_inkLine.gameObject.activeSelf != lineOn) _inkLine.gameObject.SetActive(lineOn);
             if (lineOn && Mathf.Abs(size - _inkLineScaleSet) > 1e-5f)
@@ -1612,6 +1614,8 @@ namespace Worldsmith.Book
 
         /// <summary>Near-black ink, almost opaque: it must read as ink on paper, never as a grey stain.</summary>
         private const float InkOpacity = 0.95f;
+        /// <summary>The dried coast's outline on the page, as a share of InkOpacity: a pencil-faint ghost, not a black line.</summary>
+        private const float DriedLineShare = 0.3f;
 
         private static void Reveal(Renderer r, float reveal, float dry)
         {

@@ -226,16 +226,17 @@ namespace Worldsmith.World
         }
 
         /// <summary>
-        /// True where a local x, z lies over the island's land (its top sheet or a terrace ledge along the coast),
-        /// not the sea sheet around it. Rain keeps to this: drops over the sea fell past the island's side down to the
-        /// water, and round 20's judges read that, from the film's low camera, as rain falling through the island.
+        /// True where a local x, z lies over the island's top sheet, not the terrace ledges or the sea sheet around it.
+        /// Rain keeps to this: drops over the sea fell past the island's side down to the water, and round 20's judges read
+        /// that, from the film's low camera, as rain falling through the island; round 21's saw the same of a drop that
+        /// fell past the top's edge onto the second ledge (frame 1308).
         /// </summary>
         public bool OverLand(Vector3 local)
         {
             if (Shape == null || islandSize <= 1e-5f) return false;
             var x = local.x / islandSize;
             var z = local.z / islandSize;
-            return Mathf.Sqrt(x * x + z * z) <= IslandShape.RadiusAt(Shape.Top, Mathf.Atan2(z, x)) + 2f * IslandShape.TerraceStep;
+            return Mathf.Sqrt(x * x + z * z) <= IslandShape.RadiusAt(Shape.Top, Mathf.Atan2(z, x));
         }
 
         /// <summary>
