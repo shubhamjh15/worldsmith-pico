@@ -58,9 +58,11 @@ offline village brain; Claude runs inside the app only in a build configured wit
 > time runs, the chronicle opens and closes. The emulator renders that build at about 2.5 frames a second on the
 > developer's laptop, so its recordings are proof that it runs, not smooth footage.
 >
-> ![The PICO Emulator's bedroom: Worldsmith's book lies open in front of the bed, the fishing village and its
-> volcano risen on the right page under a paper rain cloud](docs/media/emulator-dec17-tour.jpg)
-> *PICO Emulator, Dec 17, guided tour.*
+> ![The PICO Emulator's bedroom: Worldsmith's book lies open in front of the bed. On the left page the chronicle
+> records the rainbow and the bridge; on the right the fishing village stands on its island under the volcano, a
+> villager's sign reads "It happened! It really happened!", and the new bridge runs off the page's edge](docs/media/emulator-dec17-tour.jpg)
+> *PICO Emulator, Dec 17, guided tour, take 3 at 1:34: the village has just finished its bridge. Cropped from the
+> emulator's square eye view.*
 >
 > **Not verified yet:** v0.2.0 itself has not run in the emulator (the Dec 17 run was a newer build of `main`), and
 > nothing has ever run on a headset. So passthrough, real hand and controller input,
