@@ -588,6 +588,10 @@ namespace Worldsmith.Tests
             //    turn let go at full speed. Now the close draws back along its line of sight (ClosePull, as the faith close
             //    does) until the slips up on its cut sit CloseSlipSafe inside the frame, their middles inside the turn's own
             //    margins, so it doesn't have to turn for them at all.
+            //    Round 22's close letterboxed in the vertical: its island stood 0.64 of the frame wide and Ilsa's slip sat at
+            //    its left (0.21), so no square crop kept the slip whole and 85.5% of the island. The slips are what the close
+            //    is about, so they are its subject: a crop holds them with the world's own words, the island's rim let go.
+            CropSubjectNext("the close's speech slips", t => t.name == "Caption" && _closeKeep.Contains(t.GetComponentInParent<VillagerView>()));
             yield return FilmRainClose(director, crowd);
             var talking = new HashSet<VillagerView>();
             foreach (var v in director.Villagers) if (v != null && v.Speaking) talking.Add(v);
