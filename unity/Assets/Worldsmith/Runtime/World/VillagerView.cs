@@ -829,6 +829,17 @@ namespace Worldsmith.World
         private bool _listening;
         private float _lookUp;
 
+        /// <summary>
+        /// Lets the line up now close within <paramref name="seconds"/> (never sooner than its own roll back up,
+        /// SlipRoll.CloseSeconds), rolling away as a line does when it is done; nothing when no line is up or it closes
+        /// sooner anyway. A film shot that has held a short line long enough to read lets it go this way, not by a snap.
+        /// </summary>
+        public void CloseSpeechWithin(float seconds)
+        {
+            if (!Speaking) return;
+            _speechUntil = Mathf.Min(_speechUntil, Time.time + Mathf.Max(seconds, SlipRoll.CloseSeconds));
+        }
+
         public void HideSpeech()
         {
             _speechUntil = 0f;

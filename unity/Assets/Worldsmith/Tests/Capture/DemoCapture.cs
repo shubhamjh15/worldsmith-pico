@@ -368,8 +368,18 @@ namespace Worldsmith.Tests
                 //    now tiny. The gaze holds (its own last frame, the line kept) until the line has closed by itself, at most
                 //    GazeLineEndSeconds; a line still up then is taken down before the cut.
                 var lineEnd = 0;
+                //    Round 21: the gaze ran 9.8 s, most of it the hero's seven words held for their full 4.5 s. Once the line
+                //    has been seen whole long enough to read (GazeReadSeconds), it rolls away as a done line does.
+                var readFrames = Mathf.RoundToInt(GazeReadSeconds(_gazeWords) * Fps);
+                var letGo = false;
                 while (hero.Speaking && lineEnd < Mathf.RoundToInt(GazeLineEndSeconds * Fps))
                 {
+                    if (!letGo && heroSlipShown >= readFrames)
+                    {
+                        letGo = true;
+                        hero.CloseSpeechWithin(0f);
+                        Debug.Log($"[DemoCapture] Gaze: {hero.name}'s line read whole for {heroSlipShown / (float)Fps:F1} s; it rolls away now.");
+                    }
                     var index = Mathf.RoundToInt(6.5f * Fps) + gazeMore;
                     yield return Shot(1f / Fps, _ => gazeMove(1f), continues: true, afterFrame: _ => watchAndLine(index));
                     gazeMore++;
@@ -1921,6 +1931,17 @@ namespace Worldsmith.Tests
         private const float GazePullOutSeconds = 0.7f, GazePullInSeconds = 1.1f, GazeHoldMostSeconds = 1.5f;
         // How long the gaze may hold, past its line's GazeLineSeconds, for the line to close before the cut to the reach.
         private const float GazeLineEndSeconds = 3.2f;
+        /// <summary>
+        /// How long the gaze's line is held whole before it may roll away: a second, and a third of a second a word, at
+        /// least GazeReadLeast (and never under GazeLineSeconds, the gate it must pass).
+        /// </summary>
+        private static float GazeReadSeconds(string words)
+        {
+            var count = string.IsNullOrWhiteSpace(words) ? 8 : words.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Length;
+            return Mathf.Max(GazeReadLeast, GazeLineSeconds + 0.5f, 1f + 0.3f * count);
+        }
+
+        private const float GazeReadLeast = 2.6f;
         private VillagerView _keepSlip;
         // A second slip kept the same way: the faith close keeps the question's as well as the answer's.
         private VillagerView _keepSlipToo;
