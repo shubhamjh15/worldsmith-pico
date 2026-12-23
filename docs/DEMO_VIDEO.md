@@ -56,15 +56,15 @@ does not meet the rules yet: keep working on the emulator (or a headset) rather 
    `caravan`, about 2.4 s). The film ends on the last world's named page, held 1.5 s (shot `end-page`), with the world's name printed under
    its island, then cuts in on that name for 1.5 s (shot `end-name`), then draws back over 1.2 s to the name with its lit island, held 0.8 s (shot `end-world`), under the closing fade. Pinches and palms go in through the same input path as a tracked hand; no hands are drawn. Sun after
    rain now draws the rainbow the villagers call out, and the cuts carry the app's own sound, recorded in step with
-   the frames (`capture/audio.wav`). This version has been filmed in CI and passed every gate (Dec 23, from commit `447bf90`: a 108.5 second film,
+   the frames (`capture/audio.wav`). This version has been filmed in CI and passed every gate (Dec 23, from commit `5d4de75`: a 108.4 second film,
    105 s of footage and a 3.5 s end card, with sound and 23 stills, in the Unity editor, not on a headset; sound at
    -16.6 LUFS with a true peak of -2.5 dBTP). The rain shot now shows the shower landing in ink rings and the
-   villagers putting up paper umbrellas, an idea from ducvuathuduc in the PICO Discord.
+   villagers standing under paper umbrellas while it falls, an idea from ducvuathuduc in the PICO Discord.
 2. Cut short close-ups from it for shots 1 to 8 (shot 4 without the held thought) and 12, next to the emulator
    footage of the same moment. Caption each one "in-engine render, no passthrough".
 3. The capture shows what the gestures do, not the hands doing them. If that reads unclearly, cut in the gestures
    diagram ([media/gestures.svg](media/gestures.svg)) for a second before shots 4, 5 and 7. The longer capture last ran
-   in CI and passed on Dec 23 (a 108.5 second film with sound, an end card and 23 stills, from commit `447bf90`). If `main` has
+   in CI and passed on Dec 23 (a 108.4 second film with sound, an end card and 23 stills, from commit `5d4de75`). If `main` has
    moved on since, film it again and use a run that passes.
 4. Shot 9 uses the fallback line unless the relay is deployed. Shots 10 and 11 are screen recordings and don't
    change.
