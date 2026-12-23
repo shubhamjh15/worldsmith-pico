@@ -29,7 +29,9 @@ three bundled worlds with an offline village brain:
 
 - **Pinch a villager** and three whisper cards appear. Pick one and they set out on an errand to help, make mischief
   or go and wonder at something, and talk about it later.
-- **Hold your palm over a building** to make it rain there. Rain names where it fell, and it breaks a drought. Turn
+- **Hold your palm over a building** to make it rain there. A paper cloud gathers over that spot and its shower lands
+  on the roofs in little ink rings; villagers caught under it put up paper umbrellas in their own colours and fold
+  them away when it stops. Rain names where it fell, and it breaks a drought. Turn
   your palm up for sunlight; sun after rain inks a paper rainbow over the island, a villager calls it out, and the
   chronicle keeps it.
 - **Pinch and hold the ground** to leave a gift. A villager finds it. **Pull your hands apart** to move time forward,
