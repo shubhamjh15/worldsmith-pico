@@ -582,7 +582,9 @@ namespace Worldsmith.Tests
             //    sun-palm shot instead).
             var crowd = Crowd(director);
             var weather = UnityEngine.Object.FindAnyObjectByType<WeatherView>();
-            if (weather != null) weather.ClearRain(); // the shower has had its shot; no streaks left hanging in the close-up
+            // Round 22's judges: the shower stopped on the close's cut and every umbrella folded as the close began, so the
+            // close showed neither rain nor umbrellas. The shower (WeatherView.seconds) now outlasts the close, and is
+            // cleared only after it.
             //    Round 14's close kept its push-in framing though the slip didn't fit: "I'd never. Not about you." touched the
             //    frame's top and sat in its top-left corner, held there by KeepSlipsInFrame's turn, and when the line went the
             //    turn let go at full speed. Now the close draws back along its line of sight (ClosePull, as the faith close
@@ -593,6 +595,7 @@ namespace Worldsmith.Tests
             //    is about, so they are its subject: a crop holds them with the world's own words, the island's rim let go.
             CropSubjectNext("the close's speech slips", t => t.name == "Caption" && _closeKeep.Contains(t.GetComponentInParent<VillagerView>()));
             yield return FilmRainClose(director, crowd);
+            if (weather != null) weather.ClearRain(); // the shower has had its shots; no streaks left over for the sun
             var talking = new HashSet<VillagerView>();
             foreach (var v in director.Villagers) if (v != null && v.Speaking) talking.Add(v);
 
@@ -5136,6 +5139,8 @@ namespace Worldsmith.Tests
         private const float SunPalmDistance = 0.6f, SunPalmHeight = 0.15f;
         /// <summary>The close shot on the villagers while the rain passes (round 12: 4 s of nothing happening).</summary>
         private const float CloseSeconds = 2f;
+        /// <summary>The least share of the rain close's frames that must show an open umbrella.</summary>
+        private const float CloseUmbrellaShare = 0.8f;
         // The rain close's own place (metres out and up from the crowd), how far in from the frame's edges the slips up on its
         // cut are kept, and the most it may draw back for them along its line of sight.
         private const float CloseDistance = 0.24f, CloseHeight = 0.07f, CloseSlipSafe = 0.05f, ClosePullMax = 0.22f;
@@ -5196,8 +5201,13 @@ namespace Worldsmith.Tests
                 frame++;
                 placeBack(t, _closePull);
             };
+            var closeFrames = 0;
+            var umbrellaFrames = 0;
             Action<int> watch = _ =>
             {
+                closeFrames++;
+                foreach (var v in director.Villagers)
+                    if (v != null && v.UmbrellaOpen > 0.9f) { umbrellaFrames++; break; }
                 foreach (var v in _closeKeep)
                 {
                     if (v == null || !v.Speaking || !v.TrySlipCorners(_slipCorners)) continue;
@@ -5216,6 +5226,12 @@ namespace Worldsmith.Tests
             if (_closeWant > ClosePullMax + 1e-3f)
                 Debug.LogWarning($"[DemoCapture] {note}; they wanted {_closeWant:F2} m, more than it may draw back, so a slip in the margin is noted, not failed.");
             else Debug.Log($"[DemoCapture] {note}.");
+            // The close is the villagers under the shower: round 22's film cut to it as the rain stopped and every umbrella
+            // folded on the cut. An open umbrella must show on at least CloseUmbrellaShare of its frames.
+            var umbrellaShare = closeFrames > 0 ? umbrellaFrames / (float)closeFrames : 0f;
+            Debug.Log($"[DemoCapture] Close: an umbrella stood open on {umbrellaFrames} of {closeFrames} frames ({umbrellaShare:P0}).");
+            if (umbrellaShare < CloseUmbrellaShare)
+                _subjectFailures.Add($"close: an umbrella stood open on only {umbrellaShare:P0} of its frames, under {CloseUmbrellaShare:P0}: the shower stopped before the villagers were filmed under it");
             _keepSlip = null;
             _keepSlipToo = null;
             _closeKeep.Clear();

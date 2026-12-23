@@ -126,11 +126,13 @@ namespace Worldsmith.World
         private float _figure;         // the figure's half height (its scale), metres
         private float _top;            // the dressed figure's top above the feet, metres (hat included)
         private Transform _umbrella;   // a folded paper umbrella, opened over the head in a shower (BuildUmbrella)
+        /// <summary>How far this villager's umbrella is open, 0 folded away to 1 open.</summary>
+        public float UmbrellaOpen => _umbrellaOpen;
         private float _umbrellaOpen;   // 0 folded away, 1 open
         private float _umbrellaSet = -1f;
         // A suggestion in the PICO Discord (Dec 19): when it rains, villagers put up little paper umbrellas.
         private const float UmbrellaSeconds = 0.35f;   // to open or fold
-        private const float UmbrellaRadius = 0.85f;    // the canopy's half width, in figure units
+        private const float UmbrellaRadius = 1.05f;    // the canopy's half width, in figure units
         private const float UmbrellaLift = 0.18f;      // the canopy's rim over the dressed top, in figure units
         private const float UmbrellaAside = 0.42f;     // the handle's side offset toward the free hand, in figure units
         private OutlineShell _outline;

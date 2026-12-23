@@ -23,7 +23,9 @@ namespace Worldsmith.World
         public IslandBuilder island;
         public Material particleMaterial;
         public Light sun;
-        public float seconds = 6f;
+        // Eight seconds: long enough to watch the villagers put up their umbrellas and stand under them (round 22's
+        // six-second shower stopped as the film cut to them, and every umbrella folded on the cut).
+        public float seconds = 8f;
         [Tooltip("Metres above the hand's point where the rain starts.")]
         public float rainHeight = 0.2f;
 
