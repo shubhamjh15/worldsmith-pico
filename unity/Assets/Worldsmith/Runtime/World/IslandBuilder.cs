@@ -240,6 +240,28 @@ namespace Worldsmith.World
         }
 
         /// <summary>
+        /// Draws a local x, z that lies past the top sheet's coast in along its own bearing to just inside that coast
+        /// (InsideCoast of the way), so a drop whose spot hangs over the sea still falls on land; true when it lies on the
+        /// top sheet after. y is left as it was.
+        /// </summary>
+        public bool OnTop(ref Vector3 local)
+        {
+            if (Shape == null || islandSize <= 1e-5f) return false;
+            var x = local.x / islandSize;
+            var z = local.z / islandSize;
+            var d = Mathf.Sqrt(x * x + z * z);
+            var top = IslandShape.RadiusAt(Shape.Top, Mathf.Atan2(z, x)) * InsideCoast;
+            if (d <= top) return true;
+            if (d <= 1e-6f) return false;
+            var k = top / d;
+            local.x *= k;
+            local.z *= k;
+            return true;
+        }
+
+        private const float InsideCoast = 0.94f;
+
+        /// <summary>
         /// The island's tall landmark (a volcano, a peak or a stand of crystals) as a box in this transform's space,
         /// metres, so a speech slip can keep clear of it; false when the island has none.
         /// </summary>

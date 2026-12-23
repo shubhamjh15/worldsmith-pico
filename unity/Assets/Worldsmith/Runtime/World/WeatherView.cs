@@ -30,6 +30,8 @@ namespace Worldsmith.World
         private const float FallSpeed = 0.55f;
         private const float DropsPerSecond = 520f;
         private const int ShowerTries = 12;
+        // This shower's drops, and how many of their spots were drawn in from past the coast (logged as it dries).
+        private int _dropsMade, _dropsDrawnIn, _islandMovedDries;
         private const int MaxPending = 512;
         // The shower's radius as a share of the island's width: about the cloud's own width.
         private const float ShowerShare = 0.22f;
@@ -96,6 +98,10 @@ namespace Worldsmith.World
 
         private void Dry()
         {
+            if (_dropsMade > 0 || _dropsDrawnIn > 0)
+                Debug.Log($"[Weather] Shower dried: {_dropsMade} drops made, {_dropsDrawnIn} spots drawn in from past the coast, " +
+                          $"{_islandMovedDries} times dried early because the island moved.");
+            _dropsMade = _dropsDrawnIn = _islandMovedDries = 0;
             if (_rain != null) _rain.Clear(true); // the rings are its child
             else if (_splash != null) _splash.Clear(true);
             _pendingCount = 0;
@@ -186,7 +192,9 @@ namespace Worldsmith.World
                 if (island != null && (island.transform.position - _islandAt).sqrMagnitude > 0.005f * 0.005f)
                 {
                     _islandAt = island.transform.position;
+                    var moved = _islandMovedDries + 1;
                     Dry();
+                    _islandMovedDries = moved;
                     _wet = raining;
                 }
                 // The shower is over once its cloud has folded away and the last drop and ring are done.
@@ -335,7 +343,15 @@ namespace Worldsmith.World
                     if (space != null)
                     {
                         var local = space.InverseTransformPoint(start);
-                        if (!island.OverLand(local) || !island.SurfaceAt(local, out var surface)) continue;
+                        // A spot past the top sheet's coast is drawn in onto it (OnTop), not thrown away: round 22's
+                        // film, with spots off the land simply refused, showed the cloud raining nothing at all.
+                        if (!island.OverLand(local))
+                        {
+                            _dropsDrawnIn++;
+                            if (!island.OnTop(ref local)) continue;
+                            start = space.TransformPoint(local);
+                        }
+                        if (!island.SurfaceAt(local, out var surface)) continue;
                         var landLocal = new Vector3(local.x, surface, local.z);
                         land = space.TransformPoint(landLocal);
                         fall = start.y - land.y;
@@ -346,6 +362,7 @@ namespace Worldsmith.World
                     // Ends 1 mm into the paper: the opaque sheet hides that last millimetre, never the page below.
                     _dropParams.startLifetime = (fall + 0.001f) / FallSpeed;
                     _rain.Emit(_dropParams, 1);
+                    _dropsMade++;
                     if (space != null) QueueSplash(Time.time + fall / FallSpeed, land);
                     break;
                 }
