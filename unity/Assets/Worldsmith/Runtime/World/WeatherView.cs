@@ -73,6 +73,21 @@ namespace Worldsmith.World
         public void Rain(Vector3 worldPoint)
         {
             if (_rain == null) return;
+            if (island != null)
+            {
+                // The shower is centred over the top sheet, its whole disc inside the coast where the island allows
+                // (OnTop): a spot at the coast would rain half its drops over the sea.
+                var t = island.transform;
+                var local = t.InverseTransformPoint(worldPoint);
+                var wasX = local.x;
+                var wasZ = local.z;
+                if (island.OnTop(ref local, island.islandSize * ShowerShare))
+                {
+                    worldPoint = t.TransformPoint(local);
+                    Debug.Log($"[Weather] Rain asked for at ({wasX / island.islandSize:F2}, {wasZ / island.islandSize:F2}) of the island's width " +
+                              $"from its centre; the shower is centred at ({local.x / island.islandSize:F2}, {local.z / island.islandSize:F2}).");
+                }
+            }
             _rainAt = worldPoint + Vector3.up * rainHeight;
             _rain.transform.position = _rainAt;
             if (_cloud != null) _cloud.position = worldPoint + Vector3.up * (rainHeight + 0.012f);

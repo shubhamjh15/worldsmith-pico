@@ -5154,6 +5154,11 @@ namespace Worldsmith.Tests
                 var back = 1f + pull / line;
                 OrbitAt(crowd, 2f - 14f * t, CloseDistance * back, CloseHeight * back);
             };
+            // The draw-back is only known as the shot plays, so the plan also plays it out: at the close's first, middle and
+            // last yaw, drawn back from none to the most it may (ClosePullMax), as the rainbow's close does (RainbowPullMax).
+            // Round 22's film planned only no draw-back and the most: drawn back part way, the camera brought "Ember Cove"
+            // and the rain hint into frame and then cut them, so both were taken down mid-shot (frames 1359, 1370).
+            Func<float, Action<float>> closeBack = yawAt => t => placeBack(yawAt, ClosePullMax * t);
             _closeKeep.Clear();
             _closePull = _closePullVel = _closePullMost = _closeWant = 0f;
             var frame = 0;
@@ -5199,7 +5204,8 @@ namespace Worldsmith.Tests
                 }
             };
             yield return Shot(CloseSeconds, move, at: 0.4f, still: "09-villagers-close", mark: "close",
-                              plan: new ShotPath().Then(CloseSeconds, place).Then(0.2f, t => placeBack(t, ClosePullMax)), afterFrame: watch);
+                              plan: new ShotPath().Then(CloseSeconds, place).Then(0.2f, t => placeBack(t, ClosePullMax))
+                                  .Then(0.4f, closeBack(0f)).Then(0.4f, closeBack(0.5f)).Then(0.4f, closeBack(1f)), afterFrame: watch);
             var who = _closeKeep.Count > 0 ? string.Join(" and ", _closeKeep.ConvertAll(v => v.name)) : "nobody";
             var note = $"Close: kept {who}'s slip{(_closeKeep.Count > 1 ? "s" : "")}, drawn back at most {_closePullMost:F2} m of {ClosePullMax:F2} m" +
                        (leastInside < float.MaxValue ? $"; the slips sat at least {leastInside:P1} inside the frame" : "");

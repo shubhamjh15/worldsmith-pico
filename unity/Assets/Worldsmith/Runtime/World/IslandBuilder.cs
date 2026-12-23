@@ -241,16 +241,18 @@ namespace Worldsmith.World
 
         /// <summary>
         /// Draws a local x, z that lies past the top sheet's coast in along its own bearing to just inside that coast
-        /// (InsideCoast of the way), so a drop whose spot hangs over the sea still falls on land; true when it lies on the
-        /// top sheet after. y is left as it was.
+        /// (InsideCoast of the way, less <paramref name="inset"/> metres), so a drop whose spot hangs over the sea still falls
+        /// on land; true when it lies on the top sheet after. y is left as it was.
         /// </summary>
-        public bool OnTop(ref Vector3 local)
+        public bool OnTop(ref Vector3 local, float inset = 0f)
         {
             if (Shape == null || islandSize <= 1e-5f) return false;
             var x = local.x / islandSize;
             var z = local.z / islandSize;
             var d = Mathf.Sqrt(x * x + z * z);
-            var top = IslandShape.RadiusAt(Shape.Top, Mathf.Atan2(z, x)) * InsideCoast;
+            var coast = IslandShape.RadiusAt(Shape.Top, Mathf.Atan2(z, x));
+            // At least a third of the way out from the centre, however large the inset (metres) asked.
+            var top = Mathf.Max(coast * InsideCoast - inset / islandSize, coast / 3f);
             if (d <= top) return true;
             if (d <= 1e-6f) return false;
             var k = top / d;
