@@ -126,6 +126,7 @@ namespace Worldsmith.World
 
         private void OnDisable()
         {
+            if (Current == this) Current = null;
             _rainUntil = -1f;
             _cloudShown = 0f;
             _cloudApplied = -1f;
@@ -135,6 +136,24 @@ namespace Worldsmith.World
 
         /// <summary>True while the cloud is raining.</summary>
         public bool Raining => Time.time < _rainUntil;
+
+        /// <summary>The newest enabled weather, for villagers asking whether a shower is falling on them.</summary>
+        public static WeatherView Current { get; private set; }
+
+        /// <summary>
+        /// Whether a shower is falling on (or just beside) a world point: raining, and the point within the shower's
+        /// disc and a little past it, across the ground (height ignored). Villagers put up umbrellas there.
+        /// </summary>
+        public bool Shelters(Vector3 world)
+        {
+            if (!Raining) return false;
+            var radius = (island != null ? island.islandSize * ShowerShare : 0.07f) * 1.3f;
+            var d = world - _rainAt;
+            d.y = 0f;
+            return d.sqrMagnitude <= radius * radius;
+        }
+
+        private void OnEnable() => Current = this;
 
         public void Sun() => _sunUntil = Time.time + seconds;
 

@@ -108,6 +108,20 @@ namespace Worldsmith.World
             }
         }
 
+        /// <summary>A paper umbrella's canopy: eight flat panels rising to a point, 2 wide and 1 tall, its rim at y 0.</summary>
+        public static Mesh Umbrella
+        {
+            get
+            {
+                if (_umbrella != null) return _umbrella;
+                _umbrella = Loft(new[] { 0f, 0.12f, 1f }, new[] { 1f, 0.92f, 0.03f }, new[] { 1f, 0.92f, 0.03f }, 8, 2f);
+                _umbrella.name = "Paper umbrella";
+                return _umbrella;
+            }
+        }
+
+        private static Mesh _umbrella;
+
         /// <summary>A tall pointed hat for a doll: 1 wide at its base, 1.15 tall and 0.4 deep, its tip leaning a little.</summary>
         public static Mesh DollTallCap
         {

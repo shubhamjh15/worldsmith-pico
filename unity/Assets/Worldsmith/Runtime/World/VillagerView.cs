@@ -125,6 +125,14 @@ namespace Worldsmith.World
         private float _glanceUntil;
         private float _figure;         // the figure's half height (its scale), metres
         private float _top;            // the dressed figure's top above the feet, metres (hat included)
+        private Transform _umbrella;   // a folded paper umbrella, opened over the head in a shower (BuildUmbrella)
+        private float _umbrellaOpen;   // 0 folded away, 1 open
+        private float _umbrellaSet = -1f;
+        // A suggestion in the PICO Discord (Dec 19): when it rains, villagers put up little paper umbrellas.
+        private const float UmbrellaSeconds = 0.35f;   // to open or fold
+        private const float UmbrellaRadius = 0.85f;    // the canopy's half width, in figure units
+        private const float UmbrellaLift = 0.18f;      // the canopy's rim over the dressed top, in figure units
+        private const float UmbrellaAside = 0.42f;     // the handle's side offset toward the free hand, in figure units
         private OutlineShell _outline;
         private float _hop = -1f;      // seconds into a hop, or < 0 when not hopping
         private Transform _exclaim;
@@ -176,6 +184,7 @@ namespace Worldsmith.World
             var dressedTop = VillagerCostume.Dress(body.transform, view.Costume, paper, colour);
             view._top = s * (1f + dressedTop);
             PaperDoll.InkCostume(body.transform);
+            view.BuildUmbrella(root.transform, paper, colour);
 
             // Generous: fingertips and eyes are not precise. The box is on the root, so it never squashes
             // with a hop; it stands from the feet up.
@@ -313,6 +322,48 @@ namespace Worldsmith.World
             // A wave: the free right arm swings up beside the head and back and forth there.
             if (_armR != null && _holding != 1 && wave > 0f)
                 _armR.localRotation = Quaternion.Slerp(_armR.localRotation, Quaternion.Euler(0f, 0f, 150f + 15f * Mathf.Sin(Time.time * 14f)), wave);
+        }
+
+        /// <summary>
+        /// A small paper umbrella, folded away until a shower falls over this villager (WeatherView.Shelters): an
+        /// eight-panel canopy in the villager's own colour, faded toward the page, on a thin handle beside the head,
+        /// on the side of the free hand. It opens and folds over UmbrellaSeconds.
+        /// </summary>
+        private void BuildUmbrella(Transform root, Material paper, Color colour)
+        {
+            var s = _figure;
+            var holder = new GameObject("Umbrella").transform;
+            holder.SetParent(root, false);
+            var side = _holding > 0 ? -1f : 1f;
+            holder.localPosition = new Vector3(side * UmbrellaAside * s, _top + UmbrellaLift * s, 0f);
+            holder.localRotation = Quaternion.Euler(0f, 0f, -side * 8f);
+            var canopy = Color.Lerp(colour, FolioPalette.Paper, 0.3f);
+            var top = PaperDoll.Piece(holder, "Canopy", PaperMeshes.Umbrella, Vector3.zero, new Vector3(UmbrellaRadius * s, 0.32f * s, UmbrellaRadius * s), canopy, paper);
+            PaperDoll.InkRim(top);
+            var handle = 1.05f * s;
+            PaperDoll.Piece(holder, "Handle", PaperMeshes.Box, new Vector3(0f, -handle * 0.5f + 0.06f * s, 0f),
+                            new Vector3(0.05f * s, handle, 0.05f * s), FolioPalette.InkDim, paper);
+            holder.gameObject.SetActive(false);
+            _umbrella = holder;
+        }
+
+        /// <summary>Opens the umbrella while a shower falls here and the figure stands, folds it after; written only when it changes.</summary>
+        private void UpdateUmbrella(float dt)
+        {
+            if (_umbrella == null) return;
+            var weather = WeatherView.Current;
+            var want = _bodyShown && weather != null && weather.Shelters(transform.position) ? 1f : 0f;
+            _umbrellaOpen = Mathf.MoveTowards(_umbrellaOpen, want, dt / UmbrellaSeconds);
+            if (Mathf.Abs(_umbrellaOpen - _umbrellaSet) < 1e-4f) return;
+            _umbrellaSet = _umbrellaOpen;
+            var shown = _umbrellaOpen > 0.001f;
+            if (_umbrella.gameObject.activeSelf != shown) _umbrella.gameObject.SetActive(shown);
+            if (!shown) return;
+            // Opens like a paper parasol: the canopy spreads out from a closed bud, with a little overshoot.
+            var k = _umbrellaOpen;
+            var u = k - 1f;
+            var spread = Mathf.Max(0.12f, 1f + 2.2f * u * u * u + 1.2f * u * u);
+            _umbrella.localScale = new Vector3(spread, Mathf.Lerp(0.6f, 1f, k), spread);
         }
 
         /// <summary>
@@ -1114,6 +1165,7 @@ namespace Worldsmith.World
             }
             ApplyStand();
             if (_bodyShown) PoseLimbs(_bob, moving ? 1f : 0f, Time.time < _waveUntil ? 1f : 0f);
+            UpdateUmbrella(dt);
 
             // The slip and the "!" are placed for the eyes that read them (SlipView); the figure turns to the head.
             var slipCam = SlipView;
