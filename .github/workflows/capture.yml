@@ -44,8 +44,6 @@ jobs:
     timeout-minutes: 75
     env:
       IMAGE: unityci/editor:ubuntu-6000.6.12f1-android-4
-      # The end card both cuts close on (the step "Close each cut on the end card"), seconds.
-      END_CARD_SECONDS: "3.5"
     steps:
       - uses: actions/checkout@v4
 
@@ -154,6 +152,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:
+      # The end card both cuts close on (the step "Close each cut on the end card"), seconds.
+      END_CARD_SECONDS: "3.5"
       IMAGE: unityci/editor:ubuntu-6000.6.12f1-android-4
     steps:
       - name: Free disk space for the Unity image
@@ -397,7 +397,7 @@ jobs:
         run: |
           set -e
           fonts=unity/Assets/Worldsmith/Resources/Fonts
-          sec="$END_CARD_SECONDS"
+          sec="${END_CARD_SECONDS:-3.5}"
           card() { # width height out
             local W=$1 H=$2 s gap
             if [ "$W" -lt "$H" ]; then s=$(awk -v w="$W" 'BEGIN{print w*0.85/1080}')
@@ -474,7 +474,7 @@ jobs:
             dur=$(ffprobe -hide_banner -loglevel error -select_streams a:0 -show_entries stream=duration -of csv=p=0 "$f" | head -n 1)
             [ -n "$dur" ] && [ "$dur" != "N/A" ] || dur=$(ffprobe -hide_banner -loglevel error -show_entries format=duration -of csv=p=0 "$f")
             tail=0
-            case "$f" in *.mp4) [ "$CARD" = success ] && tail="$END_CARD_SECONDS";; esac
+            case "$f" in *.mp4) [ "$CARD" = success ] && tail="${END_CARD_SECONDS:-3.5}";; esac
             gaps=$(ffmpeg -hide_banner -nostats -i "$f" -map 0:a:0 -af silencedetect=noise=-60dB:d=0.1 -f null - 2>&1 \
               | grep -oE 'silence_(start|end): *-?[0-9.]+' | python3 -c '
           import sys
