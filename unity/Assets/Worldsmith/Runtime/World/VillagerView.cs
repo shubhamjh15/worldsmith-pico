@@ -332,19 +332,25 @@ namespace Worldsmith.World
         private void BuildUmbrella(Transform root, Material paper, Color colour)
         {
             var s = _figure;
+            // Held in the figure's own units, as the costume is: the ink line (PaperDoll.InkLine) is measured in them.
+            // Round 22's film built it in metres, so its ink rim grew to twenty times the canopy, a black paper cone
+            // taller than the lighthouse over the villagers and the slip.
             var holder = new GameObject("Umbrella").transform;
             holder.SetParent(root, false);
             var side = _holding > 0 ? -1f : 1f;
             holder.localPosition = new Vector3(side * UmbrellaAside * s, _top + UmbrellaLift * s, 0f);
             holder.localRotation = Quaternion.Euler(0f, 0f, -side * 8f);
+            holder.localScale = Vector3.one * s;
+            var opener = new GameObject("Opener").transform;
+            opener.SetParent(holder, false);
             var canopy = Color.Lerp(colour, FolioPalette.Paper, 0.3f);
-            var top = PaperDoll.Piece(holder, "Canopy", PaperMeshes.Umbrella, Vector3.zero, new Vector3(UmbrellaRadius * s, 0.32f * s, UmbrellaRadius * s), canopy, paper);
+            var top = PaperDoll.Piece(opener, "Canopy", PaperMeshes.Umbrella, Vector3.zero, new Vector3(UmbrellaRadius, 0.32f, UmbrellaRadius), canopy, paper);
             PaperDoll.InkRim(top);
-            var handle = 1.05f * s;
-            PaperDoll.Piece(holder, "Handle", PaperMeshes.Box, new Vector3(0f, -handle * 0.5f + 0.06f * s, 0f),
-                            new Vector3(0.05f * s, handle, 0.05f * s), FolioPalette.InkDim, paper);
-            holder.gameObject.SetActive(false);
-            _umbrella = holder;
+            const float handle = 1.05f;
+            PaperDoll.Piece(opener, "Handle", PaperMeshes.Box, new Vector3(0f, -handle * 0.5f + 0.06f, 0f),
+                            new Vector3(0.05f, handle, 0.05f), FolioPalette.InkDim, paper);
+            opener.gameObject.SetActive(false);
+            _umbrella = opener;
         }
 
         /// <summary>Opens the umbrella while a shower falls here and the figure stands, folds it after; written only when it changes.</summary>
