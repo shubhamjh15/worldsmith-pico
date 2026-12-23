@@ -550,7 +550,7 @@ Shader "Worldsmith/Paper"
                 // judges saw the dune town's desert at night as one grey slate.
                 half paperLum = dot(paper, half3(0.3h, 0.59h, 0.11h));
                 half3 ownHue = paper - paperLum;
-                paper = lerp(paper, paperLum * half3(0.74h, 0.86h, 1.20h) + ownHue * 0.4h, night * 0.86h);
+                paper = lerp(paper, paperLum * half3(0.74h, 0.86h, 1.20h) + ownHue * 0.55h, night * 0.86h);
 
                 // Fibres: fine grain, faded out where a noise cell is smaller than a pixel (it would only
                 // shimmer), and not computed at all once fully faded.

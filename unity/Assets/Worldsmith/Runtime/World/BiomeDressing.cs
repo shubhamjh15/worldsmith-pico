@@ -558,11 +558,13 @@ namespace Worldsmith.World
         {
             var wind = (float)rng.NextDouble() * Mathf.PI;
             var across = new Vector3(-Mathf.Sin(wind), 0f, Mathf.Cos(wind));
+            // Ochre enough to stay sand under the night grade (round 21's judges saw the dune town's dunes as grey slate):
+            // the deepest sheet a warm amber, the crest still near the page.
             var sand = new[]
             {
-                Color.Lerp(FolioPalette.Glow, FolioPalette.PaperShade, 0.5f),
-                Color.Lerp(FolioPalette.Glow, FolioPalette.Paper, 0.45f),
-                Color.Lerp(FolioPalette.Paper, FolioPalette.Glow, 0.25f),
+                Color.Lerp(FolioPalette.Glow, FolioPalette.PaperShade, 0.3f),
+                Color.Lerp(FolioPalette.Glow, FolioPalette.Paper, 0.3f),
+                Color.Lerp(FolioPalette.Paper, FolioPalette.Glow, 0.45f),
             };
             for (var d = 0; d < 3; d++)
             {
