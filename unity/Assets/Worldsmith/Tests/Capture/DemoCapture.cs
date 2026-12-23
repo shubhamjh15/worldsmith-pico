@@ -7439,6 +7439,13 @@ namespace Worldsmith.Tests
         /// Whether a solid piece of the world lies on the line from <paramref name="eye"/> to (3 mm short of)
         /// <paramref name="point"/>, <paramref name="skip"/>'s own pieces aside.
         /// </summary>
+        /// <summary>The figure a speaker's words hang from (its "Body"), or the villager itself where it has none.</summary>
+        private static Transform SpeakerBody(VillagerView v)
+        {
+            var body = v.transform.Find("Body");
+            return body != null ? body : v.transform;
+        }
+
         private bool Blocked(Vector3 eye, Vector3 point, VillagerView skip)
         {
             var line = point - eye;
@@ -7450,7 +7457,9 @@ namespace Worldsmith.Tests
             {
                 var r = _occluders[i];
                 if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
-                if (skip != null && r.transform.IsChildOf(skip.transform)) continue;
+                // Only the speaker's own body is let off: round 22's film passed a black umbrella rim, twenty times its
+                // canopy, standing over the speaker's own words, because everything the speaker held was let off with them.
+                if (skip != null && r.transform.IsChildOf(skip.transform) && r.transform.IsChildOf(SpeakerBody(skip))) continue;
                 if (!r.bounds.IntersectRay(ray, out var enter) || enter > length * reach) continue;
                 var mf = r.GetComponent<MeshFilter>();
                 var mesh = mf != null ? mf.sharedMesh : null;
