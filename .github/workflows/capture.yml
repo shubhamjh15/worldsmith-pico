@@ -391,7 +391,9 @@ jobs:
         # is made for, faded up out of the film's black and back down, END_CARD_SECONDS long, over silence. It is laid out
         # for each cut's own frame (the vertical's type set to its width). The cuts are joined to it again in full (the
         # sound re-encoded with them, so the sound check below measures what ships); if the card can't be made, the cuts
-        # are kept as they were and the step is marked, not the film.
+        # are kept as they were and the step is marked, not the film. Round 22's judges: the vertical's footer sat 19 px high
+        # at the very bottom of the frame, where a phone's Reels or Shorts controls cover it, and the card gave no way to
+        # find the code. The footer now sits under the line, larger, with the repo's address beneath it.
         if: ${{ !cancelled() && steps.join.outcome == 'success' }}
         continue-on-error: true
         run: |
@@ -409,7 +411,8 @@ jobs:
           drawtext=fontfile=${fonts}/Fraunces.ttf:text='Worldsmith':fontsize=$(px 168):fontcolor=0x1F1B24:x=(w-text_w)/2:y=h*0.5-text_h-${gap},
           drawbox=x=(iw-$(px 140))/2:y=ih*0.5-$(px 2):w=$(px 140):h=$(px 4):color=0xE0472B:t=fill,
           drawtext=fontfile=${fonts}/Fraunces.ttf:text='A living world that grows in your hands.':fontsize=$(px 40):fontcolor=0x1F1B24:x=(w-text_w)/2:y=h*0.5+$(px 40),
-          drawtext=fontfile=${fonts}/HankenGrotesk.ttf:text='Mixed reality for PICO  ·  made in Unity  ·  open source':fontsize=$(px 26):fontcolor=0x6B6470:x=(w-text_w)/2:y=h-$(px 110),
+          drawtext=fontfile=${fonts}/HankenGrotesk.ttf:text='Mixed reality for PICO  ·  made in Unity  ·  open source':fontsize=$(px 28):fontcolor=0x6B6470:x=(w-text_w)/2:y=h*0.5+$(px 150),
+          drawtext=fontfile=${fonts}/HankenGrotesk.ttf:text='github.com/shubhamjh15/worldsmith-pico':fontsize=$(px 28):fontcolor=0x1F1B24:x=(w-text_w)/2:y=h*0.5+$(px 196),
           fade=t=in:st=0:d=0.6,fade=t=out:st=$(awk -v d="$sec" 'BEGIN{print d-0.7}'):d=0.7,setsar=1,format=yuv420p" \
               -c:v libx264 -preset slow -crf 16 -c:a aac -b:a 256k -ar 48000 -shortest "$3"
           }
