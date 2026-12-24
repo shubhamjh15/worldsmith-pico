@@ -388,12 +388,13 @@ jobs:
         # Round 21's judges: the film ended on the last world's page and a fade to black, with nothing on screen to say
         # what it was or what it is for. Both cuts now close on a card in the book's own paper, ink and type (Fraunces and
         # Hanken Grotesk, the fonts the app itself ships): the name, the README's line under a vermilion rule, and what it
-        # is made for, faded up out of the film's black and back down, END_CARD_SECONDS long, over silence. It is laid out
+        # is made for, faded up out of the film's black and back down, END_CARD_SECONDS long. It is laid out
         # for each cut's own frame (the vertical's type set to its width). The cuts are joined to it again in full (the
         # sound re-encoded with them, so the sound check below measures what ships); if the card can't be made, the cuts
         # are kept as they were and the step is marked, not the film. Round 22's judges: the vertical's footer sat 19 px high
         # at the very bottom of the frame, where a phone's Reels or Shorts controls cover it, and the card gave no way to
-        # find the code. The footer now sits under the line, larger, with the repo's address beneath it.
+        # find the code. The footer now sits under the line, larger, with the repo's address beneath it. They also heard 3.65 s of digital
+        # silence under it, which on a phone reads as a dropped track: the card now has a quiet room tone and the book closing.
         if: ${{ !cancelled() && steps.join.outcome == 'success' }}
         continue-on-error: true
         run: |
@@ -406,8 +407,15 @@ jobs:
             else s=$(awk -v h="$H" -v w="$W" 'BEGIN{a=h/1080; b=w/1920; print (a<b?a:b)}'); fi
             px() { awk -v s="$s" -v v="$1" 'BEGIN{printf "%d", v*s+0.5}'; }
             gap=$(px 34)
+            # The card's sound: the room the film was in, pink noise kept under 1.1 kHz at about -42 dBFS, faded with the
+            # card, and the book closing a breath after it starts (a short low thump of brown noise, peak about -22 dBFS).
+            ffmpeg -hide_banner -loglevel error -y -f lavfi -i "anoisesrc=color=pink:amplitude=1:r=48000:d=${sec}:seed=7" \
+              -f lavfi -i "anoisesrc=color=brown:amplitude=1:r=48000:d=0.4:seed=11" -filter_complex "
+          [0:a]highpass=f=90,lowpass=f=1100,volume=-22dB,afade=t=in:st=0:d=0.5,afade=t=out:st=$(awk -v d="$sec" 'BEGIN{print d-0.8}'):d=0.8[r];
+          [1:a]lowpass=f=420,afade=t=in:st=0:d=0.006,afade=t=out:st=0.03:d=0.36,volume=-16dB,adelay=140,apad=whole_dur=${sec}[t];
+          [r][t]amix=inputs=2:normalize=0,pan=stereo|c0=c0|c1=c0,atrim=0:${sec}[a]" -map "[a]" -ar 48000 /tmp/end-card.wav
             ffmpeg -hide_banner -loglevel error -y -f lavfi -i "color=c=0xF2EBDD:s=${W}x${H}:r=30:d=${sec}" \
-              -f lavfi -i "anullsrc=r=48000:cl=stereo" -t "$sec" -vf "noise=alls=5:allf=t,
+              -i /tmp/end-card.wav -t "$sec" -vf "noise=alls=5:allf=t,
           drawtext=fontfile=${fonts}/Fraunces.ttf:text='Worldsmith':fontsize=$(px 168):fontcolor=0x1F1B24:x=(w-text_w)/2:y=h*0.5-text_h-${gap},
           drawbox=x=(iw-$(px 140))/2:y=ih*0.5-$(px 2):w=$(px 140):h=$(px 4):color=0xE0472B:t=fill,
           drawtext=fontfile=${fonts}/Fraunces.ttf:text='A living world that grows in your hands.':fontsize=$(px 40):fontcolor=0x1F1B24:x=(w-text_w)/2:y=h*0.5+$(px 40),
@@ -443,8 +451,9 @@ jobs:
         # silencedetect) longer than 150 ms anywhere but the first and last 0.1 s (round 5 had 0.45 s at the chronicle cut).
         # The film fades out over its last 1.5 s (FilmFade.FadeOutSeconds, with the picture), so a silence that runs on
         # to the very end and starts no earlier than 1.6 s before it is that fade's tail, not a gap; one that starts
-        # earlier, or stops before the end, is still a gap. The two cuts closed on the end card (silent, END_CARD_SECONDS)
-        # have that much more tail.
+        # earlier, or stops before the end, is still a gap. On the two cuts closed on the end card (END_CARD_SECONDS, with
+        # its own quiet room tone) the film's fade ends where the card begins, so a silence that starts in that fade and
+        # ends within 0.5 s of the card's start is the seam between them, not a gap.
         if: ${{ !cancelled() }}
         env:
           CARD: ${{ steps.card.outcome }}
@@ -482,7 +491,8 @@ jobs:
               | grep -oE 'silence_(start|end): *-?[0-9.]+' | python3 -c '
           import sys
           dur = float(sys.argv[1])
-          lead, longest, fade = 0.1, 0.15, 1.6 + float(sys.argv[2])
+          lead, longest, card = 0.1, 0.15, float(sys.argv[2])
+          fade = 1.6 + card
           gaps, start = [], None
           for line in sys.stdin:
               key, value = line.split(":")
@@ -496,6 +506,8 @@ jobs:
           for a, b in gaps:
               if b >= dur - lead and a >= dur - fade:
                   continue  # the tail of the end fade
+              if card > 0 and a >= dur - fade and b <= dur - card + 0.5:
+                  continue  # the seam where the fade of the film meets the end card
               a2, b2 = max(a, lead), min(b, dur - lead)
               if b2 - a2 > longest:
                   print(f"{b - a:.2f}s@{a:.2f}")
