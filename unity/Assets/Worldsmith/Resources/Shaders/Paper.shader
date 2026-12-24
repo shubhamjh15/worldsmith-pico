@@ -541,7 +541,13 @@ Shader "Worldsmith/Paper"
                 lightColor = hue * lum;
                 // A piece lit as the room never dims below most of its daylight, so a slip's words stay readable at night.
                 half dimmest = lerp(0.55h - 0.25h * night, 0.85h, saturate(roomLight));
-                paper *= lerp(half3(1.0h, 1.0h, 1.0h), hue, 0.5h) * lerp(dimmest, 1.25h, saturate(lum / 1.2h));
+                // Pale warm paper (sand, the desert's ground, its paths and shore) keeps more of its own colour under the
+                // moon: it takes less of the moon's blue and less of the night grade below. Round 22's judges measured the
+                // dune town's ground at night with red 22 to 31 below blue, so it read as lavender or snow, not sand, while
+                // the darker terraces kept theirs. Dark or cool pieces, and the page's own near-white, are not affected.
+                half baseLum = dot(baseColor, half3(0.3h, 0.59h, 0.11h));
+                half sandy = (half)smoothstep(0.10, 0.26, baseColor.r - baseColor.b) * (half)smoothstep(0.6, 0.75, baseLum) * 0.7h;
+                paper *= lerp(half3(1.0h, 1.0h, 1.0h), hue, 0.5h * (1.0h - sandy * night)) * lerp(dimmest, 1.25h, saturate(lum / 1.2h));
                 paper += i.ambient * baseColor * (0.35h + 0.3h * under) * (1.0h - 0.7h * night);
                 // Night on the island is a deep, soft navy, not a saturated cobalt: the paper dims and cools to a blue
                 // whose red and green stay close to it (about 40% saturation), so the warm lantern glow added below
@@ -550,7 +556,7 @@ Shader "Worldsmith/Paper"
                 // judges saw the dune town's desert at night as one grey slate.
                 half paperLum = dot(paper, half3(0.3h, 0.59h, 0.11h));
                 half3 ownHue = paper - paperLum;
-                paper = lerp(paper, paperLum * half3(0.74h, 0.86h, 1.20h) + ownHue * 0.55h, night * 0.86h);
+                paper = lerp(paper, paperLum * half3(0.74h, 0.86h, 1.20h) + ownHue * 0.55h, night * 0.86h * (1.0h - sandy));
 
                 // Fibres: fine grain, faded out where a noise cell is smaller than a pixel (it would only
                 // shimmer), and not computed at all once fully faded.
