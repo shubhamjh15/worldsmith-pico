@@ -78,7 +78,7 @@ on real tables and floors from PICO's scene capture, or on paper plateaus beside
 > - An early build launched in the PICO Emulator on the developer's laptop on Dec 13. Its screenshots showed text
 >   errors and layout problems, which were fixed.
 > - The demo plays in the real Unity scene in a CI PlayMode capture without passthrough. The latest capture passed
->   every gate in CI on Dec 23: a 108.4 second film with its own sound, an end card and 23 stills, with a gaze, a whisper, rain
+>   every gate in CI on Dec 24: a 108.5 second film with its own sound, an end card and 23 stills, with a gaze, a whisper, rain
 >   with villagers under paper umbrellas, a rainbow,
 >   night, the bridge on day 2, the outpost on day 3, the chronicle and two more worlds rising. It ran in the Unity
 >   editor, not on a headset.
