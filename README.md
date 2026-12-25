@@ -10,10 +10,12 @@
 
 | | |
 | --- | --- |
-| ![The paper island risen on the right page of the atlas beside its seed sentence, "A fishing village built on the slopes of a sleeping volcano", with the name "Ember Cove", the inked houses, trees, villagers and a volcano](docs/media/still-r16-03-island-risen.jpg) | ![A villager's speech slip, "What does Ilsa say about me? Typical.", over the paper village beside the volcano](docs/media/still-r16-07-whisper-reply.jpg) |
+| ![The paper island risen on the right page of the atlas beside its seed sentence, "A fishing village built on the slopes of a sleeping volcano", with the name "Ember Cove", the inked houses, trees, villagers and a volcano](docs/media/still-dec24-03-island-risen.jpg) | ![A villager's speech slip, "What does Ilsa say about me? Typical.", over the paper village beside the volcano](docs/media/still-dec24-07-whisper-reply.jpg) |
 | The island has folded up out of the page beside its sentence. | Whisper to a villager and they answer back. |
-| ![The village at night, lit by lanterns, beside the shrine to the giant hand: a villager rimmed in lantern light answers, "It's on our side. Why else a rainbow?"](docs/media/still-r16-15-faith-answer.jpg) | ![A hand has pinched the red "New page" ribbon: the leaf lifts with the paper village and its volcano riding it, while the chronicle beside it keeps the days in ink, Day 1's tenet in red](docs/media/still-r17-16-leaf-turn.jpg) |
-| After rain and sun, a rainbow and a shrine to the hand; by night the villagers say what they think it means. | From day 2 the village folds a paper bridge to the next surface and names its outpost. |
+| ![A paper cloud rains over the village: the drops land in little ink rings, two villagers stand under paper umbrellas, and a slip reads "I'd never. Not about you."](docs/media/still-dec24-08-rain.jpg) | ![The village at night, lit by lanterns, beside the shrine to the giant hand: a villager rimmed in lantern light answers, "It's on our side. Why else a rainbow?"](docs/media/still-dec24-15-faith-answer.jpg) |
+| Hold your palm over the island and a cloud rains there; villagers caught under it put up umbrellas. | After rain and sun, a rainbow and a shrine to the hand; by night the villagers say what they think it means. |
+| ![The leaf turns with the paper village riding it, while the chronicle beside it keeps the days in ink](docs/media/still-dec24-16-leaf-turn.jpg) | ![A desert caravan town at night: lit windows, glowing paper camels and warm moonlit sand among the cacti](docs/media/still-dec24-18-caravan.jpg) |
+| Pinch the "New page" ribbon and the leaf turns to a new world; the chronicle keeps what happened. | The third world, a caravan town that only wakes at night. |
 
 *In-engine render from the CI PlayMode capture of the real Unity scene, with a plain table in place of passthrough.
 These are not headset or emulator captures. The villagers run on the offline village brain.*
