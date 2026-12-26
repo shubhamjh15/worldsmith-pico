@@ -9,6 +9,35 @@ namespace Worldsmith.Tests
     {
         private static readonly PaperSound[] All = (PaperSound[])Enum.GetValues(typeof(PaperSound));
 
+        private static float SteadyPeak(float hz, int rate)
+        {
+            var s = new float[rate / 2];
+            for (var i = 0; i < s.Length; i++) s[i] = (float)Math.Sin(2 * Math.PI * hz * i / rate);
+            PaperSynth.Shelve(s, rate, PaperSynth.ShelfHz, PaperSynth.ShelfGain);
+            return s.Skip(s.Length / 2).Max(Math.Abs);
+        }
+
+        [Test]
+        public void TheShelfLowersTheTopAndLeavesTheBodyAlone()
+        {
+            var rate = PaperSynth.SampleRate;
+            Assert.That(SteadyPeak(200f, rate), Is.InRange(0.97f, 1.01f), "a 200 Hz body passes unchanged");
+            Assert.That(SteadyPeak(1000f, rate), Is.InRange(0.89f, 1.01f), "1 kHz, the paper's own band, keeps nearly all of itself");
+            Assert.That(SteadyPeak(8000f, rate), Is.InRange(0.45f, 0.56f), "8 kHz, where the judges heard the fan, loses about 6 dB");
+            Assert.That(SteadyPeak(16000f, rate), Is.InRange(0.45f, 0.62f), "16 kHz loses about 6 dB");
+        }
+
+        [Test]
+        public void TheShelfIgnoresWhatItCannotUse()
+        {
+            PaperSynth.Shelve(null, 48000, 6000f, 0.5f);
+            var s = new[] { 0.5f, -0.25f };
+            PaperSynth.Shelve(s, 0, 6000f, 0.5f);
+            PaperSynth.Shelve(s, 48000, float.NaN, 0.5f);
+            PaperSynth.Shelve(s, 48000, 6000f, float.NaN);
+            Assert.AreEqual(new[] { 0.5f, -0.25f }, s);
+        }
+
         [Test]
         public void EverySoundHasTheRightLengthAndLoudness()
         {
