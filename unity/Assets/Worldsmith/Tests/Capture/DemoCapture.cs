@@ -7967,9 +7967,10 @@ namespace Worldsmith.Tests
         /// them 4:5 and 9:16; a 4:5 or square crop still holds the island there). So the gate is the round's own count, 10,
         /// with the two or three shots this round should free to spare for them. Since round 19 a turn shot whose leaf no
         /// window can follow is letterboxed too (round 18 letterboxed 8, and its two such turns cropped to an empty page),
-        /// and so is the bridge, which no crop holds (CropWholeNext): 11, each one named in the log.
+        /// and so is the bridge, which no crop holds (CropWholeNext): 11, each one named in the log. Back to 10 once the
+        /// rainbow close was cropped round its speaker's slip and the whole arc (Dec 27 film: 10 letterboxed).
         /// </summary>
-        private const int VerticalMostWide = 11;
+        private const int VerticalMostWide = 10;
         private const float CropMargin = 0.015f;
         private const float AimHalf = 0.06f;
         /// <summary>A speaker's figure is kept this many foot radii either side of its middle (arms, a tool in hand).</summary>
