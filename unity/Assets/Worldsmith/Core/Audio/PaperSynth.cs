@@ -119,7 +119,7 @@ namespace Worldsmith.Core.Audio
                 if (i % every == 0) grain = rng.NextDouble() < 0.3 ? 1f : 0.35f;
                 s[i] = hp.Next(Noise(rng)) * env * smooth.Next(grain);
             }
-            Soften(s, rate, OneShotTop);
+            Soften(s, rate, ScratchTop);
             // Round 15 (A2, 0:33.0): the scratch as a whisper card is picked was the film's highest peak above 4 kHz
             // (-6.5 dBFS). It swells in over a tick's 2 ms on a raised cosine as well as its straight 4 ms rise, so its
             // first grains come in round, not on a corner (FolioAudio plays it 3 dB lower too).
@@ -151,6 +151,15 @@ namespace Worldsmith.Core.Audio
 
         /// <summary>The bright one-shots' top (Scratch, Fold), Hz: two one-pole low-passes (12 dB an octave above it).</summary>
         private const float OneShotTop = 6500f;
+
+        /// <summary>
+        /// The scratch's own top, Hz (the same two low-passes). Round 22's judges still heard the scratch of a picked card and
+        /// the chronicle's quill as the film's brightest moments (centroid 7.2 to 7.4 kHz), and the fold's high shelf barely
+        /// moved them (Dec 26's film), so the scratch's top comes down from OneShotTop: about 2 dB less from 8 kHz up. It
+        /// goes no lower because the scratch is high-passed at 2.5 kHz: at 4.8 kHz its band narrowed into peaks between the
+        /// samples, past the needle-click test's 1.1 times its sample peak.
+        /// </summary>
+        private const float ScratchTop = 5600f;
 
         /// <summary>
         /// Where the paper one-shots' high shelf turns, Hz, and how much of what lies above it is kept (0.5 is -6 dB): about
