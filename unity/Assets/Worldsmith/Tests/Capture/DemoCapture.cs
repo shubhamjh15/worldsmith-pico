@@ -740,6 +740,12 @@ namespace Worldsmith.Tests
             _keepSlip = speaker;
             _rainbowPull = _rainbowPullVel = _rainbowPullMost = 0f;
             var closeFrame = 0;
+            // Round 22's judges: the vertical letterboxed the rainbow close, its island 0.68 of the frame wide, wider than a
+            // square crop can keep enough of. The close is about the arc and what the villager says of it, so its subject is
+            // the speaker's slip; the subject crop holds the whole arc with it and lets the island's rim go.
+            var sayer = speaker;
+            CropSubjectNext("the rainbow and what the villager says of it",
+                t => t.name == "Caption" && sayer != null && t.GetComponentInParent<VillagerView>() == sayer);
             yield return Shot(4f, t =>
             {
                 var aim = sayAim();
@@ -8475,6 +8481,9 @@ namespace Worldsmith.Tests
             for (var k = 0; k < 3 && why == null && hasSubject; k++)
             {
                 var keep = k == 0 ? subject.With(_cropWorld).With(_cropSlips) : k == 1 ? subject.With(_cropSlips) : subject;
+                // A standing rainbow is never let go with the island: a subject crop holds the whole arc too, or the shot
+                // stays letterboxed (round 22's judges asked for the rainbow close cropped round its arc and its speaker).
+                keep = keep.With(_cropArc);
                 for (var tier = 0; tier < 3 && why == null; tier++)
                 {
                     share = tier == 0 ? CropShare : tier == 1 ? PortraitShare : SquareShare;
